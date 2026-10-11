@@ -202,6 +202,35 @@ _add(Card(
                   "cost_85pct")},
     features=("e14_winner_rate", "e14_cost_dev", "e14_dense_dist")))
 
+_add(Card(
+    "E4", "盘中资金反应", "买卖点，以及对 E1、E2 的确认", 0,
+    "单位成交量的价格冲击、尾盘 30 分钟强弱、偏离 VWAP 的程度、收盘集合竞价方向，刻画日内资金的主动程度；"
+    "卡片用于确认 E1、E2 的信号，没有给出独立方向，事先设为 0",
+    "（预定）第 t 天的 5 分钟线在 t 日收盘后完整，t 日决策可用；只用 t 及以前的 bars",
+    {"5 分钟线（R2 回补）": ("ts_code", "trade_time", "open", "high", "low", "close", "vol", "amount")},
+    features=("e4_price_impact", "e4_tail_strength", "e4_vwap_dev", "e4_close_auction"),
+    status="definition_only",
+    note="只写定义（vinf/alpha/defs_intraday.py），不登记；等 R2 回补完成且质检通过"))
+
+_add(Card(
+    "E5", "试探性拉升", "检验“试盘”说法是否有统计意义", 0,
+    "正式拉升前几天出现小幅放量的盘中拉升（日内高点比开盘高 ≥ 4%，收盘回落），之后跟着一次正式拉升；"
+    "检验这种说法是否有统计意义，方向事先设为 0",
+    "（预定）t 日收盘后判断（close_t）；成交量对比只用此前 5 天",
+    {"5 分钟线（R2 回补）": ("ts_code", "trade_time", "open", "high", "close", "vol"),
+     "daily": ("ts_code", "trade_date", "open", "high", "close", "vol")},
+    features=("e5_probe_flag",),
+    status="definition_only",
+    note="只写定义（vinf/alpha/defs_intraday.py），不登记；检验口径（试盘之后“正式拉升”的条件概率）等登记时由审查方写定"))
+
+_add(Card(
+    "E15", "公告和新闻事件", "负面事件回避；正面事件待定", -1,
+    "负面：诉讼、处罚、立案、337 调查、减持计划 → 回避；正面：中标、大额订单。按申诉、立案、裁决分阶段",
+    "（待定）需要先做公告和新闻的事件分类",
+    {"news.db / cninfo": ()},
+    status="deferred",
+    note="暂缓：要先做事件分类（审查方 2026-10-11）"))
+
 def check_consistency(registry):
     """登记了的卡：特征都在 registry 里、方向与卡片一致；事件方向只能是 ±1；定义了生成函数。
     先 import vinf.alpha 下全部 features_* 模块（特征在 import 时登记）。"""
@@ -215,6 +244,11 @@ def check_consistency(registry):
         if c.status != "registered":
             if c.features and any(f in registry for f in c.features):
                 problems.append(f"{c.id} 状态 {c.status}，但特征已登记")
+            if c.status == "definition_only":
+                from . import defs_intraday
+                for f in c.features:
+                    if not hasattr(defs_intraday, f):
+                        problems.append(f"{c.id}：定义 {f} 不存在")
             continue
         for f in c.features:
             if f not in registry:
@@ -248,5 +282,6 @@ def export_markdown():
     for c in sorted(CARDS.values(), key=lambda x: int(x.id[1:])):
         ev = "；".join(f"{e.name}（{sgn[e.sign_prior]}，h={e.primary_h}）" for e in c.events) or "—"
         rows.append(f"| {c.id} | {c.title} | {c.status} | {c.use} | {sgn[c.sign_prior]} | "
-                    f"{', '.join(c.features) or '—'} | {ev} | {c.n_trials} | {', '.join(c.tables)} |")
+                    f"{', '.join(c.features) or '—'} | {ev} | "
+                    f"{c.n_trials if c.status == 'registered' else '—（未登记）'} | {', '.join(c.tables)} |")
     return "\n".join(rows)
