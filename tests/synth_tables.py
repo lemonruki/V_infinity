@@ -126,18 +126,26 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
             "top10_holders": t10, "income": inc}
 
 
+def load_into(con, tables):
+    """把表写进已打开的 sqlite 连接（全部 TEXT 列，与真实库一致）。
+    数值直接插入：TEXT 亲和列会把数字存成文本，NaN 存成 NULL（省掉逐格转字符串）。"""
+    for name, df in tables.items():
+        cols = ", ".join(f"[{c}] TEXT" for c in df.columns)
+        con.execute(f"CREATE TABLE [{name}] ({cols})")
+        rows = df.astype(object).where(df.notna(), None).to_numpy(dtype=object)
+        con.executemany(f"INSERT INTO [{name}] VALUES ({','.join('?' * len(df.columns))})",
+                        map(tuple, rows))
+    con.commit()
+    return con
+
+
 def write_db(tables, path):
-    """写成 sqlite（全部 TEXT 列，与真实库一致）。"""
+    """写成 sqlite 文件。"""
     if os.path.exists(path):
         os.remove(path)
     con = sqlite3.connect(path)
     try:
-        for name, df in tables.items():
-            cols = ", ".join(f"[{c}] TEXT" for c in df.columns)
-            con.execute(f"CREATE TABLE [{name}] ({cols})")
-            con.executemany(f"INSERT INTO [{name}] VALUES ({','.join('?' * len(df.columns))})",
-                            df.astype(str).replace({"nan": None}).itertuples(index=False, name=None))
-        con.commit()
+        load_into(con, tables)
     finally:
         con.close()
     return path

@@ -7,7 +7,7 @@
 - 数据：特征声明的输入网格，必须都在 `registry.ALLOWED_INPUTS`（point-in-time 的 T×N 网格）里。
 - 预热：需要的历史交易日数（lookback）。
 
-共 17 个特征（price_volume 17）；来源模块：features_basic。
+共 25 个特征（price_volume 17，flow_chips 8）；来源模块：features_basic, features_flow。
 
 | 名称 | 类别 | 事先理由 | 预期方向 | 数据 | 预热 | 版本 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -28,3 +28,11 @@
 | overnight_20 | price_volume | 20 日平均隔夜收益（开盘/前收），A 股隔夜与日内收益常反向 | − | chfq, ohfq | 21 | 1 |
 | intraday_20 | price_volume | 20 日平均日内收益（收盘/开盘） | 未知 | chfq, ohfq | 20 | 1 |
 | price_pos_60 | price_volume | 收盘价在 60 日高低区间里的位置 | 未知 | chfq | 60 | 1 |
+| margin_bal_chg_5 | flow_chips | 5 日融资余额对数变化；杠杆资金短期快速加仓多为追涨，拥挤后偏反转 | − | margin_rzye_lag | 7 | 1 |
+| margin_bal_chg_20 | flow_chips | 20 日融资余额对数变化；杠杆资金中期持续加仓代表乐观情绪累积，事后偏反转 | − | margin_rzye_lag | 22 | 1 |
+| margin_buy_share_20 | flow_chips | 20 日融资买入额占成交额比例；杠杆买盘占比高说明交易拥挤，后续收益偏低 | − | margin_rzmre_lag, amount | 22 | 1 |
+| margin_crowding | flow_chips | 融资余额占流通市值比例（拥挤度）；杠杆持仓越重，去杠杆时抛压越大 | − | margin_rzye_lag, circ_mv | 2 | 1 |
+| mf_large_net_5 | flow_chips | 5 日大单+特大单净流入占成交额；大额委托更可能来自有信息优势的资金 | + | mf_buy_lg_amount, mf_sell_lg_amount, mf_buy_elg_amount, mf_sell_elg_amount, amount | 5 | 1 |
+| mf_large_net_20 | flow_chips | 20 日大单+特大单净流入占成交额；有信息优势的资金持续净买入 | + | mf_buy_lg_amount, mf_sell_lg_amount, mf_buy_elg_amount, mf_sell_elg_amount, amount | 20 | 1 |
+| mf_elg_net_5 | flow_chips | 5 日特大单净流入占成交额；最大档委托最接近机构行为，信息含量最高 | + | mf_buy_elg_amount, mf_sell_elg_amount, amount | 5 | 1 |
+| mf_small_net_20 | flow_chips | 20 日小单净流入占成交额；小单多为散户噪声交易，散户集中买入的股票后续偏弱 | − | mf_buy_sm_amount, mf_sell_sm_amount, amount | 20 | 1 |

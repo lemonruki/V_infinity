@@ -32,6 +32,10 @@ ALLOWED_INPUTS = frozenset({
     "turnover_rate", "volume_ratio", "pe_ttm", "pb", "circ_mv",   # daily_basic，close_t
     "margin_rzye_lag",                                     # 融资余额，沪滞后 1 / 深滞后 2 个交易日
     "top10_ratio", "top10_ratio_chg",                      # 十大股东，公告日下一交易日起
+    # C3b：融资买入额（滞后同 rzye）与资金流分档买卖额（close_t）
+    "margin_rzmre_lag",
+    "mf_buy_sm_amount", "mf_sell_sm_amount", "mf_buy_lg_amount", "mf_sell_lg_amount",
+    "mf_buy_elg_amount", "mf_sell_elg_amount",
 })
 
 # 明确禁止的键及理由（报错时给出）。不在白名单里的键同样拒绝，这里只是给常见陷阱写清原因。
