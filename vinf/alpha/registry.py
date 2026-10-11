@@ -45,6 +45,10 @@ ALLOWED_INPUTS = frozenset({
     # R1c（E1–E3）：未复权最高/最低价（close_t）；股东户数变化（公告日下一交易日起，延续）；
     # 龙虎榜机构 / 游资席位净买入（上榜日的下一个交易日落在事件行上）
     "raw_high", "raw_low", "holder_num_chg", "lhb_inst_net", "lhb_hot_net",
+    # R1c2（E11–E14）：调研（滞后 5 个交易日）、回购预案与深度折价大宗交易（事件行）、筹码（滞后 1 个交易日）
+    "surv_inst_n", "ev_repurchase_amt", "ev_block_deep_amt",
+    "cyq_winner_rate_lag", "cyq_weight_avg_lag", "cyq_cost_15pct_lag", "cyq_cost_50pct_lag",
+    "cyq_cost_85pct_lag",
 })
 
 # 明确禁止的键及理由（报错时给出）。不在白名单里的键同样拒绝，这里只是给常见陷阱写清原因。

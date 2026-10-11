@@ -91,5 +91,9 @@ T=交易日数（升序 YYYYMMDD），N=股票数（6 位裸码升序）。除 `
 | raw_high / raw_low | daily.high / low（`PITGrids.daily_hl`；R1c） | 元（未复权） | close_t：trade_date = t（与 touch_lu 同源） |
 | holder_num_chg | stk_holdernumber.holder_num（`PITGrids.holder_number`；R1c，Tushare 官方表名与字段名，待 Zcode 核对并补表结构） | 比例 | 报告期首次公告日 ann_date < t（公告日的下一个交易日起，延续）；= 本期户数 / 公告时已公告的上一期户数 − 1 |
 | lhb_inst_net / lhb_hot_net | top_inst.net_buy（exalter = “机构专用” 为机构，其余为游资；`PITGrids.lhb`；R1c，同上待核对） | 元 | 只在事件行有值：上榜日 trade_date 的下一个交易日 = t；同一席位因多个上榜理由重复列出时只算一次 |
+| surv_inst_n | stk_surv（每行一个来访机构；`PITGrids.survey`；R1c2，Tushare 官方表名与字段名，待 Zcode 核对并补表结构） | 家 | 只在事件行有值：调研日 surv_date 的下一个交易日再往后 5 个交易日 = t（没有发布日期，保守滞后） |
+| ev_repurchase_amt | repurchase.amount（缺失时 high_limit × vol；只取 proc 含“预案”的公告；R1c2，同上待核对） | 元 | 只在事件行有值：公告日 ann_date 的下一个交易日 = t |
+| ev_block_deep_amt（ev_block_deep_n 未进白名单） | block_trade.price / amount 与 daily.close（R1c2，同上待核对） | 元（笔） | 只在事件行有值：交易日 trade_date 的下一个交易日 = t；只计折价 = 成交价 / 当天收盘价 − 1 ≤ −5% 的成交 |
+| cyq_winner_rate_lag / cyq_weight_avg_lag / cyq_cost_15pct_lag / cyq_cost_50pct_lag / cyq_cost_85pct_lag | cyq_perf 同名列（R1c2，同上待核对） | % / 元 | trade_date = t 的前 1 个交易日（Tushare 盘后计算、次日才可得） |
 | pledge_ratio_lag（未进白名单，只作 E7 事件属性） | pledge_stat.pledge_ratio（R1b，同上待核对） | % | 截止日 end_date 的下一个交易日再往后 5 个交易日起可用，向后延续（没有发布日期，按保守滞后） |
 | fin_<字段>、fin_end_date（未进白名单） | income 等 | 原表单位 | 公告日（f_ann_date 优先）< t 的最新一次公告；更正从更正公告的下一个交易日起替换，之前保留首次值，严禁回填；晚到的旧报告期不覆盖新报告期 |

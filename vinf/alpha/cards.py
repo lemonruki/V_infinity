@@ -152,6 +152,56 @@ _add(Card(
     note="C3b 的 margin_crowding（拥挤度水平）已登记，作为本卡的对照，不重复计入试验"))
 
 
+_add(Card(
+    "E10", "涨停生态", "次日溢价；高位炸板用于回避", +1,
+    "封单越强说明买盘越坚决，次日溢价越高（+）；高位板炸板说明接力资金撤退，之后风险集中释放（−）",
+    "limit_list_d.fd_amount、daily.high 与 stk_limit.up_limit（touch_lu）、收盘涨停都是 close_t；"
+    "条件在 t 日收盘就能判断，决策日为 t",
+    {"limit_list_d": ("ts_code", "trade_date", "limit", "fd_amount"),
+     "daily": ("ts_code", "trade_date", "high"), "stk_limit": ("ts_code", "trade_date", "up_limit")},
+    features=("e10_seal_ratio", "e10_high_break"),
+    events=(_ev("E10_high_break", "e10_events", -1, (1, 5, 10, 20), 5,
+                module="events_market", source="base"),),
+    note="C3d 已登记 lu_streak、lu_count_20、lu_break_20、lu_seal_5（连板高度、炸板次数、封板），作为本卡的对照，"
+         "不重复计入；卡片列的 kpl_list 没有用到",
+    extra={"feature_signs": {"e10_high_break": -1}}))
+
+_add(Card(
+    "E11", "机构调研", "独立信号", +1,
+    "短期内调研机构突然增加，说明机构关注度上升，往往先于基本面信息被市场充分认识",
+    "stk_surv 没有发布日期：按调研日的下一个交易日再往后 5 个交易日才可用（保守滞后）",
+    {"stk_surv": ("ts_code", "surv_date", "rece_org")},
+    features=("e11_surv_jump",),
+    events=(_ev("E11_surv_spike", "e11_events", +1, (5, 10, 20, 40, 60), 20,
+                module="events_market", source="base"),)))
+
+_add(Card(
+    "E12", "回购", "独立信号", +1,
+    "回购预案说明管理层认为股价低估，实施时也是实际的买盘",
+    "repurchase 按公告日的下一个交易日生效；只取每个回购的预案公告（proc 含“预案”）",
+    {"repurchase": ("ts_code", "ann_date", "proc", "amount", "vol", "high_limit")},
+    features=("e12_repurchase_60",),
+    events=(_ev("E12_plan", "e12_events", +1, (5, 10, 20, 40, 60), 20, module="events_market"),)))
+
+_add(Card(
+    "E13", "大宗交易", "持仓回避", -1,
+    "大幅折价、连续多笔的大宗交易多是大股东或机构折价出货，二级市场承接压力大",
+    "block_trade 在交易日晚间发布：按交易日的下一个交易日生效；折价用当天收盘价（daily.close）计算",
+    {"block_trade": ("ts_code", "trade_date", "price", "amount"),
+     "daily": ("ts_code", "trade_date", "close")},
+    features=("e13_block_deep_20",),
+    events=(_ev("E13_deep_multi", "e13_events", -1, (5, 10, 20), 10,
+                module="events_market", source="base"),)))
+
+_add(Card(
+    "E14", "筹码与成本线", "止盈和低吸", 0,
+    "获利盘比例、价格相对平均成本的偏离、离成本密集区的距离，可能构成支撑也可能构成压力，事先不设方向",
+    "cyq_perf 由 Tushare 盘后计算、次日才可得：滞后 1 个交易日；方向为 0 的特征，衰减监控用 2020–2021 淘汰窗口"
+    "冻结的方向（D-C7-2）",
+    {"cyq_perf": ("ts_code", "trade_date", "winner_rate", "weight_avg", "cost_15pct", "cost_50pct",
+                  "cost_85pct")},
+    features=("e14_winner_rate", "e14_cost_dev", "e14_dense_dist")))
+
 def check_consistency(registry):
     """登记了的卡：特征都在 registry 里、方向与卡片一致；事件方向只能是 ±1；定义了生成函数。
     先 import vinf.alpha 下全部 features_* 模块（特征在 import 时登记）。"""
@@ -195,7 +245,7 @@ def export_markdown():
     rows = ["| 卡 | 名称 | 状态 | 用途 | 事先方向 | 特征 | 事件定义 | 试验次数 | 依赖的表 |",
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     sgn = {1: "+", -1: "−", 0: "0"}
-    for c in CARDS.values():
+    for c in sorted(CARDS.values(), key=lambda x: int(x.id[1:])):
         ev = "；".join(f"{e.name}（{sgn[e.sign_prior]}，h={e.primary_h}）" for e in c.events) or "—"
         rows.append(f"| {c.id} | {c.title} | {c.status} | {c.use} | {sgn[c.sign_prior]} | "
                     f"{', '.join(c.features) or '—'} | {ev} | {c.n_trials} | {', '.join(c.tables)} |")
