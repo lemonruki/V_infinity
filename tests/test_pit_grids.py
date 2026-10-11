@@ -381,7 +381,8 @@ def test_prior_check_sql_reads_no_value_columns(world, table, has_f, keys):
             reads.add((arg1, arg2))
         return sqlite3.SQLITE_OK
     try:
-        sql = f"SELECT 1 FROM [{table}] WHERE {PG._prior_announcement_sql(table, has_f, keys)}"
+        cols, where = PG._prior_keys_sql(has_f, keys)
+        sql = f"SELECT DISTINCT {', '.join(cols)} FROM [{table}] WHERE {where}"
         con.set_authorizer(auth)
         con.execute(sql, ("20170101", "20200102")).fetchall()
         con.set_authorizer(None)
