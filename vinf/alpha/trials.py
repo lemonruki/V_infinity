@@ -13,13 +13,14 @@ def register(study, family, factor, params, start, end, metrics, note="",
     优先写入 vinf.research.protocol 的 experiments.jsonl；测试时可指定 _fallback_path。"""
     if not family:
         raise ValueError("family 必填（S10 切分依据）")
+    from vinf.timeutil import now_cn      # SYSTEM_SPEC v1.7 §3.1：禁裸本地时钟
     params = dict(params or {})
     params.update({"family": family, "n_configs": int(n_configs)})
     if _fallback_path is None:
         from vinf.research.protocol import register_experiment
         return register_experiment(study=study, factor=factor, params=params,
                                    start=start, end=end, metrics=metrics, note=note)
-    rec = {"ts": _dt.datetime.now().strftime("%F %T"), "study": study, "factor": factor,
+    rec = {"ts": now_cn().strftime("%F %T"), "study": study, "factor": factor,
            "params": params, "range": [str(start), str(end)], "metrics": metrics,
            "note": note, "source": "research", "for_tuning": True}
     with open(_fallback_path, "a", encoding="utf-8") as f:

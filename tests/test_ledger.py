@@ -6,6 +6,8 @@ from vinf.research.protocol import (guard_range, ResearchSealedError,
                                     register_experiment, experiment_count,
                                     SEAL_FROM, SEAL2_FROM, SEAL2_TO)
 
+pytestmark = pytest.mark.needs_db   # CLOUD_REPO_FIX 三.4：无本机库时跳过
+
 
 def test_guard_2020_2025_passes():
     """设计段 2020-2025 不触碰任何封存段，直接通过。"""
