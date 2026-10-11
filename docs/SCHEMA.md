@@ -76,6 +76,6 @@ T=交易日数（升序 YYYYMMDD），N=股票数（6 位裸码升序）。除 `
 | 键 | 来源表.列 | 单位 | PIT 规则（第 t 行用到的数据） |
 |---|---|---|---|
 | turnover_rate / volume_ratio / pe_ttm / pb / circ_mv | daily_basic | % / 倍 / 倍 / 倍 / 万元 | close_t：trade_date = t（假设收盘后入库早于 21:35，待 Zcode 核对） |
-| margin_rzye_l1 | margin_detail.rzye | 万元 | trade_date = t 的前一个交易日（t 日数据 t+1 才发布，一律滞后 1 日） |
+| margin_rzye_lag | margin_detail.rzye | 万元 | 沪市 trade_date = t 的前 1 个交易日，深市前 2 个交易日（t 日数据 t+1 起发布，深市更晚） |
 | top10_ratio / top10_ratio_chg | top10_holders.hold_ratio | % / 百分点 | 报告期首次公告日 ann_date < t（公告日的下一个交易日起）；chg 只和公告时已公告的上一期比 |
-| fin_<字段>、fin_end_date（未进白名单，C3c 用） | income 等 | 原表单位 | 首次公告日（f_ann_date 优先）< t；同报告期的更正一律不用；晚到的旧报告期不覆盖新报告期 |
+| fin_<字段>、fin_end_date（未进白名单，C3c 用） | income 等 | 原表单位 | 公告日（f_ann_date 优先）< t 的最新一次公告；更正从更正公告的下一个交易日起替换，之前保留首次值，严禁回填；晚到的旧报告期不覆盖新报告期 |
