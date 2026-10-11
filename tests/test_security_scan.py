@@ -12,18 +12,25 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCAN = os.path.join(ROOT, "scripts", "security_scan.py")
 
 
+def _scan_env(tmp_path):
+    """报告写到 tmp_path/reports/security（C0：跑完测试工作区不留 reports/）。"""
+    env = dict(os.environ)
+    env["VINF_SECURITY_REPORT_ROOT"] = str(tmp_path / "reports" / "security")
+    return env
+
+
 def run_scan(tmp_path, code, name="m.py", extra_args=()):
     d = tmp_path / "pkg"
     d.mkdir(exist_ok=True)
     (d / name).write_text(code, encoding="utf-8")
     out = subprocess.run(
         [sys.executable, SCAN, "--path", str(d), *extra_args],
-        capture_output=True, text=True, cwd=ROOT, timeout=120)
+        capture_output=True, text=True, cwd=ROOT, timeout=120, env=_scan_env(tmp_path))
     return out
 
 
 def parse_findings(tmp_path):
-    rep_root = os.path.join(ROOT, "reports", "security")
+    rep_root = str(tmp_path / "reports" / "security")
     if not os.path.isdir(rep_root):
         return []
     latest = sorted(os.listdir(rep_root))[-1]
@@ -115,7 +122,8 @@ def test_baseline_suppression(tmp_path, monkeypatch):
         with open(bp, "w", encoding="utf-8") as _fh:
             _fh.write(json.dumps(base))
         out = subprocess.run([sys.executable, SCAN, "--path", str(d)],
-                             capture_output=True, text=True, cwd=ROOT, timeout=120)
+                             capture_output=True, text=True, cwd=ROOT, timeout=120,
+                             env=_scan_env(tmp_path))
         assert out.returncode == 0, out.stdout
         assert "suppressed=1" in out.stdout
     finally:
