@@ -6,7 +6,7 @@
 | 路径 | 作用 |
 | --- | --- |
 | `vinf/alpha/__init__.py` | 包说明 |
-| `vinf/alpha/registry.py` | W1 特征登记：元数据 + 计算函数；重名报错；导出登记表 |
+| `vinf/alpha/registry.py` | W1 特征登记：元数据 + 计算函数；重名报错；输入白名单（C0b，见下）；导出登记表 |
 | `vinf/alpha/features_basic.py` | 首批 17 个量价特征（只依赖 load_base + augment_base 的网格） |
 | `vinf/alpha/truncation.py` | W1 截断一致性测试（防未来函数的硬门槛） |
 | `vinf/alpha/evaluate.py` | W2 统一检验：远期收益、Rank IC、Newey-West t、衰减、十分组、换手、扣成本、相关矩阵、淘汰规则 |
@@ -78,4 +78,5 @@
 
 **留给 Zcode 在真实数据上确认的事项**：
 - `delist`、`st_kind`、`s_prefix`、`board` 这几个网格是不是 point-in-time 的。截断一致性测试只能保证特征函数本身不用未来数据，**保证不了这些输入网格**。
+- 输入白名单（C0b）：特征只能读 `registry.ALLOWED_INPUTS` 里的 point-in-time (T, N) 网格，并且只能读自己在 `sources` 里声明过的键。`dl_map`（未来退市日）、`dividends`（未来除权事件）等键不随截断变化，截断测试查不出读它们的特征，所以在 `register` 和 `Feature.compute` 两处都直接拒绝，理由列在 `registry.FORBIDDEN_INPUTS`。新增网格进白名单前，先在 `docs/SCHEMA.md` 写清口径并确认它是 PIT 的。
 - `register_experiment` 写入记录的格式，是否和 `trials.week_usage` 解析的格式一致（`ts` 字段是 `YYYY-MM-DD HH:MM:SS`，`params` 里要有 `family` 和 `n_configs`）。
