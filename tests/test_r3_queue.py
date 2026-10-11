@@ -8,6 +8,7 @@
 """
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -33,17 +34,18 @@ class TestAtomicWrites:
         p = str(tmp_path / "_meta.json")
         _atomic_write_json({"a": 1, "dates": ["20260104"]}, p)
         import json
-        assert json.load(open(p, encoding="utf-8"))["a"] == 1
+        assert json.loads(Path(p).read_text(encoding="utf-8"))["a"] == 1
         assert not os.path.exists(p + ".tmp")
         # 覆写（os.replace 语义：目标被整体替换）
         _atomic_write_json({"a": 2, "dates": []}, p)
-        assert json.load(open(p, encoding="utf-8"))["a"] == 2
+        assert json.loads(Path(p).read_text(encoding="utf-8"))["a"] == 2
 
     def test_write_points_use_atomic(self):
         """源码钉：store.py 里不得再出现非原子的 to_parquet(…)/_meta.json 直写。"""
-        src = open(os.path.join(os.path.dirname(os.path.dirname(J.__file__)),
+        with open(os.path.join(os.path.dirname(os.path.dirname(J.__file__)),
                                 "factors", "store.py"),
-                   encoding="utf-8").read()
+                   encoding="utf-8") as _fh:
+            src = _fh.read()
         import re
         # 允许 _atomic_to_parquet 内部那一次 df.to_parquet(tmp, ...)
         direct = [ln for ln in src.splitlines()

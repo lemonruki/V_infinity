@@ -104,9 +104,10 @@ class TestPlanNextDay:
     def test_production_channel_used(self):
         """验证 unseal_registry 里有 production_planfill 条目且 status=open。"""
         import json
-        reg = json.load(open(
+        with open(
             os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                         "out", "research", "unseal_registry.json"), encoding="utf-8"))
+                         "out", "research", "unseal_registry.json"), encoding="utf-8") as _fh:
+            reg = json.load(_fh)
         prod = [e for e in reg["entries"]
                 if e.get("study") == "production_planfill"
                 and e.get("status") == "open"]

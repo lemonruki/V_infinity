@@ -87,6 +87,7 @@ class TestPipelineJob:
         out, _, _ = _run_job(monkeypatch, tmp_path, "factor_1705", 4)
         assert out["steps"][0]["ok"] is False
 
+    @pytest.mark.needs_db   # C0：实库冒烟（读真实 relay 的 trade_cal 与日频四表），无库跳过
     def test_pull_exit4_gate_live(self):
         """实库冒烟：_pull_exit4_gate 可调用且返回 (bool, str)。"""
         ok, note = J._pull_exit4_gate()
@@ -147,8 +148,9 @@ class TestPipelineJob:
     def test_time_import_present(self):
         """P0 回归钉：模块顶层必须 import time（首版 NameError 的直接成因）。"""
         import ast
-        src = open(os.path.join(os.path.dirname(J.__file__), "jobs.py"),
-                   encoding="utf-8").read()
+        with open(os.path.join(os.path.dirname(J.__file__), "jobs.py"),
+                   encoding="utf-8") as _fh:
+            src = _fh.read()
         tree = ast.parse(src)
         top_imports = set()
         for node in tree.body:

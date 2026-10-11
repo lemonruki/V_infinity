@@ -79,7 +79,8 @@ def _ver_ok(grids_vers, date, table, exp_ver):
 def test_anchor(grids, date, table, exp_h, ref_p, ref_key, exp_ver):
     grids_data, grids_vers = grids
     _ver_ok(grids_vers, date, table, exp_ver)
-    ref = json.load(open(ref_p, encoding="utf-8"))[ref_key]
+    with open(ref_p, encoding="utf-8") as _fh:
+        ref = json.load(_fh)[ref_key]
     ref_triples = [(x["code"], x["score"], x["target_weight"]) for x in ref]
     ref_names = {x["code"]: x.get("name", "") for x in ref}
     fg = grids_data[(date, table)]
@@ -96,7 +97,8 @@ def test_builtin_matches_anchor(grids, date, table, exp_h, ref_p, ref_key, exp_v
     """builtin.a1016_signal 与端口在同一截面上产出相同的 tgt。"""
     grids_data, grids_vers = grids
     _ver_ok(grids_vers, date, table, exp_ver)
-    ref = json.load(open(ref_p, encoding="utf-8"))[ref_key]
+    with open(ref_p, encoding="utf-8") as _fh:
+        ref = json.load(_fh)[ref_key]
     ref_triples = [(x["code"], x["score"], x["target_weight"]) for x in ref]
     fg = grids_data[(date, table)]
     res = a1016_signal(SignalContext(date=date, factor_grid=fg, codes=list(fg.index)))
