@@ -13,6 +13,9 @@
 | forecast / express / stk_holdertrade（R1b：业绩预告、快报、股东增减持） | 按 ann_date 的下一个交易日落在事件行上（不向后延续） | ann_date < t |
 | share_float（R1b：限售解禁） | 解禁安排在公告日的下一个交易日起可知；第 t 行汇总 float_date 落在 [dates[t] − 7 天, dates[t] + 30 天]（自然日）且已公告的解禁；比例 = 解禁股数 ÷ 公告前一交易日的 daily_basic.float_share（D-R1b-3） | ann_date < t |
 | pledge_stat（R1b：股权质押，周度） | 没有发布日期列：截止日 end_date 的下一个交易日再往后 PLEDGE_LAG（5）个交易日起可用，向后延续 | end_date 的下一交易日 + 5 ≤ t |
+| daily 的 high / low（R1c：E1） | close_t，与 limit_touch 同源 | trade_date = t |
+| stk_holdernumber（R1c：E2 股东户数） | 按 ann_date 的下一个交易日起可用，向后延续；变化只和公告时已公告的上一期比 | ann_date < t |
+| top_inst（R1c：E3 龙虎榜席位） | 上榜日 trade_date 晚间才完整发布：按 trade_date 的下一个交易日落在事件行上 | trade_date < t |
 | income 等财报 | 按实际公告日（f_ann_date 优先，空则 ann_date）的下一个交易日起可用；更正从更正公告的下一个交易日起替换数值，之前的历史保留首次公告的值，**严禁回填** | 公告日 < t 的最新一次公告 |
 
 close_t 假设（daily_basic、moneyflow）：这两张表在 t 日收盘后入库、早于 21:35 的计划生成。
@@ -64,6 +67,10 @@ FLOAT_COLS = ("ts_code", "ann_date", "float_date", "float_share")   # float_shar
 PLEDGE_COLS = ("ts_code", "end_date", "pledge_ratio")
 PLEDGE_LAG = 5                                  # 交易日：周度质押统计没有发布日期，按截止日后 5 个交易日才可用
 UNLOCK_BEFORE_DAYS, UNLOCK_AFTER_DAYS = 30, 7   # 自然日：解禁前约 20 个交易日到解禁后约 5 个交易日
+# R1c（E1–E3）
+HOLDERNUM_COLS = ("ts_code", "ann_date", "end_date", "holder_num")
+TOP_INST_COLS = ("ts_code", "trade_date", "exalter", "buy", "sell", "net_buy")
+INST_SEAT = "机构专用"                            # 龙虎榜机构席位的营业部名称
 SW_TABLE = "index_member_all"                  # 申万行业成分（Tushare 官方表名与字段名；SCHEMA 尚未收录）
 SW_LEVELS = ("l1",)                            # C8 只做一级行业
 
@@ -450,6 +457,61 @@ class PITGrids:
         if return_info:
             res[f"sw_{level}__info"] = info
         return res
+
+    # ---------- R1c：资金行为（E1–E3） ----------
+    def daily_hl(self, *, return_info=False):
+        """E1：raw_high / raw_low（未复权最高价、最低价，元）。close_t：trade_date = t 的 daily（与 limit_touch 同源）。"""
+        g = self._daily_grids("daily", ("high", "low"), {"SH": 0, "SZ": 0}, return_info)
+        out = {"raw_high": g["high"], "raw_low": g["low"]}
+        if return_info:
+            out["daily_hl__info"] = g["__info"]
+        return out
+
+    def holder_number(self, *, return_info=False):
+        """E2：股东户数。holder_num_chg = 本期户数 / 上一期户数 − 1，上一期必须在本期公告时已公告
+        （与 top10_ratio_chg 同一套 _change_vs_known_previous）；公告日的下一个交易日起可用，向后延续；
+        同一报告期多次公告只用第一次；晚到的旧报告期不覆盖新报告期。"""
+        self._need("stk_holdernumber", HOLDERNUM_COLS)
+        df = self._read("stk_holdernumber", HOLDERNUM_COLS, "ann_date>=? AND ann_date<=?",
+                        (self.history_start, self.dates[-1]))
+        df["ann"] = df["ann_date"].astype(str).str.strip()
+        df["n"] = _num(df["holder_num"])
+        df = df[np.isfinite(df["n"].to_numpy(float)) & (df["n"] > 0)]
+        first = df.groupby(["j", "end_date"])["ann"].transform("min")
+        df = df[df["ann"] == first].drop_duplicates(["j", "end_date"], keep="first")
+        rep = df[["j", "end_date", "ann", "n"]].rename(columns={"n": "ratio"}).sort_values(["j", "end_date"])
+        rep = rep.reset_index(drop=True)
+        prev = rep["ratio"] - _change_vs_known_previous(rep)          # 已知的上一期户数
+        rep["chg"] = rep["ratio"] / prev - 1
+        rep["eff"] = next_trade_idx(self.dates, rep["ann"].to_numpy(object))
+        rep["end_f"] = rep["end_date"].astype(float)
+        rep = rep.sort_values(["j", "eff", "end_f"])
+        rep = rep[rep["end_f"] >= rep.groupby("j")["end_f"].cummax()]
+        g = self._events_to_grid(rep["j"].to_numpy(), rep["ann"].to_numpy(),
+                                 {"holder_num_chg": rep["chg"], "__info": rep["ann"].astype(float)},
+                                 order=rep["end_date"].astype(float))
+        info = g.pop("__info")
+        if return_info:
+            g["holder_number__info"] = info
+        return g
+
+    def lhb(self):
+        """E3：龙虎榜席位净买入（元），按 trade_date 的下一个交易日落在事件行上，不向后延续：
+        - lhb_inst_net：营业部名称为“机构专用”的席位净买入之和；
+        - lhb_hot_net：其他营业部（游资）净买入之和。
+        同一席位因多个上榜理由重复列出时只算一次（按 交易日、股票、席位、买入额、卖出额 去重）。"""
+        self._need("top_inst", TOP_INST_COLS)
+        df = self._read("top_inst", TOP_INST_COLS, "trade_date>=? AND trade_date<=?",
+                        (self.history_start, self.dates[-1]))
+        df = df.drop_duplicates(["ts_code", "trade_date", "exalter", "buy", "sell"])
+        net = _num(df["net_buy"]).fillna(_num(df["buy"]).fillna(0) - _num(df["sell"]).fillna(0))
+        inst = df["exalter"].astype(str).str.strip() == INST_SEAT
+        eff = next_trade_idx(self.dates, df["trade_date"].astype(str).to_numpy(object))
+        j = df["j"].to_numpy()
+        out = {}
+        for key, m in (("lhb_inst_net", inst.to_numpy()), ("lhb_hot_net", ~inst.to_numpy())):
+            out[key] = self._on_event_rows(j[m], eff[m], net.to_numpy(float)[m])
+        return out
 
     # ---------- R1b：信息面事件（E6–E9） ----------
     def _ann_events(self, table, cols):

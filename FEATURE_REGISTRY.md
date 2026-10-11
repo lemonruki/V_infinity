@@ -8,7 +8,7 @@
 - 数据：特征声明的输入网格，必须都在 `registry.ALLOWED_INPUTS`（point-in-time 的 T×N 网格）里。
 - 预热：需要的历史交易日数（lookback）。
 
-共 45 个特征（price_volume 19，fundamental 6，event 8，flow_chips 12）；来源模块：features_basic, features_daily, features_fin, features_flow, features_info。
+共 50 个特征（price_volume 19，event 11，flow_chips 14，fundamental 6）；来源模块：features_basic, features_behavior, features_daily, features_fin, features_flow, features_info。
 
 | 名称 | 类别 | 事先理由 | 预期方向 | 数据 | 预热 | 版本 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -29,6 +29,11 @@
 | overnight_20 | price_volume | 20 日平均隔夜收益（开盘/前收），A 股隔夜与日内收益常反向 | − | chfq, ohfq | 21 | 1 |
 | intraday_20 | price_volume | 20 日平均日内收益（收盘/开盘） | 未知 | chfq, ohfq | 20 | 1 |
 | price_pos_60 | price_volume | 收盘价在 60 日高低区间里的位置 | 未知 | chfq | 60 | 1 |
+| e1_spike_fade | event | E1：10 日涨幅全市场前 2%、量比 ≥ 3，当天长上影线或高开低走（冲高回落）；短期过热叠加抛压显现，之后 5–20 天超额为负 | − | chfq, traded, volume_ratio, raw_high, raw_low, raw_open, raw_close | 11 | 1 |
+| e2_quiet_accum | event | E2：低波动、价格横盘、温和放量、大单连续净流入、股东户数减少同时出现（低位吸筹）；知情资金在不推高价格的情况下收集筹码，之后 20–60 天超额为正 | + | chfq, traded, amount, mf_buy_lg_amount, mf_sell_lg_amount, mf_buy_elg_amount, mf_sell_elg_amount, holder_num_chg | 61 | 1 |
+| e2_holder_drop | event | E2：最新已知股东户数相对上一期的减少幅度（−户数变化率）；户数减少说明筹码向少数人集中 | + | holder_num_chg | 0 | 1 |
+| e3_inst_net_5 | flow_chips | E3：5 日内龙虎榜机构席位净买入占成交额比例；机构上榜买入代表有研究支撑的需求，之后偏正 | + | lhb_inst_net, amount | 5 | 1 |
+| e3_hot_net_5 | flow_chips | E3：5 日内龙虎榜游资（非机构营业部）净买入占成交额比例；游资接力推高的价格之后偏反转 | − | lhb_hot_net, amount | 5 | 1 |
 | turnover_rate_20 | price_volume | 20 日平均换手率（daily_basic）；换手过高代表投机与关注度过剩，后续收益偏低 | − | turnover_rate | 20 | 1 |
 | volume_ratio_5 | price_volume | 5 日平均量比；短期放量吸引注意力买入，事后偏反转 | − | volume_ratio | 5 | 1 |
 | pe_pctl_250 | fundamental | 市盈率（TTM）在本股过去 250 日中的分位；相对自身历史越贵，后续均值回归压力越大（亏损股不计） | − | pe_ttm | 250 | 1 |
@@ -64,6 +69,9 @@
 
 | 卡 | 名称 | 状态 | 用途 | 事先方向 | 特征 | 事件定义 | 试验次数 | 依赖的表 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| E1 | 冲高回落 | registered | 持仓的止盈和回避 | − | e1_spike_fade | E1_spike_fade（−，h=10） | 2 | daily, daily_basic |
+| E2 | 低位吸筹 | registered | 提前布局 | + | e2_quiet_accum, e2_holder_drop | E2_quiet_accum（+，h=20） | 3 | moneyflow, stk_holdernumber |
+| E3 | 龙虎榜席位 | registered | 独立信号 | + | e3_inst_net_5, e3_hot_net_5 | E3_inst_buy（+，h=5）；E3_hot_buy（−，h=5） | 4 | top_inst |
 | E6 | 业绩超预期漂移 | registered | 独立信号 | + | e6_fcst_upgrade_60, e6_yoy_ann_60 | E6_fcst_upgrade（+，h=20）；E6_yoy_beat_50（+，h=20）；E6_yoy_beat_100（+，h=20） | 5 | forecast, express |
 | E7 | 重要股东增减持 | registered | 独立信号；减持计划用于回避 | + | e7_insider_net_60 | E7_increase_any（+，h=20）；E7_increase_exec（+，h=20）；E7_decrease_any（−，h=20） | 4 | stk_holdertrade, pledge_stat |
 | E8 | 限售股解禁 | registered | 持仓回避 | − | e8_unlock_ahead | E8_unlock_5pct（−，h=25） | 2 | share_float, daily_basic |
