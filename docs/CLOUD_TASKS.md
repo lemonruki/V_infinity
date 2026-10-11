@@ -18,7 +18,7 @@
   - 在 `vinf/alpha/registry.py` 加允许输入的网格白名单。只放 point-in-time 的 T×N 网格，`dl_map`、`dividends` 等明确禁止。
   - `register` 时检查 `inputs`，`Feature.compute` 只把白名单里的键传给特征函数。
   - 补测试。
-- [ ] **C1 仓库落位**：
+- [x] **C1 仓库落位**：
   - 按 `docs/README_ALPHA_FACTORY.md` 把 alpha_factory_v0 放进 `vinf/alpha/`；
   - 加 GitHub Actions：Python 3.12，运行 `pytest -q` 和 `pytest -q -W error`；
   - 加 `scripts/export_registry.py`，导出 `FEATURE_REGISTRY.md`。
