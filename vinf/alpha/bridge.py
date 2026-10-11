@@ -2,7 +2,8 @@
 """C6 组合到持仓的桥接：把模型分数接到 Engine2 的输入格式，按 Engine2 口径回放。
 
 与生产链路（vinf/bt/planfill.py 的 plan）同一口径，但只做研究回放，**不写账本、不改生产代码**：
-1. 每个决策日只保留分数前 top_n（默认 2000，= 生产 plan 记账的 top2k_scores）的股票；
+1. 默认把**全部**分数交给 plan_day，与生产 planfill 完全一致（审查方裁定 D-C6-1）；可选参数 top_n
+   （例如 2000，= 生产 plan 记账的 top2k_scores）先逐日截断，默认 None（关闭）；
 2. Engine2.plan_day：股票池（主板）、ST、S 前缀、2 元、10 亿等风控过滤，取前 bench_mult×K
    （默认 2K）作为候补名单；
 3. Engine2.run：t 日收盘决策、t+1 开盘成交（先卖后买、整手、按日期的印花税/过户费、佣金最低 5 元、
@@ -47,8 +48,9 @@ def scores_to_frame(score, base, n=PROD_TOP_N, score_col="score"):
                                                             ignore_index=True)
 
 
-def plan_from_scores(base, score, t, *, K=PROD_K, pool="main", cfg=None, top_n=PROD_TOP_N):
-    """某个决策日 t 的计划：前 top_n → Engine2.plan_day。只读 score[t]（与生产 plan 一致）。
+def plan_from_scores(base, score, t, *, K=PROD_K, pool="main", cfg=None, top_n=None):
+    """某个决策日 t 的计划：score[t]（top_n 不为 None 时先截断）→ Engine2.plan_day。
+    只读 score[t]（与生产 plan 一致）。
     返回 {decision_date, targets（前 K 个代码）, bench（完整候补名单代码）}。"""
     cfg = cfg or ExecConfig()
     sc = np.full((t + 1, base["N"]), np.nan)
@@ -58,9 +60,9 @@ def plan_from_scores(base, score, t, *, K=PROD_K, pool="main", cfg=None, top_n=P
     return {"decision_date": base["dates"][t], "targets": codes[:K], "bench": codes}
 
 
-def replay(base, score, *, H=PROD_H, K=PROD_K, pool="main", cfg=None, top_n=PROD_TOP_N,
+def replay(base, score, *, H=PROD_H, K=PROD_K, pool="main", cfg=None, top_n=None,
            start_offset=0):
-    """按 Engine2 口径回放。返回 dict：daily_ret、nav、trades（DataFrame）与汇总统计。"""
+    """按 Engine2 口径回放（top_n 默认 None：不截断，与生产一致）。返回 dict：daily_ret、nav、trades（DataFrame）与汇总统计。"""
     cfg = cfg or ExecConfig()
     s = top_n_mask(score, top_n)
     eng = Engine2(base, cfg)

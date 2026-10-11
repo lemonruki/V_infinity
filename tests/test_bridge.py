@@ -64,11 +64,24 @@ def test_plan_only_uses_top_n_and_decision_row(synth):
     assert B.plan_from_scores(base, s2, t, top_n=15) == p
 
 
-def test_replay_equals_engine2_run_without_top_n(synth):
+def test_replay_default_equals_engine2_run(synth):
+    """默认不截断（D-C6-1）：与直接调用 Engine2.run 完全一致。"""
     base, s = synth
-    r = B.replay(base, s, H=10, K=10, top_n=None)
+    r = B.replay(base, s, H=10, K=10)
     _, nav, _ = Engine2(base, ExecConfig()).run(s, 10, 10, "main")
     np.testing.assert_allclose(r["nav"], nav)
+    assert r["summary"]["top_n"] is None
+
+
+def test_top_n_is_optional_and_off_by_default(synth):
+    base, s = synth
+    t = 300
+    assert B.plan_from_scores(base, s, t) == B.plan_from_scores(base, s, t, top_n=None)
+    # 截断很紧时，候补名单只能来自前 top_n
+    p = B.plan_from_scores(base, s, t, top_n=12)
+    assert len(p["bench"]) <= 12
+    r = B.replay(base, s, H=10, K=10, top_n=B.PROD_TOP_N)
+    assert r["summary"]["top_n"] == B.PROD_TOP_N
 
 
 def test_replay_is_causal(synth):
@@ -92,4 +105,4 @@ def test_replay_trade_timing_and_signal(synth):
     assert (tr["sell_t"] > tr["buy_t"]).all()                  # 成交都在决策日之后
     rnd = B.replay(base, np.random.default_rng(1).standard_normal(s.shape), H=H, K=10)
     assert r["summary"]["final_nav"] > rnd["summary"]["final_nav"]   # 合成真信号确实被执行出来
-    assert r["summary"]["n_trades"] == len(tr) and r["summary"]["top_n"] == 2000
+    assert r["summary"]["n_trades"] == len(tr) and r["summary"]["top_n"] is None
