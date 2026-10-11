@@ -31,6 +31,10 @@ from .core import to_suffix
 
 DECISION_CUTOFF_HHMM = "2135"                 # 计划生成时刻（核对入库时间用）
 MARGIN_LAG = {"SH": 1, "SZ": 2}               # 交易日；规则 1（2026-10-12 裁定）：沪市 1 日、深市 2 日
+# C3c 财报派生指标：字段 → 简称（网格键 fin_<简称>_yoy / fin_<简称>_sue）
+FIN_METRIC_FIELDS = {"n_income_attr_p": "ni", "revenue": "rev"}
+SUE_LOOKBACK = 8                              # SUE 分母：此前最多 8 个季度的同比差
+SUE_MIN_QUARTERS = 4                          # 至少 4 个才计算
 PRE_WINDOW_YEARS = 3                          # 判断“是否首次公告”时最多往窗口前看几年（只看日期）
 
 DAILY_BASIC_COLS = ("turnover_rate", "volume_ratio", "pe_ttm", "pb", "circ_mv")
@@ -290,6 +294,44 @@ class PITGrids:
             g["fin__info"] = info
         return g
 
+    def fin_metrics(self, table="income", fields=FIN_METRIC_FIELDS, *, report_type="1",
+                    return_info=False):
+        """C3c：按公告日对齐的增速与 SUE（规则 4、5）。
+        对每只股票按公告日先后处理全部公告（首次 + 更正）：每个公告日先把当天公告的数值写进
+        “截至当日已知的各报告期数值”，再只用这份状态计算最新已知报告期 L 的指标，
+        从公告日的下一个交易日起生效。更正因此从自己的公告日起进入计算，不回填。
+        - fin_<简称>_yoy：累计口径同比 = (YTD(L) − YTD(L−4)) / |YTD(L−4)|；
+        - fin_<简称>_sue：季节性随机游走 SUE。单季值 sq（一季度 = YTD，其余 = YTD − 上一季 YTD），
+          d(q) = sq(q) − sq(q−4)；SUE = d(L) / std(d(L−1..L−SUE_LOOKBACK))（ddof=1），
+          分母只用公告时已知的历史季度，至少 SUE_MIN_QUARTERS 个。
+        窗口内的公告才进入状态（history_start 之前的不读），所以窗口初期需要 1–2 年预热。"""
+        ev = self.fin_events(table, tuple(fields), report_type=report_type)
+        ev = ev[ev["end_date"].astype(str).str[4:].isin(("0331", "0630", "0930", "1231"))]
+        keys = [(f"fin_{s}_yoy", f"fin_{s}_sue") for s in fields.values()]
+        out_j, out_ann, out = [], [], {k: [] for pair in keys for k in pair}
+        for j, g in ev.sort_values(["j", "ann"], kind="stable").groupby("j", sort=False):
+            state = {}                                   # 季度序号 → {字段: 截至当日已知的 YTD}
+            final = _final_state(g, fields)              # 只给泄漏测试的变体用
+            for day, rows in g.groupby("ann", sort=True):
+                for _, r in rows.iterrows():
+                    state[_qidx(r["end_date"])] = {f: r[f] for f in fields}
+                st = _state_for_metrics(state, final)
+                L = max(state)
+                out_j.append(j)
+                out_ann.append(day)
+                for f, (k_yoy, k_sue) in zip(fields, keys):
+                    out[k_yoy].append(_yoy(st, L, f))
+                    out[k_sue].append(_sue(st, L, f))
+        vals = {k: np.asarray(v, float) for k, v in out.items()}
+        ann = np.asarray(out_ann, dtype=object)
+        vals["__info"] = ann.astype(float) if len(ann) else np.array([], float)
+        g = self._events_to_grid(np.asarray(out_j, int), ann, vals,
+                                 order=vals["__info"])
+        info = g.pop("__info")
+        if return_info:
+            g["fin_metrics__info"] = info
+        return g
+
     @staticmethod
     def _rename(g, mapping, prefix):
         out = {mapping[k]: v for k, v in g.items() if k != "__info"}
@@ -314,6 +356,56 @@ def _change_vs_known_previous(rep):
                 b = np.flatnonzero(known)[np.argmax(end[known])]
                 out[pos[i]] = ratio[a] - ratio[b]
     return out
+
+
+def _qidx(end_date):
+    """报告期 YYYYMMDD（季末）→ 连续季度序号。"""
+    s = str(end_date)
+    return int(s[:4]) * 4 + int(s[4:6]) // 3 - 1
+
+
+def _final_state(g, fields):
+    """窗口内全部公告处理完以后的状态（含之后才公告的数值）。正常计算不用它。"""
+    st = {}
+    for _, r in g.sort_values("ann", kind="stable").iterrows():
+        st[_qidx(r["end_date"])] = {f: r[f] for f in fields}
+    return st
+
+
+def _state_for_metrics(state, final):
+    """计算指标时用哪份状态：截至公告日已知的 state（正确做法）。
+    测试会把它换成 final（用到之后才公告的数值）来证明这种泄漏会被抓到。"""
+    return state
+
+
+def _ytd(st, q, f):
+    v = st.get(q, {}).get(f, np.nan)
+    return float(v) if v is not None and np.isfinite(v) else np.nan
+
+
+def _sq(st, q, f):
+    """单季值：一季度 = YTD；其余 = YTD − 上一季 YTD。"""
+    if q % 4 == 0:
+        return _ytd(st, q, f)
+    return _ytd(st, q, f) - _ytd(st, q - 1, f)
+
+
+def _yoy(st, L, f):
+    cur, prev = _ytd(st, L, f), _ytd(st, L - 4, f)
+    if not (np.isfinite(cur) and np.isfinite(prev)) or prev == 0:
+        return np.nan
+    return (cur - prev) / abs(prev)
+
+
+def _sue(st, L, f):
+    d = lambda q: _sq(st, q, f) - _sq(st, q - 4, f)      # noqa: E731
+    cur = d(L)
+    hist = np.array([d(L - k) for k in range(1, SUE_LOOKBACK + 1)], float)
+    hist = hist[np.isfinite(hist)]
+    if not np.isfinite(cur) or len(hist) < SUE_MIN_QUARTERS:
+        return np.nan
+    sd = hist.std(ddof=1)
+    return cur / sd if sd > 0 else np.nan
 
 
 def _ann_sql(has_f_ann, alias=""):
