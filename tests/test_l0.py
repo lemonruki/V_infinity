@@ -10,6 +10,8 @@ from vinf.data.core import (to_bare, to_suffix, resolve_codes, calendar,
                              universe, prices, st_status, limit_prices, industry,
                              connect_ro)
 
+pytestmark = pytest.mark.needs_db   # CLOUD_REPO_FIX 三.4：无本机库时跳过
+
 
 def test_code_roundtrip():
     assert to_suffix("000001") == "000001.SZ"

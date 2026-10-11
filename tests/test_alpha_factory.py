@@ -251,3 +251,51 @@ def test_screen_window_excludes_test_period(synth):
 def test_dsr_degenerate():
     v, d = O.deflated_sharpe(np.full(100, 0.001), 10, 0.01)
     assert np.isnan(v)
+
+
+# ---------- v0.1：接入方（Zcode）复核意见的回归测试 ----------
+def test_quantile_direction_follows_sign_prior():
+    import numpy as np
+    from vinf.alpha.evaluate import quantile_returns
+    rng = np.random.default_rng(1)
+    T, N, h = 60, 300, 5
+    feat = rng.normal(size=(T, N))
+    fwd = -0.01 * feat + 0.001 * rng.normal(size=(T, N))      # 负向有效的特征
+    U = np.ones((T, N), bool)
+    pos = quantile_returns(feat, fwd, U, h, direction=1)
+    neg = quantile_returns(feat, fwd, U, h, direction=-1)
+    assert pos["ls_ann_gross"] < 0 < neg["ls_ann_gross"]
+    assert neg["direction"] == -1
+
+
+def test_turnover_uses_previous_long_set():
+    import numpy as np
+    from vinf.alpha.evaluate import quantile_returns
+    T, N, h = 30, 200, 5
+    feat = np.tile(np.arange(N, dtype=float), (T, 1))          # 排名永远不变 → 换手 0
+    fwd = np.zeros((T, N))
+    U = np.ones((T, N), bool)
+    assert quantile_returns(feat, fwd, U, h)["top_turnover"] == 0.0
+
+
+def test_truncate_base_rejects_ambiguous_1d_when_T_equals_N():
+    import numpy as np
+    import pytest
+    from vinf.alpha.truncation import truncate_base
+    base = {"T": 4, "N": 4, "dates": ["20200102"] * 4, "codes": np.arange(4),
+            "chfq": np.ones((4, 4)), "mystery": np.arange(4.0)}
+    with pytest.raises(ValueError):
+        truncate_base(base, 2)
+    base.pop("mystery")
+    out = truncate_base(base, 2)
+    assert out["chfq"].shape == (3, 4) and len(out["codes"]) == 4
+
+
+def test_pbo_skips_all_nan_insample_split():
+    import numpy as np
+    from vinf.alpha.overfit import pbo_cscv
+    rng = np.random.default_rng(0)
+    M = rng.normal(size=(40, 5))
+    M[:4, :] = np.nan                                           # 第一段全部缺失
+    pbo, info = pbo_cscv(M, n_blocks=10)
+    assert 0.0 <= pbo <= 1.0 and info["n_splits"] + info["skipped"] == 252

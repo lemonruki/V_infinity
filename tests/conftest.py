@@ -7,6 +7,24 @@ import pandas as pd
 import pytest
 
 
+# ---------- CLOUD_REPO_FIX §三.4：needs_db 标记（无本机数据库时跳过，不失败） ----------
+RELAY_DB = r"D:\stockdb\tushare_relay.db"
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "needs_db: 需要本机 tushare_relay.db；数据库不存在时自动跳过")
+
+
+def pytest_collection_modifyitems(config, items):
+    if os.path.exists(RELAY_DB):
+        return
+    skip = pytest.mark.skip(reason=f"本机数据库不存在（{RELAY_DB}）——云端环境跳过")
+    for item in items:
+        if "needs_db" in item.keywords:
+            item.add_marker(skip)
+
+
 @pytest.fixture
 def panel2():
     """两只股票共 10 根 bar 的小面板（手工可算）。"""

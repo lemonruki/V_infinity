@@ -23,6 +23,8 @@ PROD_ENTRY = dict(study="production_planfill", purpose="forward_execution",
                   allowed_modules=["vinf.bt.planfill", "vinf.ops.close_report",
                                    "vinf.ops.jobs"])
 
+pytestmark = pytest.mark.needs_db   # CLOUD_REPO_FIX 三.4：无本机库时跳过
+
 
 @pytest.fixture
 def registry(tmp_path, monkeypatch):

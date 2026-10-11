@@ -10,6 +10,8 @@ from vinf.strategies.regime5 import ref_label, labels, from_conn
 
 RELAY = "file:D:/stockdb/tushare_relay.db?mode=ro"
 
+pytestmark = pytest.mark.needs_db   # CLOUD_REPO_FIX 三.4：无本机库时跳过
+
 
 def _series(rets, p0=100.0):
     cl = [p0]

@@ -19,6 +19,8 @@ from vinf.ops.jobs import (_parse_sina_hq, _limit_est, _limit_pct, _CURRENT_NAME
 
 CN_TZ = datetime.now().astimezone().tzinfo        # 仅构造 aware 用
 
+pytestmark = pytest.mark.needs_db   # CLOUD_REPO_FIX 三.4：无本机库时跳过
+
 
 def _at(hh, mm, ss=0):
     return datetime(2026, 10, 8, hh, mm, ss, tzinfo=CN_TZ)

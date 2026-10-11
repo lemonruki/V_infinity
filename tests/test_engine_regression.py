@@ -11,6 +11,8 @@ import numpy as np
 
 from research_engine import run_backtest, FEE, STAMP
 
+pytestmark = pytest.mark.needs_db   # CLOUD_REPO_FIX 三.4：无本机库时跳过
+
 
 def _mk_base(T=20, N=1, growth=0.01):
     ohfq = np.full((T, N), np.nan)

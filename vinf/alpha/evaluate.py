@@ -168,8 +168,12 @@ def ic_summary(ic, h, dates=None):
     return out
 
 
-def quantile_returns(feat, fwd, universe, h, n_q=10, cost_roundtrip=0.002):
-    """非重叠（每 h 天）分组：各组平均收益、多空差、顶组换手、扣成本后的多空年化。"""
+def quantile_returns(feat, fwd, universe, h, n_q=10, cost_roundtrip=0.002, direction=1):
+    """非重叠（每 h 天）分组：各组平均收益、多空差、多头组换手、扣成本后的多空年化。
+    direction：+1 = 做多特征最高组、做空最低组；-1 = 反过来（按事先假设的方向 sign_prior，
+    使“特征按假设方向有效”时多空差为正）。换手率以前一期的多头组为分母。"""
+    if direction not in (1, -1):
+        raise ValueError("direction 必须是 +1 或 -1")
     T = feat.shape[0]
     rows = list(range(0, T - h - 1, h))
     grp_ret, top_sets, ls = [], [], []
@@ -181,22 +185,31 @@ def quantile_returns(feat, fwd, universe, h, n_q=10, cost_roundtrip=0.002):
         q = pd.qcut(pd.Series(feat[t, idx]).rank(method="first"), n_q, labels=False).to_numpy()
         g = [float(np.mean(fwd[t, idx[q == k]])) for k in range(n_q)]
         grp_ret.append(g)
-        ls.append(g[-1] - g[0])
-        top_sets.append(set(idx[q == n_q - 1].tolist()))
+        ls.append((g[-1] - g[0]) * direction)
+        long_q = n_q - 1 if direction == 1 else 0
+        top_sets.append(set(idx[q == long_q].tolist()))
     if not grp_ret:
         return {"n_periods": 0}
-    turn = [1.0 - len(a & b) / max(len(b), 1) for a, b in zip(top_sets[:-1], top_sets[1:])]
+    turn = [1.0 - len(a & b) / max(len(a), 1) for a, b in zip(top_sets[:-1], top_sets[1:])]
     per_year = 243.0 / h
     ls = np.array(ls)
     mean_turn = float(np.mean(turn)) if turn else np.nan
     net = ls - 2 * cost_roundtrip * (mean_turn if np.isfinite(mean_turn) else 1.0)
     return {"n_periods": len(grp_ret),
             "group_mean": np.mean(np.array(grp_ret), axis=0).round(5).tolist(),
+            "direction": direction,
             "ls_ann_gross": float(np.mean(ls) * per_year),
             "top_turnover": mean_turn,
             "ls_ann_net": float(np.mean(net) * per_year),
-            "monotonic_rho": float(pd.Series(np.mean(np.array(grp_ret), axis=0)).corr(
-                pd.Series(range(n_q)), method="spearman"))}
+            "monotonic_rho": _monotonic_rho(np.mean(np.array(grp_ret), axis=0))}
+
+
+def _monotonic_rho(gm):
+    """各组平均收益与组号的 Spearman 相关；各组收益完全相同时返回缺失。"""
+    gm = np.asarray(gm, float)
+    if not np.isfinite(gm).all() or np.ptp(gm) == 0:
+        return float("nan")
+    return float(pd.Series(gm).corr(pd.Series(range(len(gm))), method="spearman"))
 
 
 def feature_corr(feats: dict, universe, every=5):
@@ -238,7 +251,8 @@ def evaluate_feature(name, feat, base, universe=None, horizons=DEFAULT_HORIZONS,
         ic = rank_ic_series(feat, fwd, universe)
         rep["decay"][h] = ic_summary(ic, h, base["dates"] if h == PRIMARY_HORIZON else None)
         if h == PRIMARY_HORIZON:
-            rep["quantiles"] = quantile_returns(feat, fwd, universe, h)
+            rep["quantiles"] = quantile_returns(feat, fwd, universe, h,
+                                                direction=-1 if sign_prior < 0 else 1)
     return rep
 
 

@@ -7,6 +7,8 @@ from vinf.data.contract import UNIT_TEST_CASES
 
 DB = r"D:\stockdb\tushare_relay.db"
 
+pytestmark = pytest.mark.needs_db   # CLOUD_REPO_FIX 三.4：无本机库时跳过
+
 
 @pytest.mark.parametrize("case_name", UNIT_TEST_CASES.keys())
 def test_unit(case_name):

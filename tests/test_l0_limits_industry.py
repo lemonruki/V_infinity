@@ -10,6 +10,8 @@ from vinf.data.core import (limit_prices, limit_gap_stats, industry, _limit_pct,
 
 RELAY = "file:D:/stockdb/tushare_relay.db?mode=ro"
 
+pytestmark = pytest.mark.needs_db   # CLOUD_REPO_FIX 三.4：无本机库时跳过
+
 
 # ---------------- _limit_pct 板别规则 ----------------
 def test_limit_pct_boards():

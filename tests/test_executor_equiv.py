@@ -26,6 +26,8 @@ from vinf.bt.frozen import FrozenLedger
 TZ = timezone(timedelta(hours=8))
 H, K, S_OFF = 10, 3, 5           # 相位：决策日 = 起始日后第 5 个开市日
 
+pytestmark = pytest.mark.needs_db   # CLOUD_REPO_FIX 三.4：无本机库时跳过
+
 
 def _open_days(n=60, end="20240430"):
     import sqlite3

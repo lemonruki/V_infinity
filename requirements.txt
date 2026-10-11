@@ -1,0 +1,8 @@
+# V_infinity 依赖（版本 = 本机 venv 实测，2026-10-11；Python 3.14 / pandas 3.x）
+# 云端 CI 用 Python 3.12+；以下为测试与研究框架的直接依赖。
+numpy==2.5.3
+pandas==3.0.6
+scipy==1.18.1
+psutil==7.2.2
+pyarrow==25.0.1
+pytest==9.1.1

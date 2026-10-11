@@ -46,12 +46,18 @@ def pbo_cscv(M, n_blocks=10, metric=None):
         oos_idx = np.concatenate([blocks[i] for i in range(n_blocks) if i not in comb])
         perf_is, perf_oos = metric(M[is_idx]), metric(M[oos_idx])
         perf_oos = np.where(np.isfinite(perf_oos), perf_oos, -np.inf)   # 样本外缺失按最差
+        if not np.isfinite(perf_is).any():
+            continue                                  # 这一划分样本内全缺失：跳过，计入 skipped
         best = int(np.nanargmax(perf_is))
         rank = (perf_oos < perf_oos[best]).sum() + 0.5 * ((perf_oos == perf_oos[best]).sum() - 1)
         omega = (rank + 1) / (C + 1)          # 相对排名，避免 0 和 1
         lambdas.append(math.log(omega / (1 - omega)))
+    n_total = math.comb(n_blocks, n_blocks // 2)
+    if not lambdas:
+        raise ValueError("所有划分的样本内表现都缺失，无法计算 PBO")
     lam = np.array(lambdas)
-    return float(np.mean(lam <= 0)), {"n_splits": len(lam), "lambda_median": float(np.median(lam))}
+    return float(np.mean(lam <= 0)), {"n_splits": len(lam), "skipped": n_total - len(lam),
+                                      "lambda_median": float(np.median(lam))}
 
 
 def expected_max_sharpe(n_trials, var_sr):

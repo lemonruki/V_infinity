@@ -55,7 +55,8 @@ def main():
     print(f"[load] T={base['T']} N={base['N']} {base['dates'][0]}..{base['dates'][-1]} "
           f"{time.time() - t0:.0f}s", flush=True)
     from vinf.alpha.evaluate import norm_dates
-    assert norm_dates(base["dates"])[-1] <= END
+    if norm_dates(base["dates"])[-1] > END:          # 不用 assert：python -O 下会被跳过
+        raise RuntimeError(f"数据越过封存线 {END}：{norm_dates(base['dates'])[-1]}")
 
     if a.mode == "integrity":
         res = truncation.check_all(R.REGISTRY, base, n_points=6)

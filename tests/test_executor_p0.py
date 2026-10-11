@@ -28,6 +28,8 @@ from vinf.ops import jobs as J
 TZ = timezone(timedelta(hours=8))
 CAP, K, H = 300_000, 3, 10
 
+pytestmark = pytest.mark.needs_db   # CLOUD_REPO_FIX 三.4：无本机库时跳过
+
 
 def _real_open_days(n, end="20240331"):
     """从 relay trade_cal 取 end 往前 n 个真实开市日（升序）。"""

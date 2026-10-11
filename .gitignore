@@ -1,4 +1,4 @@
-# --- 绝对不进仓库（CLOUD_REPO_SETUP §二） ---
+# --- 绝对不进仓库（CLOUD_REPO_SETUP §二；FIX §三.1：目录规则一律锚定根目录） ---
 secrets/
 *.key
 *.key.*
@@ -17,17 +17,17 @@ secrets/
 # 数据文件：测试夹具除外（单个 <100KB，人工核对后例外放行）
 *.csv
 *.json.gz
-data/
-out/
-eval/
-quarantine/
-logs/
+/data/
+/out/
+/eval/
+/quarantine/
+/logs/
+/ledger/
 *.log
 # 前推账本、持仓、邮件配置
-ledger/
-*.jsonl
 holdings*
 smtp.json
+*.jsonl
 
 # --- Python ---
 __pycache__/

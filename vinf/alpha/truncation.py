@@ -8,15 +8,27 @@
 import numpy as np
 
 
+# 按股票（长度 N）的一维数组，永不截断。新增此类键时加进来。
+PER_STOCK_KEYS = {"codes", "board", "list_date", "delist_date", "names"}
+
+
 def truncate_base(base, t):
-    """返回只含前 t+1 个交易日的 base 浅拷贝。"""
-    T = base["T"]
+    """返回只含前 t+1 个交易日的 base 浅拷贝。
+    规则：二维及以上、首维 = T 的网格截断；一维数组如果是按日的序列（长度 T）截断，
+    按股票的（PER_STOCK_KEYS）不截断。T == N 时一维数组无法靠长度区分，
+    不在 PER_STOCK_KEYS 里就直接报错，避免未来信息漏检。"""
+    T, N = base["T"], base["N"]
     out = {}
     for k, v in base.items():
         if k == "dates":
             out[k] = list(v)[: t + 1]
-        elif isinstance(v, np.ndarray) and v.ndim >= 1 and v.shape[0] == T \
-                and k not in ("codes", "board") and not (v.ndim == 1 and T == base["N"]):
+        elif isinstance(v, np.ndarray) and v.ndim >= 2 and v.shape[0] == T:
+            out[k] = v[: t + 1]
+        elif isinstance(v, np.ndarray) and v.ndim == 1 and k not in PER_STOCK_KEYS \
+                and v.shape[0] == T:
+            if T == N:
+                raise ValueError(f"一维数组 {k!r} 长度 = T = N，无法判断是按日还是按股票；"
+                                 "按股票的请加入 PER_STOCK_KEYS")
             out[k] = v[: t + 1]
         else:
             out[k] = v
