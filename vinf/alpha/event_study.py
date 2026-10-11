@@ -51,11 +51,13 @@ def _guard(family, seal_to, holdout_family):
 
 
 def event_study(base, events, *, family, name="event", horizons=(1, 5, 10, 20), pre=5,
-                industry=None, size_buckets=5, universe=None, min_controls=5,
+                industry="base", size_buckets=5, universe=None, min_controls=5,
                 seal_to=SEAL3_TO, holdout_family=None, primary_h=10, study="event_study",
                 _trials_path=None):
     """返回结果字典（见 to_markdown）。industry：(T, N) 或 (N,) 的行业标签（整数或字符串；
-    缺失用 None/NaN/-1）；不给时对照组只按市值分档，结果里 control="size_only" 并提示。"""
+    缺失用 None/NaN/-1）。默认 "base"：用 base["sw_l1"]（C8 的 PIT 申万一级网格，PITGrids.industry），
+    base 里没有时与 None 相同——对照组只按市值分档，结果里 control="size_only" 并提示。
+    事件股在决策日没有行业标签时剔除（计入 no_controls）。"""
     _guard(family, seal_to, holdout_family)
     dates = norm_dates(base["dates"])
     T, N = base["T"], base["N"]
@@ -69,6 +71,10 @@ def event_study(base, events, *, family, name="event", horizons=(1, 5, 10, 20), 
     P[delist] = np.nan
     seal_idx = len(dates) if seal_to is None else int(np.searchsorted(dates, str(seal_to), "right"))
 
+    if isinstance(industry, str):
+        if industry != "base":
+            raise ValueError('industry 只能是 "base"、None 或行业标签数组')
+        industry = base.get("sw_l1")
     ind = None if industry is None else np.asarray(industry, dtype=object)
     if ind is not None and ind.ndim == 1:
         ind = np.broadcast_to(ind, (T, N))
