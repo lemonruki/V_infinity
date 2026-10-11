@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""邮件告警与定时摘要（C1，ZCODE_BRIEF_C1_ALERTS）。
+r"""邮件告警与定时摘要（C1，ZCODE_BRIEF_C1_ALERTS）。
 
 发送通道：smtp.qq.com:465 SSL（已测通 0.1s）。
 凭据：D:\stockdb\secrets\smtp.json（用户本人填写，Zcode 不经手不打印）。
@@ -112,7 +112,8 @@ def _rate_limited(key):
     with _lock:
         st = {}
         try:
-            st = json.load(open(DEDUP_STATE, encoding="utf-8"))
+            with open(DEDUP_STATE, encoding="utf-8") as _fh:
+                st = json.load(_fh)
         except Exception:
             pass
         last = st.get(key, 0)
@@ -122,7 +123,8 @@ def _rate_limited(key):
         st = {k: v for k, v in st.items() if now - v < 24 * 3600}
         try:
             os.makedirs(NOTIFY_DIR, exist_ok=True)
-            json.dump(st, open(DEDUP_STATE, "w", encoding="utf-8"))
+            with open(DEDUP_STATE, "w", encoding="utf-8") as _fh:
+                json.dump(st, _fh)
         except Exception:
             pass
         return False
@@ -175,7 +177,8 @@ def _enqueue_retry(subject, body, level, sender=None):
     try:
         q = []
         try:
-            q = json.load(open(RETRY_QUEUE, encoding="utf-8"))
+            with open(RETRY_QUEUE, encoding="utf-8") as _fh:
+                q = json.load(_fh)
         except Exception:
             pass
         q.append({"subject": subject, "body": body[:2000], "level": level,
@@ -183,7 +186,8 @@ def _enqueue_retry(subject, body, level, sender=None):
                   "due_ts": time.time() + 1800, "retries": 0,
                   "created": now_cn().isoformat()})
         os.makedirs(NOTIFY_DIR, exist_ok=True)
-        json.dump(q, open(RETRY_QUEUE, "w", encoding="utf-8"), ensure_ascii=False)
+        with open(RETRY_QUEUE, "w", encoding="utf-8") as _fh:
+            json.dump(q, _fh, ensure_ascii=False)
     except Exception:
         pass
 
@@ -191,7 +195,8 @@ def _enqueue_retry(subject, body, level, sender=None):
 def _process_retry_queue():
     """到点的失败重试一次；再失败标记 to_morning（次日早报读取）。"""
     try:
-        q = json.load(open(RETRY_QUEUE, encoding="utf-8"))
+        with open(RETRY_QUEUE, encoding="utf-8") as _fh:
+            q = json.load(_fh)
     except Exception:
         return
     if not q:
@@ -214,7 +219,8 @@ def _process_retry_queue():
             item["due_ts"] = now + 1800
         keep.append(item)
     try:
-        json.dump(keep, open(RETRY_QUEUE, "w", encoding="utf-8"), ensure_ascii=False)
+        with open(RETRY_QUEUE, "w", encoding="utf-8") as _fh:
+            json.dump(keep, _fh, ensure_ascii=False)
     except Exception:
         pass
 
@@ -234,45 +240,46 @@ def _holdings_today():
         con.close()
         return ["今日行情数据还没到，明早的早报补上。"]
     lines = []
-    for row in _csv.DictReader(open(HOLDINGS_CSV, encoding="utf-8-sig")):
-        code = (row.get("code") or "").strip()
-        name = row.get("name") or ""
-        suf = (".SH" if code.startswith(("6", "9")) else ".SZ")
-        r = con.execute(
-            "SELECT close, open, high, low FROM daily WHERE ts_code=? AND trade_date=?",
-            (code + suf, today)).fetchone()
-        prev = con.execute(
-            "SELECT close FROM daily WHERE ts_code=? AND trade_date<? "
-            "ORDER BY trade_date DESC LIMIT 1", (code + suf, today)).fetchone()
-        if r and prev:
-            close, open_, high, low = float(r[0]), float(r[1]), float(r[2]), float(r[3])
-            prev_close = float(prev[0])
-            chg = (close / prev_close - 1) * 100
-            tag = ""
-            lim = con.execute(
-                "SELECT up_limit, down_limit FROM stk_limit WHERE ts_code=? AND trade_date=?",
+    with open(HOLDINGS_CSV, encoding="utf-8-sig") as _fh:
+        for row in _csv.DictReader(_fh):
+            code = (row.get("code") or "").strip()
+            name = row.get("name") or ""
+            suf = (".SH" if code.startswith(("6", "9")) else ".SZ")
+            r = con.execute(
+                "SELECT close, open, high, low FROM daily WHERE ts_code=? AND trade_date=?",
                 (code + suf, today)).fetchone()
-            if lim:
-                if abs(close - float(lim[0])) < 0.01:
-                    tag = " [涨停]"
-                elif abs(close - float(lim[1])) < 0.01:
-                    tag = " [跌停]"
-            # 停牌核对（suspend_d）
-            susp = con.execute(
-                "SELECT COUNT(*) FROM suspend_d WHERE ts_code=? AND trade_date=?",
-                (code + suf, today)).fetchone()[0]
-            if susp:
-                tag += " [停牌]"
-            lines.append(f"  {code} {name}: 收盘 {close:.2f} ({chg:+.2f}%){tag}")
-        else:
-            # 数据已到但这只没有 → 查停牌
-            susp = con.execute(
-                "SELECT COUNT(*) FROM suspend_d WHERE ts_code=? AND trade_date=?",
-                (code + suf, today)).fetchone()[0]
-            if susp:
-                lines.append(f"  {code} {name}: 停牌")
+            prev = con.execute(
+                "SELECT close FROM daily WHERE ts_code=? AND trade_date<? "
+                "ORDER BY trade_date DESC LIMIT 1", (code + suf, today)).fetchone()
+            if r and prev:
+                close, open_, high, low = float(r[0]), float(r[1]), float(r[2]), float(r[3])
+                prev_close = float(prev[0])
+                chg = (close / prev_close - 1) * 100
+                tag = ""
+                lim = con.execute(
+                    "SELECT up_limit, down_limit FROM stk_limit WHERE ts_code=? AND trade_date=?",
+                    (code + suf, today)).fetchone()
+                if lim:
+                    if abs(close - float(lim[0])) < 0.01:
+                        tag = " [涨停]"
+                    elif abs(close - float(lim[1])) < 0.01:
+                        tag = " [跌停]"
+                # 停牌核对（suspend_d）
+                susp = con.execute(
+                    "SELECT COUNT(*) FROM suspend_d WHERE ts_code=? AND trade_date=?",
+                    (code + suf, today)).fetchone()[0]
+                if susp:
+                    tag += " [停牌]"
+                lines.append(f"  {code} {name}: 收盘 {close:.2f} ({chg:+.2f}%){tag}")
             else:
-                lines.append(f"  {code} {name}: 今日无行情")
+                # 数据已到但这只没有 → 查停牌
+                susp = con.execute(
+                    "SELECT COUNT(*) FROM suspend_d WHERE ts_code=? AND trade_date=?",
+                    (code + suf, today)).fetchone()[0]
+                if susp:
+                    lines.append(f"  {code} {name}: 停牌")
+                else:
+                    lines.append(f"  {code} {name}: 今日无行情")
     con.close()
     return lines
 
@@ -300,7 +307,8 @@ def _system_status_line():
                 import json as _j
                 from vinf.timeutil import to_cn
                 from datetime import datetime as _dt
-                r = _j.load(open(lp, encoding="utf-8"))
+                with open(lp, encoding="utf-8") as _fh:
+                    r = _j.load(_fh)
                 started = r.get("started_at", "")
                 if not started:
                     continue
@@ -308,7 +316,9 @@ def _system_status_line():
                 if st >= cutoff and r.get("exit_code") in (3, 4):
                     ack_p = os.path.join(OPS_STATUS, "ACKNOWLEDGED.md")
                     if os.path.isfile(ack_p):
-                        if any(job in ln for ln in open(ack_p, encoding="utf-8")):
+                        with open(ack_p, encoding="utf-8") as _fh:
+                            acked = any(job in ln for ln in _fh)
+                        if acked:
                             continue
                     issues.append(_job_names_cn.get(job, job))
             except Exception:
@@ -383,9 +393,10 @@ def _plan_summary_lines(label, accounts=(("main_300k", 300_000),),
         entry = None
         try:
             p = os.path.join(ACCOUNTS_DIR, acc, "plans.jsonl")
-            for ln in open(p, encoding="utf-8"):
-                if ln.strip():
-                    entry = ln
+            with open(p, encoding="utf-8") as _fh:
+                for ln in _fh:
+                    if ln.strip():
+                        entry = ln
         except Exception:
             entry = None
         if not entry:

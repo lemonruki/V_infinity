@@ -117,7 +117,8 @@ def _ops_due_checks(now):
         ran_today, detail = False, {"expect": name}
         if os.path.isfile(lp):
             try:
-                j = json.load(open(lp, encoding="utf-8"))
+                with open(lp, encoding="utf-8") as _fh:
+                    j = json.load(_fh)
                 st = to_cn(datetime.fromisoformat(j["started_at"]))
                 ran_today = st.date() == now.date()
                 detail.update(started=j["started_at"], exit=j.get("exit_code"))
@@ -138,10 +139,11 @@ def job_health_check(rec):
     ack = {}
     ack_path = os.path.join(OLD_OPS_STATUS, "ACKNOWLEDGED.md")
     if os.path.isfile(ack_path):
-        for ln in open(ack_path, encoding="utf-8"):
-            parts = ln.rstrip("\n").split("\t")
-            if len(parts) >= 3:
-                ack[parts[0]] = (parts[1], parts[2])       # key -> (原因, 审查结论编号)
+        with open(ack_path, encoding="utf-8") as _fh:
+            for ln in _fh:
+                parts = ln.rstrip("\n").split("\t")
+                if len(parts) >= 3:
+                    ack[parts[0]] = (parts[1], parts[2])       # key -> (原因, 审查结论编号)
     for name, (hh, mm) in due.items():
         not_due = (now.hour, now.minute) < (hh, mm)
         expect_day = yesterday if not_due else today
@@ -153,7 +155,8 @@ def job_health_check(rec):
         detail = {"expect": p}
         if os.path.isfile(p):
             try:
-                j = json.load(open(p, encoding="utf-8"))
+                with open(p, encoding="utf-8") as _fh:
+                    j = json.load(_fh)
                 st = to_cn(datetime.fromisoformat(j["started_at"]))
                 ran_today = st.date() == (now - timedelta(days=1) if not_due else now).date()
                 ok = ran_today and j.get("exit_code") in (0, 2)
@@ -246,7 +249,8 @@ def job_health_check(rec):
 
 def job_holdings_snapshot(rec):
     # sha 校验（审查方脚本，先验指纹再执行）
-    sha = hashlib.sha256(open(HOLDINGS_SCRIPT, "rb").read()).hexdigest()
+    with open(HOLDINGS_SCRIPT, "rb") as _fh:
+        sha = hashlib.sha256(_fh.read()).hexdigest()
     if sha != HOLDINGS_SHA:
         return {"steps": [_step("sha_check", False, expect=HOLDINGS_SHA[:12], got=sha[:12])],
                 "metrics": {"aborted": "sha_mismatch"}}
@@ -407,8 +411,9 @@ def _stk_limit_day(today):
         return lim, "relay"
     try:
         import tushare as ts
-        token = open(r"D:\stockdb\secrets\tushare_official.key.txt",
-                     encoding="utf-8").read().strip()
+        with open(r"D:\stockdb\secrets\tushare_official.key.txt",
+                  encoding="utf-8") as _fh:
+            token = _fh.read().strip()
         ts.set_token(token)
         df = ts.pro_api().stk_limit(trade_date=today)
         if df is not None and len(df):
@@ -495,7 +500,8 @@ def job_auction_full(rec):
         pending = None
         if os.path.isfile(rc_path):
             try:
-                pending = json.load(open(rc_path, encoding="utf-8"))
+                with open(rc_path, encoding="utf-8") as _fh:
+                    pending = json.load(_fh)
             except Exception:
                 pending = None
         if pending and pending.get("status") == "pending" and hhmmss >= "093100":
@@ -513,8 +519,8 @@ def job_auction_full(rec):
                 detail.append({"code": s["code"], "auction_px": s["auction_px"],
                                "open": op, "match": m})
             pending.update(status="done" if ok else "failed", checked=iso_cn(), result=detail)
-            json.dump(pending, open(rc_path, "w", encoding="utf-8"),
-                      ensure_ascii=False, indent=1)
+            with open(rc_path, "w", encoding="utf-8") as _fh:
+                json.dump(pending, _fh, ensure_ascii=False, indent=1)
             return {"steps": [_step("spot_check", ok, detail=detail)],
                     "metrics": {"spot_check_ok": ok, "n": len(detail)}}
         return {"steps": [_step("window", True,
@@ -565,9 +571,10 @@ def job_auction_full(rec):
     cand = [r[0] for r in rows if r[4] > 0]
     sample = random.Random("auction_full_" + today).sample(cand, min(5, len(cand)))
     samples = [{"code": c, "auction_px": next(r[3] for r in rows if r[0] == c)} for c in sample]
-    json.dump({"date": today, "status": "pending", "samples": samples,
-               "csv": os.path.basename(out_path), "created": ts_iso},
-              open(rc_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    with open(rc_path, "w", encoding="utf-8") as _fh:
+        json.dump({"date": today, "status": "pending", "samples": samples,
+                   "csv": os.path.basename(out_path), "created": ts_iso},
+                  _fh, ensure_ascii=False, indent=1)
     steps.append(_step("spot_check_pending", True, codes=sample,
                        note="09:31 后重跑 auction_full 补核（撮合价 vs 开盘价）"))
     return {"steps": steps,
@@ -724,7 +731,8 @@ def _research_lock_alive():
     if not os.path.exists(lock):
         return False
     try:
-        parts = open(lock, encoding="utf-8").read().strip().split(None, 1)
+        with open(lock, encoding="utf-8") as _fh:
+            parts = _fh.read().strip().split(None, 1)
         pid = int(parts[0])
         import psutil
         psutil.Process(pid)
@@ -963,7 +971,10 @@ def job_backup_daily(rec):
     if os.path.isfile(rl):
         prev = os.path.join(BACKUP_ROOT, "relay_lastpull.sha256")
         cur = sha256(rl)
-        old = open(prev, encoding="utf-8").read().strip() if os.path.isfile(prev) else ""
+        old = ""
+        if os.path.isfile(prev):
+            with open(prev, encoding="utf-8") as _fh:
+                old = _fh.read().strip()
         need = cur != old
         sz = os.path.getsize(rl) / 1e9
         c_free = shutil.disk_usage("C:\\").free / 1e9
@@ -973,7 +984,8 @@ def job_backup_daily(rec):
         elif need:
             dst = os.path.join(BACKUP_ROOT, "relay_lastpull.db")
             shutil.copy2(rl, dst)
-            open(prev, "w", encoding="utf-8").write(cur)
+            with open(prev, "w", encoding="utf-8") as _fh:
+                _fh.write(cur)
             steps.append(_step("relay_lastpull", True, size_gb=round(sz, 2)))
             manifest.append(("relay_lastpull.db", os.path.getsize(rl), cur))
         else:
@@ -1285,13 +1297,14 @@ def job_fill_am(rec):
             # 竞价 CSV → quotes
             import csv as _csv
             quotes = {}
-            for row in _csv.DictReader(open(csv, encoding="utf-8")):
-                quotes[str(row["code"])] = {
-                    "px": float(row["auction_px"] or 0),
-                    "suspended": row.get("suspended") == "1",
-                    "at_limit_up": row.get("at_limit_up") == "1",
-                    "at_limit_down": row.get("at_limit_down") == "1",
-                }
+            with open(csv, encoding="utf-8") as _fh:
+                for row in _csv.DictReader(_fh):
+                    quotes[str(row["code"])] = {
+                        "px": float(row["auction_px"] or 0),
+                        "suspended": row.get("suspended") == "1",
+                        "at_limit_up": row.get("at_limit_up") == "1",
+                        "at_limit_down": row.get("at_limit_down") == "1",
+                    }
             n_ok, errs, n_skip = 0, [], 0
             for acc, cap in (("main_300k", 300_000), ("main_500k", 500_000)):
                 try:
