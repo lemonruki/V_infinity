@@ -58,9 +58,9 @@ def e7_insider_net_60(b):
 # ---------------- E8 限售股解禁（−） ----------------
 
 @register("e8_unlock_ahead", "event",
-          "E8：已公告、在今天前 7 天到后 30 天（自然日）内解禁的比例合计（占总股本 %）；"
+          "E8：已公告、在今天前 7 天到后 30 天（自然日）内解禁的比例合计（占公告前一交易日流通盘 %）；"
           "解禁带来潜在供给，解禁前后承压",
-          ("unlock_ahead_ratio",), 0, sign_prior=-1)
+          ("unlock_ahead_ratio",), 0, sign_prior=-1, version="2")
 def e8_unlock_ahead(b):
     return np.asarray(b["unlock_ahead_ratio"], float)
 

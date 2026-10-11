@@ -93,10 +93,11 @@ _add(Card(
     "大比例解禁带来潜在抛售供给，解禁前后股价承压",
     "share_float 的解禁安排从公告日的下一个交易日起可知；特征只汇总已公告、解禁日落在 "
     "[今天 − 7 天, 今天 + 30 天] 的解禁；事件的决策日为解禁前约 20 个交易日，且晚于公告日",
-    {"share_float": ("ts_code", "ann_date", "float_date", "float_ratio")},
+    {"share_float": ("ts_code", "ann_date", "float_date", "float_share"),
+     "daily_basic": ("ts_code", "trade_date", "float_share")},
     features=("e8_unlock_ahead",),
     events=(_ev("E8_unlock_5pct", "e8_events", -1, (5, 10, 20, 25), 25, min_ratio=5.0),),
-    note="卡片写的是“占流通盘 ≥ 5%”；Tushare float_ratio 是占总股本比例，见 D-R1b-3"))
+    note="比例 = 解禁股数 ÷ 公告前一交易日的流通股本（占流通盘 %，审查方裁定 D-R1b-3）"))
 
 _add(Card(
     "E9", "融资拥挤", "止盈与回避", -1,

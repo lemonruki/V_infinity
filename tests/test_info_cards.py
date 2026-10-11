@@ -24,7 +24,7 @@ from vinf.alpha import truncation  # noqa: E402
 from vinf.data import pit_grids as PG  # noqa: E402
 
 FAMILY = "synthetic_test"
-INFO = ("forecast", "express", "stk_holdertrade", "share_float", "pledge_stat")
+INFO = ("forecast", "express", "stk_holdertrade", "share_float", "pledge_stat", "daily_basic")
 
 
 @pytest.fixture(scope="module")
@@ -215,15 +215,22 @@ def test_holdertrade_events_merge_and_pledge_attribute():
 
 
 def test_unlock_event_fires_when_cumulative_known_ratio_reaches_threshold():
-    sf = pd.DataFrame([("000001.SZ", "20191001", "20200301", 3.0),
-                       ("000001.SZ", "20200201", "20200301", 4.0),        # 累计 7% → 2 月 1 日公告后才够
-                       ("000002.SZ", "20190101", "20200301", 6.0)],       # 早就公告 → 解禁前 31 天
+    """D-R1b-3：比例 = 解禁股数 ÷ 公告前一交易日的流通股本（daily_basic.float_share，万股）。"""
+    sf = pd.DataFrame([("000001.SZ", "20191001", "20200301", 3.0),        # 公告早于窗口 → 用窗口第一天 100 → 3%
+                       ("000001.SZ", "20200201", "20200301", 4.0),        # 前一交易日 0102 → 100 → 4%，累计 7%
+                       ("000002.SZ", "20190101", "20200301", 6.0)],       # 早就公告 → 6% → 解禁前 31 天
                       columns=PG.FLOAT_COLS)
-    con, g = _tiny({"share_float": sf}, dates=("20200102", "20200203", "20200302"))
+    db = pd.DataFrame([("000001.SZ", "20200102", 100.0), ("000001.SZ", "20200203", 200.0),   # 公告后才变
+                       ("000002.SZ", "20200102", 100.0), ("000002.SZ", "20200203", 100.0)],
+                      columns=["ts_code", "trade_date", "float_share"])
+    con, g = _tiny({"share_float": sf, "daily_basic": db}, dates=("20200102", "20200203", "20200302"))
     try:
+        fe = g.float_events()
         ev = EI.e8_events(g)
     finally:
         con.close()
+    assert fe["float_ratio"].tolist() == pytest.approx([3.0, 4.0, 6.0])
+    assert fe["base_fallback"].tolist() == [True, False, True]
     ev = ev.set_index("code")
     assert ev.loc["000001", "ann_date"] == "20200201" and ev.loc["000001", "magnitude"] == pytest.approx(7.0)
     assert ev.loc["000002", "ann_date"] == "20200130"                    # 20200301 − 31 天
