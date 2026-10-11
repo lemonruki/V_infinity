@@ -40,12 +40,14 @@ def _build(path, dates, codes, which, **kw):
         g = PG.PITGrids(con, dates, codes, family=FAMILY)
         if which == "daily_basic":
             return g.daily_basic(**kw)
+        if which == "moneyflow":
+            return g.moneyflow(**kw)
         if which == "margin":
             return g.margin(("rzye", "rzmre"), **kw)
         if which == "top10":
             return g.top10(**kw)
         if which == "income":
-            return g.fin_first("income", ("n_income_attr_p", "revenue"), **kw)
+            return g.fin("income", ("n_income_attr_p", "revenue"), **kw)
         raise ValueError(which)
     finally:
         con.close()
@@ -77,15 +79,39 @@ def _asof_mismatches(world, which, points, builder=None, tables=None):
 POINTS = [5, 40, 77, 120, 151, 199, 230, 259]
 
 
+def _late_pub_points(world, table, k=8):
+    """泄漏测试专用的重放日：该表在当天 21:35 之后才发布的那些日子（当天就用会露馅）。"""
+    base, tables, _, _ = world
+    dates = base["dates"]
+    pub = tables[table]["_pub"]
+    days = sorted({d for d, hm in (x.split() for x in pub) if hm > CUTOFF and d in dates})
+    idx = [dates.index(d) for d in days]
+    return sorted(set(idx[:: max(1, len(idx) // k)][:k]))
+
+
+def _ann_before_f_ann_points(world, k=8):
+    """ann_date 早于实际公告日 f_ann_date 的那些行：在 (ann_date, f_ann_date] 之间的重放日会露馅。"""
+    base, tables, _, _ = world
+    inc = tables["income"]
+    rows = inc[(inc["f_ann_date"] != "") & (inc["ann_date"] < inc["f_ann_date"])]
+    idx = set()
+    for a, f in zip(rows["ann_date"], rows["f_ann_date"]):
+        t = int(PG.next_trade_idx(base["dates"], a))
+        if t < base["T"] and base["dates"][t] < f:      # 中间夹着交易日：提前使用才露馅
+            idx.add(t)
+    idx = sorted(idx)
+    return sorted(set(idx[:: max(1, len(idx) // k)][:k]))
+
+
 # ---------- 正确实现：按时点重放全部一致 ----------
 
-@pytest.mark.parametrize("which", ["daily_basic", "margin", "top10", "income"])
+@pytest.mark.parametrize("which", ["daily_basic", "moneyflow", "margin", "top10", "income"])
 def test_asof_replay_consistent(world, which):
     assert _asof_mismatches(world, which, POINTS) == []
 
 
-@pytest.mark.parametrize("which,strict", [("daily_basic", False), ("margin", True),
-                                          ("top10", True), ("income", True)])
+@pytest.mark.parametrize("which,strict", [("daily_basic", False), ("moneyflow", False),
+                                          ("margin", True), ("top10", True), ("income", True)])
 def test_info_dates_obey_rules(world, which, strict):
     base, _, full, _ = world
     g = _build(full, base["dates"], base["codes"], which, return_info=True)
@@ -96,14 +122,19 @@ def test_info_dates_obey_rules(world, which, strict):
     assert PG.audit_info_dates(info, base["dates"], strict=strict) == 0
 
 
-def test_margin_row_t_is_previous_trading_day(world):
+def test_margin_lag_by_exchange(world):
+    """裁定 1：沪市第 t 行用前 1 个交易日，深市用前 2 个交易日。"""
     base, tables, full, _ = world
     g = _build(full, base["dates"], base["codes"], "margin", return_info=True)
     info = g["margin__info"]
     d = np.array([float(x) for x in base["dates"]])
-    ok = np.isfinite(info[1:])
-    assert (info[1:][ok] == np.broadcast_to(d[:-1, None], info[1:].shape)[ok]).all()
-    assert np.isnan(g["margin_rzye_l1"][0]).all()          # 窗口第一天没有前一日数据（预热）
+    sz = np.array([str(c).startswith(("0", "3")) for c in base["codes"]])
+    for lag, cols in ((1, ~sz), (2, sz)):
+        sub = info[lag:, cols]
+        ok = np.isfinite(sub)
+        assert ok.any()
+        assert (sub[ok] == np.broadcast_to(d[:-lag, None], sub.shape)[ok]).all()
+        assert np.isnan(g["margin_rzye_lag"][:lag, cols]).all()   # 窗口头几天没有对应数据（预热）
 
 
 # ---------- 故意提前一天：必须被抓到 ----------
@@ -126,17 +157,13 @@ def test_margin_lag0_refused(world):
         _build(full, base["dates"], base["codes"], "margin", lag={"SH": 0, "SZ": 1})
 
 
-def test_sz_t_plus_2_publication_needs_longer_lag(world):
-    """SCHEMA 记载深市有时 T+2 才发布：这种情况下滞后 1 日会被抓到，深市滞后 2 日则一致。
-    （规则 1 定的是一律滞后 1 日；是否给深市加到 2 日请审查方裁定，见 PR。）"""
-    base, _, _, _ = world
-    tables = make_synth_tables(base, seed=5, sz_t2_frac=0.3)
-    lag1 = _asof_mismatches(world, "margin", POINTS, tables=tables)
-    assert lag1 and all(k.startswith("margin_") for _, k in lag1)
-
-    def lag2(p, ds, cs):
-        return _build(p, ds, cs, "margin", lag={"SH": 1, "SZ": 2})
-    assert _asof_mismatches(world, "margin", POINTS, builder=lag2, tables=tables) == []
+def test_sz_margin_with_one_day_lag_caught(world):
+    """裁定 1：深市有时 t+2 才发布（合成数据默认 30% 深市行如此），深市只滞后 1 日 → 被抓到；
+    默认（深市 2 日）一致（见 test_asof_replay_consistent[margin]）。"""
+    def sz_lag1(p, ds, cs):
+        return _build(p, ds, cs, "margin", lag={"SH": 1, "SZ": 1})
+    bad = _asof_mismatches(world, "margin", POINTS, builder=sz_lag1)
+    assert bad and all(k.startswith("margin_") for _, k in bad)
 
 
 @pytest.mark.parametrize("which", ["top10", "income"])
@@ -147,7 +174,10 @@ def test_announcement_same_day_caught(world, which, monkeypatch):
                         lambda dates, day: np.searchsorted(np.asarray(dates),
                                                            np.asarray(day, dtype=object),
                                                            side="left"))
-    assert _asof_mismatches(world, which, POINTS)
+    table = {"top10": "top10_holders", "income": "income"}[which]
+    pts = _late_pub_points(world, table)
+    assert pts                                               # 合成数据里有盘后/深夜公告
+    assert _asof_mismatches(world, which, pts)
     base, _, full, _ = world
     g = _build(full, base["dates"], base["codes"], which, return_info=True)
     info = [v for k, v in g.items() if k.endswith("__info")][0]
@@ -158,38 +188,46 @@ def test_income_using_ann_date_instead_of_f_ann_date_caught(world, monkeypatch):
     """规则 4：用 ann_date（可能早于实际公告日）而不是 f_ann_date → 重放不一致。"""
     monkeypatch.setattr(PG, "_ann_col",
                         lambda df: df["ann_date"].astype("string").fillna("").str.strip())
-    assert _asof_mismatches(world, "income", POINTS)
+    pts = _ann_before_f_ann_points(world)
+    assert pts
+    assert _asof_mismatches(world, "income", pts)
 
 
 def test_income_correction_backfill_caught(world, monkeypatch):
-    """规则 4：用更正后的数值回填历史（取最后一次公告的数值、却按第一次公告日生效）→ 被抓到。"""
-    real_first = PG.first_announcements
+    """裁定 4：把更正后的数值回填到首次公告起的历史 → 按时点重放不一致。"""
+    real = PG.PITGrids.fin_events
 
-    def backfill(df):
-        first = real_first(df)
-        last = (df.sort_values(["j", "end_date", "ann"])
-                  .drop_duplicates(["j", "end_date"], keep="last"))
-        vals = last.set_index(["j", "end_date"])[["n_income_attr_p", "revenue"]]
-        first = first.set_index(["j", "end_date"])
-        first[["n_income_attr_p", "revenue"]] = vals.loc[first.index]
-        return first.reset_index()
-    monkeypatch.setattr(PG, "first_announcements", backfill)
+    def backfill(self, table, fields, **kw):
+        ev = real(self, table, fields, **kw)
+        last = ev.sort_values("ann").groupby(["j", "end_date"])[list(fields)].transform("last")
+        ev[list(fields)] = last.to_numpy()              # 每次公告都用“最后一次”的数值
+        return ev
+    monkeypatch.setattr(PG.PITGrids, "fin_events", backfill)
     assert _asof_mismatches(world, "income", POINTS)
 
 
-def test_income_correction_never_used(world, tmp_path):
-    """规则 4：更正版本一律不用——删掉所有更正行，网格完全不变。"""
+def test_income_correction_applies_only_from_its_availability(world, tmp_path):
+    """裁定 4：更正从更正公告的下一个交易日起替换数值；之前的历史保留首次公告的值。
+    做法：与“删掉全部更正行”的网格比，每只股票在它第一个更正生效日之前完全相同，之后确有不同。"""
     base, tables, full, _ = world
     inc = tables["income"]
-    inc2 = inc.assign(_k=inc["ts_code"] + inc["end_date"])
-    has_corr = inc2["_k"].duplicated(keep=False)
-    assert has_corr.any()                                    # 合成数据里确实有更正
-    first_only = inc2[~inc2["_k"].duplicated(keep="first")].drop(columns="_k")
-    p2 = write_db(dict(tables, income=first_only), str(tmp_path / "nocorr.db"))
+    key = inc["ts_code"] + inc["end_date"]
+    corr = inc[key.duplicated(keep="first")]
+    assert len(corr)                                         # 合成数据里确实有更正
+    p2 = write_db(dict(tables, income=inc[~key.duplicated(keep="first")]),
+                  str(tmp_path / "nocorr.db"))
     a = _build(full, base["dates"], base["codes"], "income")
     b = _build(p2, base["dates"], base["codes"], "income")
-    for k in a:
-        assert _same(a[k], b[k]), k
+    codes = [str(c) for c in base["codes"]]
+    differs_after = 0
+    for code, grp in corr.groupby(corr["ts_code"].str[:6]):
+        j = codes.index(code)
+        e = int(PG.next_trade_idx(base["dates"], grp["f_ann_date"].min()))
+        for k in a:
+            assert _same(a[k][:e, j], b[k][:e, j]), (code, k)
+        differs_after += int(not _same(a["fin_n_income_attr_p"][e:, j],
+                                       b["fin_n_income_attr_p"][e:, j]))
+    assert differs_after > 0
 
 
 def test_income_f_ann_date_fallback_to_ann_date(world):
@@ -211,7 +249,7 @@ def test_late_old_period_does_not_override_newer(tmp_path):
     p = write_db({"income": inc}, str(tmp_path / "late.db"))
     con = _con(p)
     try:
-        g = PG.PITGrids(con, dates, ["000001"], family=FAMILY).fin_first(
+        g = PG.PITGrids(con, dates, ["000001"], family=FAMILY).fin(
             "income", ("n_income_attr_p",))
     finally:
         con.close()
@@ -288,7 +326,8 @@ def test_grids_shape_and_units(world):
 
 
 def test_correction_of_pre_window_report_not_taken_as_first(tmp_path):
-    """报告期在窗口前第一次公告、窗口内才更正：更正行不能被当成“第一次公告”使用。"""
+    """报告期在窗口前第一次公告、窗口内更正：更正行不是“第一次公告”（is_first=False）；
+    按裁定 4 它从自己的下一个交易日起可用；窗口前的数值（30）一律不读。"""
     import pandas as pd
     dates = ["20200102", "20200103", "20200106"]
     inc = pd.DataFrame([
@@ -299,8 +338,75 @@ def test_correction_of_pre_window_report_not_taken_as_first(tmp_path):
     p = write_db({"income": inc}, str(tmp_path / "pre.db"))
     con = _con(p)
     try:
-        g = PG.PITGrids(con, dates, ["000001"], family=FAMILY).fin_first(
+        G = PG.PITGrids(con, dates, ["000001"], family=FAMILY)
+        ev = G.fin_events("income", ("n_income_attr_p",))
+        g = G.fin("income", ("n_income_attr_p",))
+    finally:
+        con.close()
+    assert len(ev) == 1 and not ev["is_first"].iloc[0]
+    np.testing.assert_array_equal(g["fin_n_income_attr_p"][:, 0], [np.nan, 99, 99])
+
+
+def test_prior_check_window_is_three_years(tmp_path):
+    """裁定 3：“窗口前是否公告过”最多往前看 3 年：4 年前的公告不算，3 年内的算。"""
+    import pandas as pd
+    dates = ["20200102", "20200103"]
+    rows = [("000001.SZ", "20160105", "20160105", "20151231", "1", "1", "1", "x"),  # 4 年前
+            ("000001.SZ", "20200102", "20200102", "20151231", "1", "2", "1", "x"),
+            ("000002.SZ", "20170605", "20170605", "20170331", "1", "1", "1", "x"),  # 3 年内
+            ("000002.SZ", "20200102", "20200102", "20170331", "1", "2", "1", "x")]
+    inc = pd.DataFrame(rows, columns=["ts_code", "ann_date", "f_ann_date", "end_date",
+                                      "report_type", "n_income_attr_p", "revenue", "_pub"])
+    p = write_db({"income": inc}, str(tmp_path / "y3.db"))
+    con = _con(p)
+    try:
+        ev = PG.PITGrids(con, dates, ["000001", "000002"], family=FAMILY).fin_events(
             "income", ("n_income_attr_p",))
     finally:
         con.close()
-    assert np.isnan(g["fin_n_income_attr_p"]).all()          # 99 一律不用；30 在窗口前，不读
+    first = dict(zip(ev["ts_code"].str[:6], ev["is_first"]))
+    assert first == {"000001": True, "000002": False}
+
+
+@pytest.mark.parametrize("table,has_f,keys", [("income", True, ("end_date", "report_type")),
+                                              ("top10_holders", False, ("end_date",))])
+def test_prior_check_sql_reads_no_value_columns(world, table, has_f, keys):
+    """裁定 3：窗口前检查的 SQL 只读键列和日期列，不读任何数值列（sqlite 授权回调逐列记录）。"""
+    base, _, full, _ = world
+    con = _con(full)
+    reads = set()
+
+    def auth(action, arg1, arg2, dbname, source):
+        if action == sqlite3.SQLITE_READ:
+            reads.add((arg1, arg2))
+        return sqlite3.SQLITE_OK
+    try:
+        sql = f"SELECT 1 FROM [{table}] WHERE {PG._prior_announcement_sql(table, has_f, keys)}"
+        con.set_authorizer(auth)
+        con.execute(sql, ("20170101", "20200102")).fetchall()
+        con.set_authorizer(None)
+    finally:
+        con.close()
+    cols = {c for t, c in reads if t == table}
+    assert cols and cols <= {"ts_code", "end_date", "report_type", "ann_date", "f_ann_date"}, cols
+
+
+def test_top10_change_ignores_later_announced_older_period(tmp_path):
+    """一季报先于年报公告时，一季报的“上一期”只能是当时已公告的三季报，
+    不能因为之后才公告的年报而改变（否则用到未来信息）。"""
+    import pandas as pd
+    dates = ["20200410", "20200413", "20200420", "20200428", "20200429"]
+    rows = [("000001.SZ", "20191025", "20190930", "h", "1", "40", "c", "x"),   # 窗口前，不读
+            ("000001.SZ", "20200410", "20200331", "h", "1", "50", "c", "x"),   # 一季报先公告
+            ("000001.SZ", "20200427", "20191231", "h", "1", "45", "c", "x")]   # 年报后公告
+    t10 = pd.DataFrame(rows, columns=["ts_code", "ann_date", "end_date", "holder_name",
+                                      "hold_amount", "hold_ratio", "holder_type", "_pub"])
+    p = write_db({"top10_holders": t10}, str(tmp_path / "t10.db"))
+    con = _con(p)
+    try:
+        g = PG.PITGrids(con, dates, ["000001"], family=FAMILY).top10()
+    finally:
+        con.close()
+    # 一季报从 20200413 起可用；窗口内没有已公告的更早报告期 → chg 为 NaN（而不是 50−45）
+    np.testing.assert_array_equal(g["top10_ratio"][:, 0], [np.nan, 50, 50, 50, 50])
+    assert np.isnan(g["top10_ratio_chg"][:, 0]).all()

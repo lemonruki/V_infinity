@@ -6,8 +6,9 @@
 
 模拟的延迟：
 - daily_basic：t 日 17:30 入库（close_t，早于 21:35）；
-- margin_detail：沪市 t+1 日 08:30，深市 t+1 日 18:30（更晚，但早于 21:35）；
-  sz_t2_frac>0 时，一部分深市数据拖到 t+2 日 08:30（SCHEMA 记载的“深市 T+1~T+2”）；
+- moneyflow：t 日 19:00 入库（close_t），字段名按 Tushare 官方文档，金额万元、量手；
+- margin_detail：沪市 t+1 日 08:30，深市 t+1 日 18:30；sz_t2_frac（默认 0.3）的深市数据
+  拖到 t+2 日 08:30（SCHEMA 记载的“深市 T+1~T+2”，所以深市要滞后 2 日）；
 - top10_holders：ann_date 当天不同时刻公告（07:30 盘前 / 12:00 / 19:30 盘后 / 23:30 深夜）；
 - income：实际公告日 f_ann_date，部分行 ann_date 早于 f_ann_date，部分 f_ann_date 为空；
   一部分报告期在之后更正（同报告期、更晚公告、数值不同）。
@@ -28,7 +29,7 @@ def _quarter_ends(first_year, last_year):
             for md in ("0331", "0630", "0930", "1231")]
 
 
-def make_synth_tables(base, seed=0, *, sz_t2_frac=0.0, margin_frac=0.6,
+def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
                       correction_frac=0.15):
     """返回 {表名: DataFrame}。base 来自 synth_base.make_synth_base。"""
     rng = np.random.default_rng(seed)
@@ -51,6 +52,19 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.0, margin_frac=0.6,
         "total_mv": np.round(base["total_mv"][tt, jj], 4),
     })
     db["_pub"] = db["trade_date"] + " 1730"
+
+    # ---- moneyflow（close_t，Tushare 官方字段名）----
+    mf = pd.DataFrame({"ts_code": db["ts_code"], "trade_date": db["trade_date"]})
+    amt_wan = base["amount"][tt, jj] / 1e4                       # 元 → 万元
+    for size, share in (("sm", 0.35), ("md", 0.30), ("lg", 0.20), ("elg", 0.15)):
+        for side in ("buy", "sell"):
+            a = amt_wan * share * rng.uniform(0.8, 1.2, len(tt)) / 2
+            mf[f"{side}_{size}_amount"] = np.round(a, 2)
+            mf[f"{side}_{size}_vol"] = np.round(a * 1e4 / base["raw_close"][tt, jj] / 100, 0)  # 手
+    mf["net_mf_amount"] = np.round(sum(mf[f"buy_{s}_amount"] - mf[f"sell_{s}_amount"]
+                                       for s in ("sm", "md", "lg", "elg")), 2)
+    mf["net_mf_vol"] = 0
+    mf["_pub"] = mf["trade_date"] + " 1900"
 
     # ---- margin_detail（滞后发布）----
     elig = rng.random(N) < margin_frac
@@ -94,7 +108,7 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.0, margin_frac=0.6,
                 ytd = 0.0
             ytd += ni_level * (1 + rng.normal(0.02, 0.2))
             v = round(ytd, 2)
-            ann_early = (pd.Timestamp(ann_day) - pd.Timedelta(days=int(rng.integers(0, 3)))).strftime("%Y%m%d")
+            ann_early = (pd.Timestamp(ann_day) - pd.Timedelta(days=int(rng.integers(0, 6)))).strftime("%Y%m%d")
             f_ann = "" if rng.random() < 0.1 else ann_day
             rows_inc.append((ts[j], ann_early if f_ann else ann_day, f_ann, q, "1",
                              v, round(v * 8, 2), f"{ann_day} {tm}"))
@@ -108,7 +122,8 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.0, margin_frac=0.6,
                                           "hold_amount", "hold_ratio", "holder_type", "_pub"])
     inc = pd.DataFrame(rows_inc, columns=["ts_code", "ann_date", "f_ann_date", "end_date",
                                           "report_type", "n_income_attr_p", "revenue", "_pub"])
-    return {"daily_basic": db, "margin_detail": md, "top10_holders": t10, "income": inc}
+    return {"daily_basic": db, "moneyflow": mf, "margin_detail": md,
+            "top10_holders": t10, "income": inc}
 
 
 def write_db(tables, path):
