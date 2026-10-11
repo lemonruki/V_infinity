@@ -42,4 +42,11 @@
 - [x] **C7 衰减监控和周报**：W5 衰减监控按周批量运行，输出 markdown 周报，内容包括滚动 IC、报警、前推账户与随机分布的对照。
 - [x] **C8 PIT 申万一级行业网格**（审查方 2026-10-11 新增）：基于 `index_member_all`（in_date / out_date）构造 PIT 申万一级行业网格，接入事件研究对照组和 C5 的中性化；表结构按 Tushare 官方字段写，运行时检查缺列。
 
+## R1：alpha 研究的前半段做成代码（审查方 2026-10-11 布置；不跑真实数据）
+- [x] **R1a `scripts/research_run.py`**：一条命令完成 integrity、W2 淘汰、W3 滚动组合、PBO、DSR，输出标准化 markdown 报告和 JSON；必须带 `--start-order`，family 必填，自动登记试验、检查预算。
+- [ ] **R1b E6–E9**（高优先级）：按 `docs/ALPHA_CANDIDATES.md` 写成特征或事件定义，sign_prior、理由、PIT 规则事先写定。
+- [ ] **R1c E1–E3、E10–E14**。
+- [ ] **R1d E4、E5**：5 分钟线类，只写定义、不登记（等 R2 回补和质检）。
+- E15 暂缓（要先做事件分类）。
+
 每个任务的 PR 描述末尾都要列出“需要 Zcode 在真实数据上确认的事项”。

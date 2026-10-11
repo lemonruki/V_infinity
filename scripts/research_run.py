@@ -1,0 +1,86 @@
+# -*- coding: utf-8 -*-
+"""R1 研究流水线的真实数据入口（Zcode 在本机运行）：一条命令跑完
+integrity → W2 淘汰 → W3 滚动组合 → PBO → DSR，输出 REPORT.md 和 result.json。
+
+    python scripts/research_run.py --family <家族> --start-order REVIEW_1xx [--features a,b,c]
+                                   [--neutralize size|industry+size] [--out <目录>]
+
+- --start-order（审查方开工令）和 --family 必填，缺一个直接退出，不读数据。
+- 数据只读设计期 20200102..20231229（S10）：经 research_engine.load_base（带 family 守卫）和
+  vinf.data.pit_grids.PITGrids（带 s10_guard）读取，不连任何其他数据服务。
+- 每次评估、训练都登记试验；运行前按计划的配置数检查本周预算，不够直接退出。
+- 只核对事先固定的门槛，不构成显著性结论。
+"""
+import argparse
+import os
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+
+START, END = "20200102", "20231229"
+OUT_ROOT = r"D:\stockdb\vinf_factors\out\research_run"
+
+
+def load_real(family):
+    """真实数据：基础网格 + PIT 扩展网格（含 sw_l1）。只在本机可用。"""
+    import numpy as np
+    from research_engine import load_base
+    from vinf.bt.engine2 import augment_base
+    from vinf.data.core import connect_ro
+    from vinf.data.pit_grids import PITGrids, FIN_HISTORY_FLOOR
+    con = connect_ro()
+    try:
+        base = augment_base(load_base(con, start=START, end=END, family=family), con)
+        dates = [str(x) for x in base["dates"]]
+        g = PITGrids(con, dates, base["codes"], family=family,
+                     fin_history_start=max(FIN_HISTORY_FLOOR, str(int(dates[0][:4]) - 3) + dates[0][4:]))
+        for part in (g.daily_basic(), g.moneyflow(), g.margin(("rzye", "rzmre")), g.top10(),
+                     g.fin_metrics(), g.limit_touch(), g.limit_list(), g.industry()):
+            base.update({k: np.asarray(v, float) for k, v in part.items()})
+    finally:
+        con.close()
+    return base
+
+
+def parse(argv=None):
+    ap = argparse.ArgumentParser(description="R1 研究流水线（integrity → W2 → W3 → PBO → DSR）")
+    ap.add_argument("--family", required=True, help="研究家族（S10、试验登记，必填）")
+    ap.add_argument("--start-order", required=True, help="审查方开工令编号，例如 REVIEW_106（必填）")
+    ap.add_argument("--features", default="all", help="逗号分隔的特征名，默认 all = 登记表里全部特征")
+    ap.add_argument("--neutralize", choices=["none", "size", "industry+size"], default="none")
+    ap.add_argument("--out", default=None, help=f"输出目录，默认 {OUT_ROOT}\\<时间戳>_<family>")
+    return ap.parse_args(argv)
+
+
+def main(argv=None, loader=None, trials_path=None):
+    a = parse(argv)
+    from vinf.alpha import research_pipeline as P
+    from vinf.alpha import registry as R
+    try:
+        P.check_start_order(a.start_order)                # 先查开工令，再读数据
+    except ValueError as e:
+        sys.exit(str(e))
+    import export_registry
+    export_registry.load_all_features()
+    names = list(R.REGISTRY) if a.features == "all" else [s.strip() for s in a.features.split(",") if s.strip()]
+    unknown = [n for n in names if n not in R.REGISTRY]
+    if unknown:
+        sys.exit(f"未登记的特征：{unknown}")
+    t0 = time.time()
+    base = (loader or load_real)(a.family)
+    print(f"[load] T={base['T']} N={base['N']} {base['dates'][0]}..{base['dates'][-1]} "
+          f"{time.time() - t0:.0f}s", flush=True)
+    res = P.run(base, {n: R.REGISTRY[n] for n in names}, family=a.family, start_order=a.start_order,
+                trials_path=trials_path,
+                neutralize_how=None if a.neutralize == "none" else a.neutralize)
+    out = a.out or os.path.join(OUT_ROOT, time.strftime("%Y%m%d_%H%M%S") + "_" + a.family)
+    md, js = P.write_outputs(res, out)
+    print(f"[{res['status']}] {time.time() - t0:.0f}s → {md}", flush=True)
+    return 0 if res["status"] == "complete" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
