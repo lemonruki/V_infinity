@@ -44,6 +44,7 @@ def load_all_features():
 
 def render():
     from vinf.alpha import registry as R
+    from vinf.alpha import cards as C
     mods = load_all_features()
     by_cat = {}
     for f in R.REGISTRY.values():
@@ -53,6 +54,12 @@ def render():
              f"共 {len(R.REGISTRY)} 个特征（{summary}）；来源模块：{', '.join(mods)}。",
              "",
              R.export_markdown(),
+             "",
+             "## 候选卡（`vinf/alpha/cards.py`，定义见 `docs/ALPHA_CANDIDATES.md`）",
+             "",
+             "试验次数 = 卡片参数网格的大小（每个特征、每个事件定义各 1 次）。卡片只定义“测什么”，不代表有效。",
+             "",
+             C.export_markdown(),
              ""]
     return "\n".join(lines)
 

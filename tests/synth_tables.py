@@ -15,7 +15,10 @@
 - index_member_all（C8，申万一级行业成分，Tushare 字段名）：部分股票在窗口内调整行业。调整公告一半提前
   2 个交易日 18:00 发布，一半在生效日（in_date）当天 23:30 才发布（晚于 21:35）；旧记录的 out_date
   一半等于新记录的 in_date、一半是它的前一个自然日（两种口径都要能处理）。旧记录被“改写”出 out_date，
-  用 _key 表示同一条记录的不同版本（load_into 只保留截止时刻前最后一版）。
+  用 _key 表示同一条记录的不同版本（load_into 只保留截止时刻前最后一版）；
+- R1b 信息面（Tushare 字段名）：forecast（同一报告期 1–2 次预告，第二次是修正）、express、stk_holdertrade、
+  share_float（解禁安排在解禁日前 5–200 天公告，可以早于窗口）都在公告日当天不同时刻发布（含 23:30）；
+  pledge_stat 每 5 个交易日一期，截止日后 1–4 个交易日 18:00 才发布（所以 PIT 规则要滞后 5 个交易日）。
 """
 import os
 import sqlite3
@@ -133,7 +136,8 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
                                           "report_type", "n_income_attr_p", "revenue", "_pub"])
     out = {"daily_basic": db, "moneyflow": mf, "margin_detail": md,
            "top10_holders": t10, "income": inc,
-           "index_member_all": _sw_member_table(dates, ts, seed)}
+           "index_member_all": _sw_member_table(dates, ts, seed),
+           **_info_tables(dates, ts, seed)}
     if truth is not None:
         out.update(_price_limit_tables(base, truth, ts, dates, rng))
     return out
@@ -176,6 +180,63 @@ def _price_limit_tables(base, truth, ts, dates, rng):
                                    "_pub": [dates[k] + " 1800" for k in kt]}))
     ll = pd.concat([ll, *extra], ignore_index=True)
     return {"daily": daily, "stk_limit": stk, "limit_list_d": ll}
+
+
+def _info_tables(dates, ts, seed):
+    """R1b 的五张信息面表（见模块说明）。独立的随机数流，不改变其他表。"""
+    rng = np.random.default_rng([seed, 9])
+    T = len(dates)
+
+    def pub(day):
+        return f"{day} {TIMES_ANN[int(rng.integers(len(TIMES_ANN)))]}"
+
+    def cal(day, k):
+        return (pd.Timestamp(day) + pd.Timedelta(days=int(k))).strftime("%Y%m%d")
+
+    fc, ex, ht, sf, pl = [], [], [], [], []
+    years = sorted({d[:4] for d in dates})
+    for code in ts:
+        for y in years:
+            for q in ("0331", "0630", "0930", "1231"):
+                end = y + q
+                if end > dates[-1] or rng.random() > 0.35:
+                    continue
+                k = int(rng.integers(0, T))
+                if dates[k] <= end:
+                    continue
+                lo = float(np.round(rng.normal(20, 60), 2))
+                hi = float(np.round(lo + rng.uniform(10, 40), 2))
+                fc.append((code, dates[k], end, "预增" if lo > 0 else "预减", lo, hi, pub(dates[k])))
+                if rng.random() < 0.4 and k + 5 < T:            # 修正预告：更晚公告、区间移动
+                    k2 = int(rng.integers(k + 1, min(T, k + 25)))
+                    sh = float(np.round(rng.normal(0, 30), 2))
+                    fc.append((code, dates[k2], end, "修正", lo + sh, hi + sh, pub(dates[k2])))
+                if rng.random() < 0.3 and k + 3 < T:
+                    k3 = int(rng.integers(k + 1, min(T, k + 40)))
+                    ex.append((code, dates[k3], end, float(np.round(rng.normal(15, 60), 2)), pub(dates[k3])))
+        for _ in range(int(rng.poisson(len(years) * 1.5))):
+            k = int(rng.integers(0, T))
+            ht.append((code, dates[k], "GPC"[int(rng.integers(3))], "IN" if rng.random() < 0.45 else "DE",
+                       float(np.round(rng.uniform(0.01, 3.0), 4)), pub(dates[k])))
+        if rng.random() < 0.3:
+            for _ in range(int(rng.integers(1, 3))):
+                fd = dates[int(rng.integers(0, T))]
+                ann = cal(fd, -int(rng.integers(5, 200)))
+                sf.append((code, ann, fd, float(np.round(rng.uniform(0.5, 15.0), 3)), pub(ann)))
+        r = float(rng.uniform(0, 40))
+        for k in range(0, T, 5):
+            r = float(np.clip(r + rng.normal(0, 2), 0, 80))
+            k_pub = min(T - 1, k + int(rng.integers(1, 5)))
+            pl.append((code, dates[k], round(r, 3), f"{dates[k_pub]} 1800"))
+    return {
+        "forecast": pd.DataFrame(fc, columns=["ts_code", "ann_date", "end_date", "type",
+                                              "p_change_min", "p_change_max", "_pub"]),
+        "express": pd.DataFrame(ex, columns=["ts_code", "ann_date", "end_date", "yoy_net_profit", "_pub"]),
+        "stk_holdertrade": pd.DataFrame(ht, columns=["ts_code", "ann_date", "holder_type", "in_de",
+                                                     "change_ratio", "_pub"]),
+        "share_float": pd.DataFrame(sf, columns=["ts_code", "ann_date", "float_date", "float_ratio", "_pub"]),
+        "pledge_stat": pd.DataFrame(pl, columns=["ts_code", "end_date", "pledge_ratio", "_pub"]),
+    }
 
 
 SW_L1 = ("801010.SI", "801030.SI", "801040.SI", "801050.SI", "801080.SI",

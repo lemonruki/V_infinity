@@ -40,6 +40,8 @@ ALLOWED_INPUTS = frozenset({
     "fin_ni_yoy", "fin_rev_yoy", "fin_ni_sue", "fin_rev_sue",
     # C3d：盘中触及涨停（daily.high ≥ stk_limit.up_limit）、涨停封单金额（limit_list_d），close_t
     "touch_lu", "ll_fd_amount",
+    # R1b（E6–E8）：信息面事件网格。只在公告日的下一个交易日（事件行）有值；解禁只汇总已公告的
+    "ev_fcst_up", "ev_yoy_ann", "ev_insider_net", "unlock_ahead_ratio",
 })
 
 # 明确禁止的键及理由（报错时给出）。不在白名单里的键同样拒绝，这里只是给常见陷阱写清原因。

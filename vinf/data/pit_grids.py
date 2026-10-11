@@ -10,6 +10,9 @@
 | margin_detail | t 日数据 t+1 早上才发布，深市更晚：沪市滞后 1 个交易日、深市滞后 2 个交易日 | 沪：t 的前 1 个交易日；深：前 2 个交易日 |
 | top10_holders | 按 ann_date 对齐，公告日的**下一个交易日**起可用（盘后公告当天用不上） | ann_date < t |
 | index_member_all（申万行业成分） | 进出都滞后一个交易日：in_date 的下一个交易日起生效；out_date 之后的第一个交易日仍沿用，再往后失效；同时有效取 in_date 最晚的 | in_date < t，且 out_date ≥ t 的前一个交易日 |
+| forecast / express / stk_holdertrade（R1b：业绩预告、快报、股东增减持） | 按 ann_date 的下一个交易日落在事件行上（不向后延续） | ann_date < t |
+| share_float（R1b：限售解禁） | 解禁安排在公告日的下一个交易日起可知；第 t 行汇总 float_date 落在 [dates[t] − 7 天, dates[t] + 30 天]（自然日）且已公告的解禁 | ann_date < t |
+| pledge_stat（R1b：股权质押，周度） | 没有发布日期列：截止日 end_date 的下一个交易日再往后 PLEDGE_LAG（5）个交易日起可用，向后延续 | end_date 的下一交易日 + 5 ≤ t |
 | income 等财报 | 按实际公告日（f_ann_date 优先，空则 ann_date）的下一个交易日起可用；更正从更正公告的下一个交易日起替换数值，之前的历史保留首次公告的值，**严禁回填** | 公告日 < t 的最新一次公告 |
 
 close_t 假设（daily_basic、moneyflow）：这两张表在 t 日收盘后入库、早于 21:35 的计划生成。
@@ -55,6 +58,14 @@ MONEYFLOW_COLS = ("buy_lg_amount", "sell_lg_amount", "buy_elg_amount", "sell_elg
                   "buy_sm_amount", "sell_sm_amount", "buy_md_amount", "sell_md_amount",
                   "net_mf_amount")
 FIN_TABLES = ("income", "balancesheet", "cashflow")
+# R1b（E6–E9）：信息面事件表，Tushare 官方表名与字段名；SCHEMA 尚未收录，运行时缺列直接报错
+FORECAST_COLS = ("ts_code", "ann_date", "end_date", "type", "p_change_min", "p_change_max")
+EXPRESS_COLS = ("ts_code", "ann_date", "end_date", "yoy_net_profit")
+HOLDERTRADE_COLS = ("ts_code", "ann_date", "holder_type", "in_de", "change_ratio")
+FLOAT_COLS = ("ts_code", "ann_date", "float_date", "float_ratio")
+PLEDGE_COLS = ("ts_code", "end_date", "pledge_ratio")
+PLEDGE_LAG = 5                                  # 交易日：周度质押统计没有发布日期，按截止日后 5 个交易日才可用
+UNLOCK_BEFORE_DAYS, UNLOCK_AFTER_DAYS = 30, 7   # 自然日：解禁前约 20 个交易日到解禁后约 5 个交易日
 SW_TABLE = "index_member_all"                  # 申万行业成分（Tushare 官方表名与字段名；SCHEMA 尚未收录）
 SW_LEVELS = ("l1",)                            # C8 只做一级行业
 
@@ -451,6 +462,119 @@ class PITGrids:
         if return_info:
             res[f"sw_{level}__info"] = info
         return res
+
+    # ---------- R1b：信息面事件（E6–E9） ----------
+    def _ann_events(self, table, cols):
+        """公告类事件表：窗口内（history_start..窗口末日）公告的行，加 ann、eff（公告日的下一个交易日）。"""
+        self._need(table, cols)
+        df = self._read(table, cols, "ann_date>=? AND ann_date<=?", (self.history_start, self.dates[-1]))
+        df["ann"] = df["ann_date"].astype(str).str.strip()
+        df["eff"] = next_trade_idx(self.dates, df["ann"].to_numpy(object))
+        return df
+
+    def forecast_events(self):
+        """业绩预告（forecast）。每行一次预告：mid = 预告净利润同比变动幅度区间的中点（%，缺一端用另一端），
+        upgrade = mid − 同一股票、同一报告期**更早公告**的上一次预告的 mid（没有更早的预告为 NaN；
+        同一天多次预告按表内顺序取最后一条）。"""
+        df = self._ann_events("forecast", FORECAST_COLS)
+        lo, hi = _num(df["p_change_min"]), _num(df["p_change_max"])
+        df["p_change_min"] = lo
+        df["mid"] = np.where(lo.notna() & hi.notna(), (lo + hi) / 2, lo.fillna(hi))
+        df = df.sort_values(["j", "end_date", "ann"], kind="stable")
+        df = df.drop_duplicates(["j", "end_date", "ann"], keep="last")
+        df["upgrade"] = df["mid"] - df.groupby(["j", "end_date"])["mid"].shift(1)
+        return df.reset_index(drop=True)
+
+    def express_events(self):
+        """业绩快报（express）：yoy_net_profit = 归母净利润同比（%）。"""
+        df = self._ann_events("express", EXPRESS_COLS)
+        df["yoy_net_profit"] = _num(df["yoy_net_profit"])
+        return df.reset_index(drop=True)
+
+    def holdertrade_events(self):
+        """股东增减持（stk_holdertrade）：signed_ratio = change_ratio（占流通股本 %）× (+1 增持 / −1 减持)；
+        holder_type：G 高管、P 个人、C 公司（Tushare 口径）。"""
+        df = self._ann_events("stk_holdertrade", HOLDERTRADE_COLS)
+        sgn = df["in_de"].astype(str).str.upper().map({"IN": 1.0, "DE": -1.0})
+        df["signed_ratio"] = _num(df["change_ratio"]) * sgn
+        df["holder_type"] = df["holder_type"].astype(str).str.upper()
+        return df[sgn.notna()].reset_index(drop=True)
+
+    def float_events(self):
+        """限售解禁（share_float）：解禁安排通常很早就公告（可以早于窗口，读的是安排、不是行情），
+        所以按 float_date 选行：float_date 落在窗口前 UNLOCK_AFTER_DAYS 天到窗口后 UNLOCK_BEFORE_DAYS 天、
+        且 ann_date 不晚于窗口末日。float_ratio：占总股本比例（%）。"""
+        self._need("share_float", FLOAT_COLS)
+        lo = (pd.Timestamp(self.dates[0]) - pd.Timedelta(days=UNLOCK_AFTER_DAYS)).strftime("%Y%m%d")
+        hi = (pd.Timestamp(self.dates[-1]) + pd.Timedelta(days=UNLOCK_BEFORE_DAYS)).strftime("%Y%m%d")
+        df = self._read("share_float", FLOAT_COLS, "float_date>=? AND float_date<=? AND ann_date<=?",
+                        (lo, hi, self.dates[-1]))
+        df["ann"] = df["ann_date"].astype(str).str.strip()
+        df["eff"] = next_trade_idx(self.dates, df["ann"].to_numpy(object))
+        df["float_ratio"] = _num(df["float_ratio"])
+        return df.reset_index(drop=True)
+
+    def _on_event_rows(self, j, eff, val):
+        """事件值落在生效行上（同一格多条相加）；其余 NaN。不向后延续。"""
+        g = np.full((self.T, self.N), np.nan)
+        ok = (eff < self.T) & np.isfinite(val)
+        if ok.any():
+            df = pd.DataFrame({"t": eff[ok], "j": j[ok], "v": val[ok]}).groupby(["t", "j"], as_index=False)["v"].sum()
+            g[df["t"].to_numpy(), df["j"].to_numpy()] = df["v"].to_numpy()
+        return g
+
+    def info_event_grids(self):
+        """E6、E7 的事件网格（只在事件生效行有值）：
+        - ev_fcst_up：业绩预告相对同期上一次预告的上修幅度（mid 之差，百分点）；
+        - ev_yoy_ann：当天公告的归母净利润同比（%）：快报 yoy_net_profit 优先，没有快报用预告下限 p_change_min；
+        - ev_insider_net：当天公告的股东增减持合计（占流通股本 %，增持为正）。"""
+        fc = self.forecast_events()
+        ex = self.express_events()
+        ht = self.holdertrade_events()
+        out = {"ev_fcst_up": self._on_event_rows(fc["j"].to_numpy(), fc["eff"].to_numpy(),
+                                                 fc["upgrade"].to_numpy(float))}
+        yf = pd.DataFrame({"t": fc["eff"], "j": fc["j"], "v": fc["p_change_min"], "src": 0})
+        ye = pd.DataFrame({"t": ex["eff"], "j": ex["j"], "v": ex["yoy_net_profit"], "src": 1})
+        y = pd.concat([yf, ye], ignore_index=True)
+        y = y[np.isfinite(y["v"].to_numpy(float)) & (y["t"] < self.T)]
+        y = y.sort_values(["t", "j", "src"], kind="stable").drop_duplicates(["t", "j"], keep="last")
+        g = np.full((self.T, self.N), np.nan)
+        g[y["t"].to_numpy(int), y["j"].to_numpy(int)] = y["v"].to_numpy(float)
+        out["ev_yoy_ann"] = g
+        out["ev_insider_net"] = self._on_event_rows(ht["j"].to_numpy(), ht["eff"].to_numpy(),
+                                                    ht["signed_ratio"].to_numpy(float))
+        return out
+
+    def unlock_ahead(self):
+        """E8：unlock_ahead_ratio[t, j] = 已公告（ann_date < dates[t]）、且 float_date 落在
+        [dates[t] − UNLOCK_AFTER_DAYS, dates[t] + UNLOCK_BEFORE_DAYS]（自然日）的解禁比例之和（占总股本 %）；
+        没有为 0。只用 dates[t] 本身定窗口，不用未来的交易日历（截断一致）。"""
+        ev = self.float_events()
+        g = np.zeros((self.T, self.N))
+        d = np.asarray(self.dates)
+        for j, eff, fd, r in zip(ev["j"], ev["eff"], ev["float_date"].astype(str), ev["float_ratio"]):
+            if not np.isfinite(r):
+                continue
+            a = (pd.Timestamp(fd) - pd.Timedelta(days=UNLOCK_BEFORE_DAYS)).strftime("%Y%m%d")
+            b = (pd.Timestamp(fd) + pd.Timedelta(days=UNLOCK_AFTER_DAYS)).strftime("%Y%m%d")
+            t0 = max(int(np.searchsorted(d, a, side="left")), int(eff))
+            t1 = int(np.searchsorted(d, b, side="right"))
+            if t0 < t1:
+                g[t0:t1, int(j)] += float(r)
+        return {"unlock_ahead_ratio": g}
+
+    def pledge(self):
+        """E7 的风险过滤项：pledge_ratio_lag = 最新可用的质押比例（%）。pledge_stat 没有发布日期，
+        截止日 end_date 的下一个交易日再往后 PLEDGE_LAG 个交易日起可用，向后延续到下一期替换。"""
+        self._need("pledge_stat", PLEDGE_COLS)
+        df = self._read("pledge_stat", PLEDGE_COLS, "end_date>=? AND end_date<=?",
+                        (self.history_start, self.dates[-1]))
+        end = df["end_date"].astype(str).str.strip()
+        eff = next_trade_idx(self.dates, end.to_numpy(object)) + PLEDGE_LAG
+        g = self._events_to_grid(df["j"].to_numpy(), np.asarray(
+            [self.dates[min(e, self.T) - 1] if e > 0 else "0" for e in eff], dtype=object),
+            {"pledge_ratio_lag": _num(df["pledge_ratio"])}, order=end.astype(float))
+        return g
 
     @staticmethod
     def _rename(g, mapping, prefix):
