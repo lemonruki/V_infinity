@@ -3,7 +3,8 @@
 由 `python scripts/export_registry.py` 从 `vinf/alpha/registry.py` 的 REGISTRY 生成；
 新增或修改特征后重跑本脚本。CI 用 `--check` 核对本文件没有过期。
 
-- 预期方向：事先假设（sign_prior），**不是检验结论**；`未知` = 不预设方向。
+- 预期方向：事先假设（sign_prior），**不是检验结论**；`未知` = 不预设方向。`未知（冻结 ±）` = 衰减监控用的方向，
+  只用 2020–2021 淘汰窗口的平均 IC 算一次并冻结（`vinf/alpha/frozen_signs.json`），也不是检验结论。
 - 数据：特征声明的输入网格，必须都在 `registry.ALLOWED_INPUTS`（point-in-time 的 T×N 网格）里。
 - 预热：需要的历史交易日数（lookback）。
 
