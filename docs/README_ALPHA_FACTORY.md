@@ -15,7 +15,8 @@
 | `vinf/alpha/monitor.py` | W5 衰减监控 |
 | `vinf/alpha/trials.py` | 试验登记（family 必填）和每周预算检查 |
 | `scripts/alpha_factory_run.py` | 真实数据入口：`--mode integrity` / `--mode evaluate` |
-| `tests/test_alpha_factory.py`、`tests/alpha_synth.py` | 单元测试（交付时 22 个，仓库现为 26 个）和合成数据生成器 |
+| `tests/test_alpha_factory.py`、`tests/alpha_synth.py` | 单元测试（交付时 22 个，仓库现为 26 个）和带真信号的合成数据入口 |
+| `tests/synth_base.py`、`tests/test_synth_base.py` | C2 合成 base：键、单位、旗标口径与真实 load_base + augment_base 一致，含停牌、涨跌停、ST、退市、新股、S 前缀、除权；`alpha_synth.make_base` 底层用它 |
 | `FEATURE_REGISTRY.md` | 特征登记表，由 `python scripts/export_registry.py` 自动生成（C1）；CI 用 `--check` 核对没有过期 |
 | `.github/workflows/tests.yml` | CI（C1）：Python 3.12，跑 `pytest -q` 和 `pytest -q -W error`，并检查登记表未过期、跑完工作区干净 |
 
