@@ -1,0 +1,30 @@
+# 特征登记表（自动生成，勿手改）
+
+由 `python scripts/export_registry.py` 从 `vinf/alpha/registry.py` 的 REGISTRY 生成；
+新增或修改特征后重跑本脚本。CI 用 `--check` 核对本文件没有过期。
+
+- 预期方向：事先假设（sign_prior），**不是检验结论**；`未知` = 不预设方向。
+- 数据：特征声明的输入网格，必须都在 `registry.ALLOWED_INPUTS`（point-in-time 的 T×N 网格）里。
+- 预热：需要的历史交易日数（lookback）。
+
+共 17 个特征（price_volume 17）；来源模块：features_basic。
+
+| 名称 | 类别 | 事先理由 | 预期方向 | 数据 | 预热 | 版本 |
+| --- | --- | --- | --- | --- | --- | --- |
+| mom_5 | price_volume | 5 日收益；A 股短期偏反转、中长期偏动量（事先假设，待检验） | − | chfq | 5 | 1 |
+| mom_20 | price_volume | 20 日收益；A 股短期偏反转、中长期偏动量（事先假设，待检验） | − | chfq | 20 | 1 |
+| mom_60 | price_volume | 60 日收益；A 股短期偏反转、中长期偏动量（事先假设，待检验） | − | chfq | 60 | 1 |
+| mom_120 | price_volume | 120 日收益；A 股短期偏反转、中长期偏动量（事先假设，待检验） | + | chfq | 120 | 1 |
+| rev_1 | price_volume | 前一日收益，短期反转 | − | chfq | 1 | 1 |
+| vol_20 | price_volume | 20 日波动率，低波动异象 | − | chfq | 21 | 1 |
+| vol_60 | price_volume | 60 日波动率，低波动异象 | − | chfq | 61 | 1 |
+| downside_vol_20 | price_volume | 20 日下行波动（min(r,0) 的标准差），下行风险厌恶 | − | chfq | 21 | 1 |
+| skew_20 | price_volume | 20 日收益偏度，彩票型偏好被高估 | − | chfq | 21 | 1 |
+| max_ret_20 | price_volume | 20 日最大单日涨幅，彩票效应（MAX） | − | chfq | 21 | 1 |
+| amihud_20 | price_volume | Amihud 非流动性，流动性溢价 | + | chfq, amount | 21 | 1 |
+| turnover_20 | price_volume | 20 日平均换手（成交额/总市值），高换手被高估 | − | amount, total_mv | 20 | 1 |
+| turn_shock | price_volume | 5 日成交额相对 60 日均值，放量后偏反转 | − | amount | 60 | 1 |
+| log_mv | price_volume | 对数总市值，小市值效应 | − | total_mv | 0 | 1 |
+| overnight_20 | price_volume | 20 日平均隔夜收益（开盘/前收），A 股隔夜与日内收益常反向 | − | chfq, ohfq | 21 | 1 |
+| intraday_20 | price_volume | 20 日平均日内收益（收盘/开盘） | 未知 | chfq, ohfq | 20 | 1 |
+| price_pos_60 | price_volume | 收盘价在 60 日高低区间里的位置 | 未知 | chfq | 60 | 1 |
