@@ -82,4 +82,6 @@ T=交易日数（升序 YYYYMMDD），N=股票数（6 位裸码升序）。除 `
 | top10_ratio / top10_ratio_chg | top10_holders.hold_ratio | % / 百分点 | 报告期首次公告日 ann_date < t（公告日的下一个交易日起）；chg 只和公告时已公告的上一期比 |
 | fin_ni_yoy / fin_rev_yoy | income.n_income_attr_p / revenue（`PITGrids.fin_metrics`） | 比例 | 公告日 < t 的最新状态下，最新已知报告期 L 的累计同比 (YTD(L)−YTD(L−4))/\|YTD(L−4)\|；只用当时已公告的数值，更正从更正公告的下一交易日起进入 |
 | fin_ni_sue / fin_rev_sue | 同上 | 标准差倍数 | 同上时点；季节性随机游走：单季 sq，d(q)=sq(q)−sq(q−4)，SUE=d(L)/std(d(L−1..L−8))，分母只用公告时已知的历史季度且至少 4 个 |
+| touch_lu | daily.high、stk_limit.up_limit（`PITGrids.limit_touch`） | 1/0 | close_t：t 日最高价 ≥ t 日涨停价（原价、按分比较）；与 close_lu 合用得“炸板” |
+| ll_fd_amount | limit_list_d.fd_amount（`PITGrids.limit_list`；Tushare 官方表名与字段名，待 Zcode 核对并补表结构） | 元 | close_t：trade_date = t 且 limit='U' 的行（收盘后发布，21:35 前入库的假设待核对）；非涨停股为 NaN |
 | fin_<字段>、fin_end_date（未进白名单） | income 等 | 原表单位 | 公告日（f_ann_date 优先）< t 的最新一次公告；更正从更正公告的下一个交易日起替换，之前保留首次值，严禁回填；晚到的旧报告期不覆盖新报告期 |

@@ -35,6 +35,8 @@ from .core import to_suffix
 
 DECISION_CUTOFF_HHMM = "2135"                 # 计划生成时刻（核对入库时间用）
 MARGIN_LAG = {"SH": 1, "SZ": 2}               # 交易日；规则 1（2026-10-12 裁定）：沪市 1 日、深市 2 日
+# C3d：涨停股列表（Tushare limit_list_d 官方字段名；SCHEMA 尚未收录，运行时缺列直接报错）
+LIMIT_LIST_COLS = ("fd_amount",)              # 封单金额（元）
 # C3c 财报派生指标：字段 → 简称（网格键 fin_<简称>_yoy / fin_<简称>_sue）
 FIN_METRIC_FIELDS = {"n_income_attr_p": "ni", "revenue": "rev"}
 SUE_LOOKBACK = 8                              # SUE 分母：此前最多 8 个季度的同比差
@@ -216,6 +218,42 @@ class PITGrids:
         键名 mf_<列>（万元）。"""
         g = self._daily_grids("moneyflow", tuple(cols), {"SH": 0, "SZ": 0}, return_info)
         return self._rename(g, {c: f"mf_{c}" for c in cols}, "moneyflow")
+
+    def limit_touch(self, *, return_info=False):
+        """C3d：盘中触及涨停（最高价 ≥ 涨停价，原价比较，按分取整）。close_t：daily 与 stk_limit
+        都在 t 日收盘后入库（与 load_base 同源）。键名 touch_lu，1.0 / 0.0，无行情为 NaN。
+        与 base 的 close_lu 合用可得“炸板”（触及涨停但收盘未封住）。"""
+        hi = self._daily_grids("daily", ("high",), {"SH": 0, "SZ": 0}, return_info)
+        up = self._daily_grids("stk_limit", ("up_limit",), {"SH": 0, "SZ": 0}, False)
+        h, u = hi["high"], up["up_limit"]
+        ok = np.isfinite(h) & np.isfinite(u)
+        out = {"touch_lu": np.where(ok, (np.round(h, 2) >= np.round(u, 2) - 1e-9).astype(float),
+                                    np.nan)}
+        if return_info:
+            out["limit_touch__info"] = hi["__info"]
+        return out
+
+    def limit_list(self, cols=LIMIT_LIST_COLS, *, return_info=False):
+        """C3d：涨停股列表 limit_list_d（Tushare 官方表名与字段名；SCHEMA 尚未收录，运行时缺列直接报错）。
+        只取 limit='U'（涨停）的行；close_t（收盘后发布，21:35 前入库的假设待 Zcode 核对）。
+        键名 ll_<列>；非涨停股当天没有行 → NaN（特征里按 0 处理）。fd_amount 为封单金额（元）。"""
+        self._need("limit_list_d", ("ts_code", "trade_date", "limit", *cols))
+        df = self._read("limit_list_d", ("ts_code", "trade_date", *cols),
+                        "trade_date>=? AND trade_date<=? AND [limit]='U'",
+                        (self.dates[0], self.dates[-1]))
+        df["t"] = df["trade_date"].astype(str).map(self._di)
+        df = df[df["t"].notna()]
+        t, j = df["t"].astype(int).to_numpy(), df["j"].to_numpy()
+        out = {}
+        for c in cols:
+            g = np.full((self.T, self.N), np.nan)
+            g[t, j] = _num(df[c]).to_numpy(float)
+            out[f"ll_{c}"] = g
+        if return_info:
+            info = np.full((self.T, self.N), np.nan)
+            info[t, j] = [float(self.dates[k]) for k in t]
+            out["limit_list__info"] = info
+        return out
 
     def margin(self, cols=("rzye",), *, lag=None, return_info=False):
         """规则 1：第 t 行 = 沪市前 1 个、深市前 2 个交易日的 margin_detail（单位元，见 SCHEMA 的 2026-10-12 更正）。

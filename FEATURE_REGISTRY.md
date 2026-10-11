@@ -7,7 +7,7 @@
 - 数据：特征声明的输入网格，必须都在 `registry.ALLOWED_INPUTS`（point-in-time 的 T×N 网格）里。
 - 预热：需要的历史交易日数（lookback）。
 
-共 31 个特征（price_volume 17，flow_chips 10，fundamental 4）；来源模块：features_basic, features_fin, features_flow。
+共 39 个特征（price_volume 19，fundamental 6，event 4，flow_chips 10）；来源模块：features_basic, features_daily, features_fin, features_flow。
 
 | 名称 | 类别 | 事先理由 | 预期方向 | 数据 | 预热 | 版本 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -28,6 +28,14 @@
 | overnight_20 | price_volume | 20 日平均隔夜收益（开盘/前收），A 股隔夜与日内收益常反向 | − | chfq, ohfq | 21 | 1 |
 | intraday_20 | price_volume | 20 日平均日内收益（收盘/开盘） | 未知 | chfq, ohfq | 20 | 1 |
 | price_pos_60 | price_volume | 收盘价在 60 日高低区间里的位置 | 未知 | chfq | 60 | 1 |
+| turnover_rate_20 | price_volume | 20 日平均换手率（daily_basic）；换手过高代表投机与关注度过剩，后续收益偏低 | − | turnover_rate | 20 | 1 |
+| volume_ratio_5 | price_volume | 5 日平均量比；短期放量吸引注意力买入，事后偏反转 | − | volume_ratio | 5 | 1 |
+| pe_pctl_250 | fundamental | 市盈率（TTM）在本股过去 250 日中的分位；相对自身历史越贵，后续均值回归压力越大（亏损股不计） | − | pe_ttm | 250 | 1 |
+| pb_pctl_250 | fundamental | 市净率在本股过去 250 日中的分位；相对自身历史越贵，后续均值回归压力越大 | − | pb | 250 | 1 |
+| lu_streak | event | 截至当日的连续涨停天数（停牌日跳过）；连板后情绪过热，可买入的样本后续偏回落 | − | close_lu, traded | 1 | 1 |
+| lu_count_20 | event | 过去 20 日收盘涨停次数；频繁涨停代表游资炒作，热度消退后偏弱 | − | close_lu, traded | 20 | 1 |
+| lu_break_20 | event | 过去 20 日炸板次数（盘中触及涨停但收盘未封住）；封不住说明涨停价上抛压大，后续偏弱 | − | touch_lu, close_lu, traded | 20 | 1 |
+| lu_seal_5 | event | 过去 5 日涨停封单金额合计占流通市值；封单越大说明涨停价上买盘越坚决，短期偏延续 | + | ll_fd_amount, circ_mv, traded | 5 | 1 |
 | top10_conc | flow_chips | 前十大股东持股比例合计（股权集中度）；文献结论不一，事先不设方向 | 未知 | top10_ratio | 0 | 1 |
 | top10_conc_chg | flow_chips | 前十大股东合计持股较上一报告期的变化；文献结论不一，事先不设方向 | 未知 | top10_ratio_chg | 0 | 1 |
 | ni_yoy | fundamental | 归母净利润累计同比；盈利增长的信息被市场逐步吸收，存在盈利动量 | + | fin_ni_yoy | 0 | 1 |
