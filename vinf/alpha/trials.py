@@ -57,3 +57,22 @@ def check_budget(path, n_new, family=None, budget=WEEKLY_BUDGET):
     if used + n_new > budget:
         raise RuntimeError(f"本周试验预算不足：已用 {used}，本次 {n_new}，上限 {budget}")
     return used
+
+
+def family_total(path, family):
+    """本家族累计登记的试验配置数（不分周，按 n_configs 累加；只计 research 来源）。DSR 的试验次数用它。"""
+    if not family:
+        raise ValueError("family 必填")
+    if not os.path.exists(path):
+        return 0
+    n = 0
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.readlines()
+    for ln in lines:
+        if not ln.strip():
+            continue
+        r = json.loads(ln)
+        p = r.get("params", {})
+        if p.get("family") == family and r.get("source", "research") == "research":
+            n += int(p.get("n_configs", 1))
+    return n
