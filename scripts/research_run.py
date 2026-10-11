@@ -24,25 +24,56 @@ START, END = "20200102", "20231229"
 OUT_ROOT = r"D:\stockdb\vinf_factors\out\research_run"
 
 
-def load_real(family):
-    """真实数据：基础网格 + PIT 扩展网格（含 sw_l1）。只在本机可用。"""
+def add_pit_grids(base, con, family, skip_tables=()):
+    """在 base 上补 PIT 扩展网格（含 sw_l1）。skip_tables：数据源声明缺的表，相关网格跳过（快照的 missing_tables）。"""
     import numpy as np
+    from vinf.data.pit_grids import PITGrids, FIN_HISTORY_FLOOR
+    dates = [str(x) for x in base["dates"]]
+    g = PITGrids(con, dates, base["codes"], family=family,
+                 fin_history_start=max(FIN_HISTORY_FLOOR, str(int(dates[0][:4]) - 3) + dates[0][4:]))
+    parts = ((("daily_basic",), g.daily_basic), (("moneyflow",), g.moneyflow),
+             (("margin_detail",), lambda: g.margin(("rzye", "rzmre"))), (("top10_holders",), g.top10),
+             (("income",), g.fin_metrics), (("daily", "stk_limit"), g.limit_touch),
+             (("limit_list_d",), g.limit_list), (("index_member_all",), g.industry),
+             (("forecast", "express", "stk_holdertrade"), g.info_event_grids),           # R1b（E6–E8）
+             (("share_float", "daily_basic"), g.unlock_ahead),
+             (("daily",), g.daily_hl), (("stk_holdernumber",), g.holder_number), (("top_inst",), g.lhb),  # R1c
+             (("stk_surv",), g.survey), (("repurchase",), g.repurchase),
+             (("block_trade", "daily"), g.block_trade), (("cyq_perf",), g.cyq))         # R1c2（E11–E14）
+    skipped = []
+    for tables, fn in parts:
+        miss = set(tables) & set(skip_tables)
+        if miss:
+            skipped.extend(miss)
+            continue
+        base.update({k: np.asarray(v, float) for k, v in fn().items()})
+    if skipped:
+        print(f"[data] 数据源缺表，跳过相关网格：{sorted(set(skipped))}", flush=True)
+    return base
+
+
+def load_real(family):
+    """真实数据（本机）：基础网格 + PIT 扩展网格（含 sw_l1）。"""
     from research_engine import load_base
     from vinf.bt.engine2 import augment_base
     from vinf.data.core import connect_ro
-    from vinf.data.pit_grids import PITGrids, FIN_HISTORY_FLOOR
     con = connect_ro()
     try:
         base = augment_base(load_base(con, start=START, end=END, family=family), con)
-        dates = [str(x) for x in base["dates"]]
-        g = PITGrids(con, dates, base["codes"], family=family,
-                     fin_history_start=max(FIN_HISTORY_FLOOR, str(int(dates[0][:4]) - 3) + dates[0][4:]))
-        for part in (g.daily_basic(), g.moneyflow(), g.margin(("rzye", "rzmre")), g.top10(),
-                     g.fin_metrics(), g.limit_touch(), g.limit_list(), g.industry(),
-                     g.info_event_grids(), g.unlock_ahead(),             # R1b（E6–E8）
-                     g.daily_hl(), g.holder_number(), g.lhb(),           # R1c（E1–E3）
-                     g.survey(), g.repurchase(), g.block_trade(), g.cyq()):  # R1c2（E11–E14）
-            base.update({k: np.asarray(v, float) for k, v in part.items()})
+        add_pit_grids(base, con, family)
+    finally:
+        con.close()
+    return base
+
+
+def load_snapshot(path, family):
+    """设计期快照（云端）：先按 MANIFEST 校验（sha256、日期上限），不通过就拒绝加载。"""
+    from vinf.data import snapshot as S
+    m = S.verify(path)
+    base = S.load_base(path, family, manifest=m)
+    con = S.connect(path, manifest=m)
+    try:
+        add_pit_grids(base, con, family, skip_tables=tuple(m.get("missing_tables") or ()))
     finally:
         con.close()
     return base
@@ -54,6 +85,8 @@ def parse(argv=None):
     ap.add_argument("--start-order", required=True, help="审查方开工令编号，例如 REVIEW_106（必填）")
     ap.add_argument("--features", default="all", help="逗号分隔的特征名，默认 all = 登记表里全部特征")
     ap.add_argument("--neutralize", choices=["none", "size", "industry+size"], default="none")
+    ap.add_argument("--data", default="local",
+                    help="数据源：local（本机库，默认）或 snapshot:<快照目录>（设计期快照，只到 20231229）")
     ap.add_argument("--out", default=None, help=f"输出目录，默认 {OUT_ROOT}\\<时间戳>_<family>")
     return ap.parse_args(argv)
 
@@ -73,7 +106,14 @@ def main(argv=None, loader=None, trials_path=None):
     if unknown:
         sys.exit(f"未登记的特征：{unknown}")
     t0 = time.time()
-    base = (loader or load_real)(a.family)
+    from vinf.data.snapshot import parse_source
+    try:
+        snap = parse_source(a.data)
+    except ValueError as e:
+        sys.exit(str(e))
+    if loader is None:
+        loader = (lambda fam: load_snapshot(snap, fam)) if snap else load_real
+    base = loader(a.family)
     print(f"[load] T={base['T']} N={base['N']} {base['dates'][0]}..{base['dates'][-1]} "
           f"{time.time() - t0:.0f}s", flush=True)
     res = P.run(base, {n: R.REGISTRY[n] for n in names}, family=a.family, start_order=a.start_order,
