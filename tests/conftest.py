@@ -16,8 +16,16 @@ def pytest_configure(config):
         "markers", "needs_db: 需要本机 tushare_relay.db；数据库不存在时自动跳过")
 
 
+def _db_available():
+    # VINF_TEST_ASSUME_NO_DB=1：本机有库也要演示云端跳过行为（CI/自检用）
+    import os as _os
+    if _os.environ.get("VINF_TEST_ASSUME_NO_DB") == "1":
+        return False
+    return os.path.exists(RELAY_DB)
+
+
 def pytest_collection_modifyitems(config, items):
-    if os.path.exists(RELAY_DB):
+    if _db_available():
         return
     skip = pytest.mark.skip(reason=f"本机数据库不存在（{RELAY_DB}）——云端环境跳过")
     for item in items:
