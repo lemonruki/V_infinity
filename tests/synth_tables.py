@@ -1,0 +1,133 @@
+# -*- coding: utf-8 -*-
+"""C3a 合成原始表（sqlite，列名照 docs/SCHEMA.md，全 TEXT），并模拟发布延迟。
+
+每行多一列 _pub（'YYYYMMDD HHMM'，真实发布时刻）。真实库没有这一列，PITGrids 也不读它；
+测试用 snapshot_db 按“决策时刻之前已发布”截取快照，复现当时库里能看到的内容。
+
+模拟的延迟：
+- daily_basic：t 日 17:30 入库（close_t，早于 21:35）；
+- margin_detail：沪市 t+1 日 08:30，深市 t+1 日 18:30（更晚，但早于 21:35）；
+  sz_t2_frac>0 时，一部分深市数据拖到 t+2 日 08:30（SCHEMA 记载的“深市 T+1~T+2”）；
+- top10_holders：ann_date 当天不同时刻公告（07:30 盘前 / 12:00 / 19:30 盘后 / 23:30 深夜）；
+- income：实际公告日 f_ann_date，部分行 ann_date 早于 f_ann_date，部分 f_ann_date 为空；
+  一部分报告期在之后更正（同报告期、更晚公告、数值不同）。
+"""
+import os
+import sqlite3
+
+import numpy as np
+import pandas as pd
+
+from vinf.data.core import to_suffix
+
+TIMES_ANN = ("0730", "1200", "1930", "2330")
+
+
+def _quarter_ends(first_year, last_year):
+    return [f"{y}{md}" for y in range(first_year, last_year + 1)
+            for md in ("0331", "0630", "0930", "1231")]
+
+
+def make_synth_tables(base, seed=0, *, sz_t2_frac=0.0, margin_frac=0.6,
+                      correction_frac=0.15):
+    """返回 {表名: DataFrame}。base 来自 synth_base.make_synth_base。"""
+    rng = np.random.default_rng(seed)
+    dates, codes = list(base["dates"]), [str(c) for c in base["codes"]]
+    T, N = base["T"], base["N"]
+    ts = [to_suffix(c) for c in codes]
+    traded = base["traded"]
+    nxt = {dates[k]: dates[k + 1] for k in range(T - 1)}
+    nxt2 = {dates[k]: dates[k + 2] for k in range(T - 2)}
+
+    # ---- daily_basic（close_t）----
+    tt, jj = np.where(traded)
+    db = pd.DataFrame({
+        "ts_code": np.array(ts)[jj], "trade_date": np.array(dates)[tt],
+        "turnover_rate": np.round(np.exp(rng.normal(0.5, 0.8, len(tt))), 4),
+        "volume_ratio": np.round(np.exp(rng.normal(0.0, 0.3, len(tt))), 4),
+        "pe_ttm": np.round(np.exp(rng.normal(3.0, 0.6, len(tt))), 4),
+        "pb": np.round(np.exp(rng.normal(0.7, 0.5, len(tt))), 4),
+        "circ_mv": np.round(base["total_mv"][tt, jj] * rng.uniform(0.3, 1.0, len(tt)), 4),
+        "total_mv": np.round(base["total_mv"][tt, jj], 4),
+    })
+    db["_pub"] = db["trade_date"] + " 1730"
+
+    # ---- margin_detail（滞后发布）----
+    elig = rng.random(N) < margin_frac
+    m = traded & elig[None, :]
+    tt, jj = np.where(m)
+    rzye = np.exp(rng.normal(10.0, 1.0, N))[jj] * (1 + 0.001 * tt)     # 万元
+    md = pd.DataFrame({
+        "ts_code": np.array(ts)[jj], "trade_date": np.array(dates)[tt],
+        "rzye": np.round(rzye * np.exp(rng.normal(0, 0.02, len(tt))), 2),
+        "rzmre": np.round(rzye * rng.uniform(0.01, 0.1, len(tt)), 2),
+    })
+    is_sz = md["ts_code"].str.endswith(".SZ").to_numpy()
+    nd = md["trade_date"].map(nxt)
+    pub = np.where(is_sz, nd + " 1830", nd + " 0830")
+    late = is_sz & (rng.random(len(md)) < sz_t2_frac)
+    pub = np.where(late, md["trade_date"].map(nxt2) + " 0830", pub)
+    md["_pub"] = pub
+    md = md[md["_pub"].notna() & ~md["_pub"].astype(str).str.startswith("nan")]
+
+    # ---- top10_holders / income（公告类）----
+    y0, y1 = int(dates[0][:4]) - 1, int(dates[-1][:4])
+    qends = _quarter_ends(y0, y1)
+    rows_t10, rows_inc = [], []
+    for j, code in enumerate(codes):
+        if base["delist"][0, j]:
+            continue
+        ni_level = np.exp(rng.normal(8.0, 1.0))
+        ytd = 0.0
+        for q in qends:
+            ann_day = (pd.Timestamp(q) + pd.Timedelta(days=int(rng.integers(15, 115)))).strftime("%Y%m%d")
+            if ann_day > dates[-1]:
+                continue
+            tm = TIMES_ANN[int(rng.integers(len(TIMES_ANN)))]
+            # 十大股东：每个报告期 10 行
+            ratios = np.sort(rng.dirichlet(np.ones(10)) * rng.uniform(30, 80))[::-1]
+            for k in range(10):
+                rows_t10.append((ts[j], ann_day, q, f"股东{k}", round(float(ratios[k]) * 1e3, 2),
+                                 round(float(ratios[k]), 4), "公司", f"{ann_day} {tm}"))
+            # 财报：累计口径（一季度清零）
+            if q.endswith("0331"):
+                ytd = 0.0
+            ytd += ni_level * (1 + rng.normal(0.02, 0.2))
+            v = round(ytd, 2)
+            ann_early = (pd.Timestamp(ann_day) - pd.Timedelta(days=int(rng.integers(0, 3)))).strftime("%Y%m%d")
+            f_ann = "" if rng.random() < 0.1 else ann_day
+            rows_inc.append((ts[j], ann_early if f_ann else ann_day, f_ann, q, "1",
+                             v, round(v * 8, 2), f"{ann_day} {tm}"))
+            if rng.random() < correction_frac:      # 之后更正：同报告期，更晚公告，数值不同
+                c_day = (pd.Timestamp(ann_day) + pd.Timedelta(days=int(rng.integers(20, 200)))).strftime("%Y%m%d")
+                if c_day <= dates[-1]:
+                    cv = round(v * (1 + rng.normal(0, 0.3)), 2)
+                    rows_inc.append((ts[j], c_day, c_day, q, "1", cv, round(cv * 8, 2),
+                                     f"{c_day} {TIMES_ANN[int(rng.integers(4))]}"))
+    t10 = pd.DataFrame(rows_t10, columns=["ts_code", "ann_date", "end_date", "holder_name",
+                                          "hold_amount", "hold_ratio", "holder_type", "_pub"])
+    inc = pd.DataFrame(rows_inc, columns=["ts_code", "ann_date", "f_ann_date", "end_date",
+                                          "report_type", "n_income_attr_p", "revenue", "_pub"])
+    return {"daily_basic": db, "margin_detail": md, "top10_holders": t10, "income": inc}
+
+
+def write_db(tables, path):
+    """写成 sqlite（全部 TEXT 列，与真实库一致）。"""
+    if os.path.exists(path):
+        os.remove(path)
+    con = sqlite3.connect(path)
+    try:
+        for name, df in tables.items():
+            cols = ", ".join(f"[{c}] TEXT" for c in df.columns)
+            con.execute(f"CREATE TABLE [{name}] ({cols})")
+            con.executemany(f"INSERT INTO [{name}] VALUES ({','.join('?' * len(df.columns))})",
+                            df.astype(str).replace({"nan": None}).itertuples(index=False, name=None))
+        con.commit()
+    finally:
+        con.close()
+    return path
+
+
+def snapshot_db(tables, path, cutoff):
+    """只保留 _pub ≤ cutoff（'YYYYMMDD HHMM'）的行：决策时刻库里能看到的内容。"""
+    return write_db({k: v[v["_pub"] <= cutoff] for k, v in tables.items()}, path)
