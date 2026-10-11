@@ -112,19 +112,27 @@ class PITGrids:
         if miss:
             raise KeyError(f"{table} 缺少列 {miss}（以 docs/SCHEMA.md 与 PRAGMA table_info 为准，不猜列名）")
 
-    def _read(self, table, cols, where, params, *, extra_select=(), extra_params=()):
-        """extra_select 里的表达式（及其占位参数 extra_params）放在 SELECT 列表末尾。"""
-        sel = ", ".join([*cols, *extra_select])
+    def _read(self, table, cols, where, params, *, distinct=False):
         out = []
         for i in range(0, len(self._suf), 500):
             batch = self._suf[i:i + 500]
             ph = ",".join("?" * len(batch))
             out.append(pd.read_sql_query(
-                f"SELECT {sel} FROM [{table}] WHERE ts_code IN ({ph}) AND {where}",
-                self.con, params=list(extra_params) + batch + list(params)))
+                f"SELECT {'DISTINCT ' if distinct else ''}{', '.join(cols)} FROM [{table}] "
+                f"WHERE ts_code IN ({ph}) AND {where}",
+                self.con, params=batch + list(params)))
         df = pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=cols)
         df["j"] = df["ts_code"].astype(str).str[:6].map(self._ci)
         return df[df["j"].notna()].assign(j=lambda x: x["j"].astype(int))
+
+    def _prior_keys(self, table, has_f_ann, keys):
+        """裁定 3：[history_start − PRE_WINDOW_YEARS 年, history_start) 之间公告过的
+        (股票, 报告期[, 报告类型]) 集合。只选键列、只按日期列过滤，不读任何数值列
+        （_prior_keys_sql 有 sqlite 授权回调测试）。"""
+        sql_cols, where = _prior_keys_sql(has_f_ann, keys)
+        df = self._read(table, sql_cols, where, (self._pre_window_lo, self.history_start),
+                        distinct=True)
+        return set(zip(*(df[c].astype(str) for c in ("ts_code", *keys))))
 
     def _daily_grids(self, table, cols, lag_by_exch, return_info):
         self._need(table, ("ts_code", "trade_date", *cols))
@@ -202,11 +210,12 @@ class PITGrids:
         top10_ratio_chg：与同股上一个报告期之差（上一期必须在本期公告时已公告）。
         同一报告期多次公告时只用第一次公告的名单。"""
         self._need("top10_holders", ("ts_code", "ann_date", "end_date", "hold_ratio"))
-        prior = _prior_announcement_sql("top10_holders", False, ("end_date",))
         df = self._read("top10_holders", ("ts_code", "ann_date", "end_date", "hold_ratio"),
-                        f"ann_date>=? AND ann_date<=? AND NOT {prior}",
-                        (self.history_start, self.dates[-1],
-                         self._pre_window_lo, self.history_start))
+                        "ann_date>=? AND ann_date<=?", (self.history_start, self.dates[-1]))
+        prior = self._prior_keys("top10_holders", False, ("end_date",))
+        if prior:                                  # 窗口前已公告过的报告期：不是首次公告，整期不用
+            key = list(zip(df["ts_code"].astype(str), df["end_date"].astype(str)))
+            df = df[[k not in prior for k in key]]
         df["ann"] = df["ann_date"].astype(str)
         df["hold_ratio"] = _num(df["hold_ratio"])
         first = df.groupby(["j", "end_date"])["ann"].transform("min")
@@ -245,16 +254,15 @@ class PITGrids:
             cols.insert(2, "f_ann_date")
         self._need(table, cols)
         ann_sql = _ann_sql(has_f)
-        prior = _prior_announcement_sql(table, has_f, ("end_date", "report_type"))
-        df = self._read(table, cols,
-                        f"report_type=? AND {ann_sql}>=? AND {ann_sql}<=?",
-                        (str(report_type), self.history_start, self.dates[-1]),
-                        extra_select=(f"{prior} AS _prior",),
-                        extra_params=(self._pre_window_lo, self.history_start))
+        df = self._read(table, cols, f"report_type=? AND {ann_sql}>=? AND {ann_sql}<=?",
+                        (str(report_type), self.history_start, self.dates[-1]))
+        prior = self._prior_keys(table, has_f, ("end_date", "report_type"))
+        df["_prior"] = [k in prior for k in zip(df["ts_code"].astype(str), df["end_date"].astype(str),
+                                                df["report_type"].astype(str))]
         df["ann"] = _ann_col(df)
         df = df[df["ann"] != ""].copy()
         df["is_first"] = False
-        first = first_announcements(df[df["_prior"].astype(int) == 0])
+        first = first_announcements(df[~df["_prior"]])
         df.loc[first.index, "is_first"] = True
         df["eff"] = next_trade_idx(self.dates, df["ann"].to_numpy(object))
         df["end_f"] = df["end_date"].astype(float)
@@ -312,13 +320,11 @@ def _ann_sql(has_f_ann, alias=""):
     return f"COALESCE(NULLIF({p}f_ann_date,''), {p}ann_date)" if has_f_ann else f"{p}ann_date"
 
 
-def _prior_announcement_sql(table, has_f_ann, keys):
-    """SQL 布尔表达式：同一 (股票, 报告期[, 报告类型]) 在 [窗口前 PRE_WINDOW_YEARS 年, history_start)
-    之间是否已经公告过（是 → 当前行不是第一次公告）。只引用键列和日期列，不读任何数值列
-    （tests/test_pit_grids.py 用 sqlite 授权回调核对）。占位符依次：下界、history_start。"""
-    cond = " AND ".join(f"e.{k} = [{table}].{k}" for k in ("ts_code", *keys))
-    ann = _ann_sql(has_f_ann, "e")
-    return f"EXISTS (SELECT 1 FROM [{table}] e WHERE {cond} AND {ann} >= ? AND {ann} < ?)"
+def _prior_keys_sql(has_f_ann, keys):
+    """裁定 3 的窗口前查询：返回 (SELECT 的列, WHERE 片段)。只选 ts_code 和报告期等键列，
+    只按日期列过滤；占位符依次为下界、history_start（外加 _read 的 ts_code 批次）。"""
+    ann = _ann_sql(has_f_ann)
+    return ("ts_code", *keys), f"{ann} >= ? AND {ann} < ?"
 
 
 def first_announcements(df):
