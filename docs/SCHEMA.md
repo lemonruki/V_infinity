@@ -1,0 +1,72 @@
+# SCHEMA：本机数据库与 base 网格（只读口径，2026-10-11 快照）
+
+云端会话写读数据代码前先看这里，**不要猜列名**。所有表在 SQLite 库
+`tushare_relay.db`（本机，云端不可见）里，字符存储（TEXT），数值读出后须
+`pd.to_numeric(errors="coerce")`。日期一律 `YYYYMMDD` 字符串。
+**本文不含任何真实数据行。**
+
+## 一、单位总则（Tushare 官方口径，本项目已核）
+- `daily.vol` = **手**（×100 得股）；`daily.amount` = **千元**（×1000 得元）。
+- `daily_basic.total_mv` / `circ_mv` = **万元**；`turnover_rate` = %。
+- `adj_factor` 无量纲（后复权因子）。
+- `dividend.cash_div_tax` = **元/股**（税前每股现金分红）；`stk_bo_rate/co_rate` = 每股送转比例。
+- `margin_detail` 各余额列 = **万元**；`top10_holders.hold_amount` = **万股**，`hold_ratio` = %。
+- `opt_daily.vol` = 手，`amount` = **万元**，`oi` = 手。
+- 指数 `index_daily.vol` = **手**（万手量级的表意按 Tushare 文档，本项目只用其日历，不用其量）。
+
+## 二、表（研究会用到的）
+| 表 | 行数 | 日期范围 | 主键（建议） | 关键列（类型全 TEXT） |
+|---|---|---|---|---|
+| trade_cal | 4,699 | 20150101..20271112 | (exchange, cal_date) | cal_date, is_open('1'/'0'), pretrade_date |
+| daily | 11,572,233 | 20150601..20261009 | (ts_code, trade_date) | open/high/low/close/pre_close（元）, pct_chg(%), vol（手）, amount（千元） |
+| adj_factor | 12,054,814 | 20150601..20261009 | (ts_code, trade_date) | adj_factor |
+| daily_basic | 11,483,138 | 20150601..20261009 | (ts_code, trade_date) | turnover_rate(%), volume_ratio, pe_ttm, pb, total_share（万股）, float_share, free_share, total_mv/circ_mv（万元） |
+| stk_limit | 11,827,316 | 20150601..20261009 | (ts_code, trade_date) | up_limit, down_limit（元，当日实际价，非比例） |
+| suspend_d | 304,243 | 20150601..20261009 | (ts_code, trade_date) | suspend_timing, suspend_type |
+| namechange | 13,861 | 19901201..20260930 | (ts_code, start_date) | name, start_date, end_date, ann_date, change_reason。**ST/S 前缀判定按本表当日历史名称（point-in-time）** |
+| namechange_nday | 4,087 | 20191202..20261015 | (ts_code, start_date) | 同上（近端增量） |
+| index_daily | 14,919 | 20191202..20261009 | (ts_code, trade_date) | 399001.SZ 等指数日线（本项目用作统一日历源） |
+| stock_basic_L / _D / _P | 5,573 / 339 / 0 | 上市/退市状态分表 | (ts_code) | name, industry, list_date, delist_date。**退市股在 _D，别用当前截面（幸存者偏差）** |
+| dividend | 219,272 | 20141231..20260930 | (ts_code, end_date, ann_date, div_proc) | div_proc='实施' 才用；ex_date 除权日；cash_div_tax（元/股）, stk_bo_rate/co_rate |
+| opt_daily | 24,083,710 | 20150601..20261009 | (ts_code, trade_date) | 8 交易所期权日线；exchange ∈ SSE/SZSE/CFFEX/DCE/CZCE/SHFE/GFEX/INE |
+| index_dailybasic | 19,313 | 20150601..20261009 | (ts_code, trade_date) | 7 宽基指数估值（pe/pe_ttm/pb/turnover_rate/总市值万元） |
+| daily_info | 55,481 | 20150105..20261009 | (ts_code, trade_date) | 交易所级日统计。**深市 2021-06-18 后细分类停发、只剩 SZ_MAIN/GEM/MARKET 合并类（跨期拼接注意）** |
+| top10_holders | 3,283,201 | 19901210..20261009 | (ts_code, end_date, ann_date, holder_name) | hold_amount（万股）, hold_ratio(%), holder_type。**按 ann_date 对齐才 PIT** |
+| margin_detail | 6,465,569 | 20150105..20261009 | (ts_code, trade_date) | rzye 融资余额（万元）等。**深市 T+1~T+2 发布，用须滞后 ≥2 日** |
+| income / balancesheet / cashflow | 233,686 / 228,814 / 231,791 | 至 20260929/20260929/20260929 | (ts_code, end_date, report_type) | 财务三表，列极多（每表 80–170 列）；研究常用：ann_date/f_ann_date（公告日，**PIT 对齐用 ann_date**）, end_date, income.total_revenue/revenue/n_income/n_income_attr_p/basic_eps, balancesheet.total_assets/total_liab/total_hldr_eqy_exc_min_int, cashflow.n_cashflow_act。完整列集用 `PRAGMA table_info(<表>)` 取 |
+
+## 三、`base` 网格（load_base + augment_base 输出；形状一律 T×N）
+T=交易日数（升序 YYYYMMDD），N=股票数（6 位裸码升序）。除 `dates/codes/dl_map/dividends` 外都是
+`np.ndarray`。NaN 统一含义：**该日该股无行情（停牌/未上市/已退市）或源字段缺失**。
+| 键 | 单位 | PIT | 说明 |
+|---|---|---|---|
+| dates | - | - | 交易日字符串列表（升序） |
+| codes | - | - | 6 位裸码 array |
+| T, N | - | - | 维度 |
+| ohfq / chfq | 元（后复权） | ✅（当日价×当日因子） | 开盘/收盘 × adj_factor |
+| dn_h | 元（后复权） | ✅ | 跌停价 × adj_factor |
+| one_word_up / one_word_dn | bool | ✅ | 一字涨停/跌停（o==h==l==边线） |
+| limit_up_open | bool | ✅ | 开盘 ≥ 涨停价（开盘涨停，买不进） |
+| open_le_dn | bool | ✅ | 开盘 ≤ 跌停价（开盘跌停，卖不出） |
+| close_lu / close_ld | bool | ✅ | 收盘触涨/跌停 |
+| traded | bool | ✅ | 当日有开收盘价 |
+| delist | bool | ✅（从退市日起置 True 的状态网格，不回填过去） | 退市状态 |
+| dl_map | - | - | {裸码: delist_date} |
+| st / s_prefix | bool | ✅（namechange 当日历史名称） | ST / 未股改 S 前缀 |
+| raw_open / raw_close | 元（未复权） | ✅ | 原始价（2 元票池、涨跌停对照用） |
+| amount | **元**（已从千元 ×1000） | ✅ | 当日成交额 |
+| total_mv | **万元** | ✅ | 当日总市值 |
+| st_kind | uint8 | ✅ | 0 正常 / 1 ST / 2 *ST・PT・退整 |
+| board | int | ✅（静态） | 0 科创板 / 1 创业板 / 2 主板（代码前缀） |
+| dividends | list[(j, ex_idx, cash, bo, co)] | ✅（div_proc='实施'） | 除权事件（cash 元/股, bo/co 每股送转） |
+
+## 四、因子仓（parquet，非 SQL）
+- `out/factor_store/a1016_v2/month=YYYY-MM/data.parquet`：列 date/code + 7 因子 + score_runner +
+  **score_v2（权威分数）**；float32；按月分区。读取须显式 `family`（S10 守卫）。
+- `out/factor_store/a1016_inputs/year=YYYY/data.parquet`：7 因子原始值（float64）。
+
+## 五、时间与池的硬约定
+- 决策 t 日收盘，成交 t+1 开盘；标签 `ohfq[t+1+h]/ohfq[t+1]−1`。
+- t+1 停牌或开盘涨停 → 标签缺失；持有期内退市 → −1；出场日停牌 → 持有期内最后有效开盘价。
+- 池：主板（board==2）、st_kind==0、非 S 前缀、traded、未退市、raw_close ≥ 2 元、total_mv ≥ 10 亿（万元口径 1e5）。
+- S10 封存：设计段 ≤20231229；2024–2025 须 `check_holdout_access`（一次性）；2026 年 1–9 月已暴露不用于研究。

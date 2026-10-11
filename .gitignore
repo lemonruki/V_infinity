@@ -1,0 +1,46 @@
+# --- 绝对不进仓库（CLOUD_REPO_SETUP §二） ---
+secrets/
+*.key
+*.key.*
+*.token
+*.pem
+.env
+.env.*
+*.db
+*.sqlite
+*.sqlite3
+*.parquet
+*.npy
+*.f16
+*.pkl
+*.h5
+# 数据文件：测试夹具除外（单个 <100KB，人工核对后例外放行）
+*.csv
+*.json.gz
+data/
+out/
+eval/
+quarantine/
+logs/
+*.log
+# 前推账本、持仓、邮件配置
+ledger/
+*.jsonl
+holdings*
+smtp.json
+
+# --- Python ---
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# --- 本机 ---
+Thumbs.db
+.DS_Store
