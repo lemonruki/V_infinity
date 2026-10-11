@@ -10,7 +10,7 @@
 - `daily_basic.total_mv` / `circ_mv` = **万元**；`turnover_rate` = %。
 - `adj_factor` 无量纲（后复权因子）。
 - `dividend.cash_div_tax` = **元/股**（税前每股现金分红）；`stk_bo_rate/co_rate` = 每股送转比例。
-- `margin_detail` 各余额列 = **万元**；`top10_holders.hold_amount` = **万股**，`hold_ratio` = %。
+- `margin_detail` 各余额列 = **元**（2026-10-12 Zcode 实测更正：600519 20231229 rzye=20,025,777,362 → 200.3 亿元，万元口径会得出 200 万亿元的荒谬值；Tushare 官方文档口径为元）；`top10_holders.hold_amount` = **万股**，`hold_ratio` = %。
 - `opt_daily.vol` = 手，`amount` = **万元**，`oi` = 手。
 - 指数 `index_daily.vol` = **手**（万手量级的表意按 Tushare 文档，本项目只用其日历，不用其量）。
 
@@ -32,7 +32,7 @@
 | index_dailybasic | 19,313 | 20150601..20261009 | (ts_code, trade_date) | 7 宽基指数估值（pe/pe_ttm/pb/turnover_rate/总市值万元） |
 | daily_info | 55,481 | 20150105..20261009 | (ts_code, trade_date) | 交易所级日统计。**深市 2021-06-18 后细分类停发、只剩 SZ_MAIN/GEM/MARKET 合并类（跨期拼接注意）** |
 | top10_holders | 3,283,201 | 19901210..20261009 | (ts_code, end_date, ann_date, holder_name) | hold_amount（万股）, hold_ratio(%), holder_type。**按 ann_date 对齐才 PIT** |
-| margin_detail | 6,465,569 | 20150105..20261009 | (ts_code, trade_date) | rzye 融资余额（万元）等。**深市 T+1~T+2 发布，用须滞后 ≥2 日** |
+| margin_detail | 6,465,569 | 20150105..20261009 | (ts_code, trade_date) | rzye 融资余额（元）等。**深市 T+1~T+2 发布，用须滞后 ≥2 日** |
 | income / balancesheet / cashflow | 233,686 / 228,814 / 231,791 | 至 20260929/20260929/20260929 | (ts_code, end_date, report_type) | 财务三表，列极多（每表 80–170 列）；研究常用：ann_date/f_ann_date（公告日，**PIT 对齐用 ann_date**）, end_date, income.total_revenue/revenue/n_income/n_income_attr_p/basic_eps, balancesheet.total_assets/total_liab/total_hldr_eqy_exc_min_int, cashflow.n_cashflow_act。完整列集用 `PRAGMA table_info(<表>)` 取 |
 
 ## 三、`base` 网格（load_base + augment_base 输出；形状一律 T×N）
