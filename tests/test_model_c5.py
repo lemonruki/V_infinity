@@ -122,7 +122,7 @@ def test_walk_forward_with_alpha_selection_recovers_signal(synth, tmp_path):
     score, meta = M.walk_forward_predict(base, _feats(base, s), lambda alpha=0.01: M.Ridge(alpha),
                                          h=10, ridge_alphas=M.RIDGE_ALPHAS,
                                          neutralize_how="industry+size", industry=ind,
-                                         family="c5_test", _trials_path=str(p))
+                                         family="synthetic_test", _trials_path=str(p))
     ic = M.oos_ic(base, score, 10)
     assert np.nanmean(ic) > 0.03
     for b in meta["blocks"]:
@@ -133,8 +133,21 @@ def test_walk_forward_with_alpha_selection_recovers_signal(synth, tmp_path):
         assert max(imp, key=imp.get) == "planted"
         assert 0.0 <= b["turnover"] <= 1.0
     rec = json.loads(p.read_text(encoding="utf-8").splitlines()[-1])
-    assert rec["params"]["family"] == "c5_test" and rec["params"]["n_configs"] == len(M.RIDGE_ALPHAS)
+    assert rec["params"]["family"] == "synthetic_test" and rec["params"]["n_configs"] == len(M.RIDGE_ALPHAS)
     assert meta["neutralize"] == "industry+size"
+
+
+def test_walk_forward_requires_family_and_registers_every_call(synth, tmp_path):
+    base, s, _ = synth
+    p = tmp_path / "trials.jsonl"
+    with pytest.raises(ValueError, match="family"):
+        M.walk_forward_predict(base, {"planted": s}, lambda: M.Ridge(), h=10, _trials_path=str(p))
+    assert not p.exists()                                     # 报错发生在训练和登记之前
+    for _ in range(2):
+        M.walk_forward_predict(base, {"planted": s}, lambda: M.Ridge(), h=10,
+                               family="synthetic_test", _trials_path=str(p))
+    rec = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
+    assert len(rec) == 2 and all(r["params"]["family"] == "synthetic_test" for r in rec)
 
 
 def test_alpha_selection_prefers_larger_alpha_on_ties():

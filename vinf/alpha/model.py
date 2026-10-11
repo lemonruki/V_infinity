@@ -269,8 +269,11 @@ def walk_forward_predict(base, feats: dict, model_factory, h=10, universe=None,
     neutralize_how / industry：特征中性化选项（见 neutralize）。
     ridge_alphas：给了就对每个滚动块做嵌套选择（select_ridge_alpha），model_factory 必须接受 alpha 参数
     （如 Ridge）；选中的 alpha 与各 alpha 的验证 IC 记在 meta。
-    family：给了就登记 trials.register（每次训练一条，n_configs = alpha 网格大小）。
+    family：必填（S10 切分与试验预算的依据），每次调用都登记 trials.register
+    （一条记录，n_configs = alpha 网格大小）；不传直接报错。
     每个块的 meta 另有 importance（特征重要性）和 turnover（测试段内每 h 天的顶部 10% 换手）。"""
+    if not family:
+        raise ValueError("walk_forward_predict 需要显式传 family（S10、试验登记）")
     universe = default_universe(base) if universe is None else universe
     dates = base["dates"]
     blocks = walk_forward_blocks(dates, h, first_test, block_days, last_test)
@@ -305,14 +308,13 @@ def walk_forward_predict(base, feats: dict, model_factory, h=10, universe=None,
                      "turnover": top_turnover(score, universe, list(range(s, e, h))),
                      "ridge_selection": sel})
     out_meta = {"blocks": meta, "features": names, "h": h, "neutralize": neutralize_how}
-    if family:
-        from . import trials
-        trials.register("walk_forward", family, "+".join(names),
-                        {"h": h, "neutralize": neutralize_how,
-                         "ridge_alphas": list(ridge_alphas or [])},
-                        dates[0], dates[blocks[-1][2] - 1] if blocks else dates[-1],
-                        {"n_blocks": len(meta)}, n_configs=len(ridge_alphas or [1]),
-                        _fallback_path=_trials_path)
+    from . import trials
+    trials.register("walk_forward", family, "+".join(names),
+                    {"h": h, "neutralize": neutralize_how,
+                     "ridge_alphas": list(ridge_alphas or [])},
+                    dates[0], dates[blocks[-1][2] - 1] if blocks else dates[-1],
+                    {"n_blocks": len(meta)}, n_configs=len(ridge_alphas or [1]),
+                    _fallback_path=_trials_path)
     return score, out_meta
 
 
