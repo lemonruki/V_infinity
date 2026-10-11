@@ -23,7 +23,7 @@ def make_signal(T, N, rho=0.95, seed=7):
     return s
 
 
-def add_ext_grids(base, seed=7):
+def add_ext_grids(base, seed=7, truth=None):
     """用 PITGrids 从合成原始表构造扩展网格并入 base（就地修改并返回 base）。
     PITGrids 的窗口只取 ≤ SEAL3_TO（20231229）的交易日，所以不触发 holdout 检查、
     不需要任何屏蔽；之后的行（合成 base 为了测 holdout 守卫会越过封存线）填 NaN。"""
@@ -31,7 +31,7 @@ def add_ext_grids(base, seed=7):
     from vinf.research.protocol import SEAL3_TO
     T, N = base["T"], base["N"]
     k = sum(1 for d in base["dates"] if d <= SEAL3_TO)
-    con = load_into(sqlite3.connect(":memory:"), make_synth_tables(base, seed=seed))
+    con = load_into(sqlite3.connect(":memory:"), make_synth_tables(base, seed=seed, truth=truth))
     try:
         g = PITGrids(con, base["dates"][:k], base["codes"], family="synthetic_test")
         grids = {}
@@ -40,6 +40,9 @@ def add_ext_grids(base, seed=7):
         grids.update(g.margin(("rzye", "rzmre")))
         grids.update(g.top10())
         grids.update(g.fin_metrics())
+        if truth is not None:
+            grids.update(g.limit_touch())
+            grids.update(g.limit_list())
     finally:
         con.close()
     for key, v in grids.items():
@@ -53,7 +56,7 @@ def make_base(T=1100, N=300, beta=0.004, rho=0.95, seed=7, start="2020-01-02", e
     """返回 (base, s)。第 t 天收盘到收盘的对数收益含 beta × s[t-1]（信号在 t-1 收盘可观测）。
     ext=True（默认）时并入 PIT 扩展网格。"""
     s = make_signal(T, N, rho=rho, seed=seed)
-    base, _ = make_synth_base(T=T, N=N, seed=seed, start=start, signal=s, beta=beta)
+    base, truth = make_synth_base(T=T, N=N, seed=seed, start=start, signal=s, beta=beta)
     if ext:
-        add_ext_grids(base, seed=seed)
+        add_ext_grids(base, seed=seed, truth=truth)
     return base, s

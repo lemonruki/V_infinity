@@ -38,6 +38,8 @@ ALLOWED_INPUTS = frozenset({
     "mf_buy_elg_amount", "mf_sell_elg_amount",
     # C3c：财报派生网格（公告日下一交易日起；更正从更正日起；只用公告时已知的历史季度）
     "fin_ni_yoy", "fin_rev_yoy", "fin_ni_sue", "fin_rev_sue",
+    # C3d：盘中触及涨停（daily.high ≥ stk_limit.up_limit）、涨停封单金额（limit_list_d），close_t
+    "touch_lu", "ll_fd_amount",
 })
 
 # 明确禁止的键及理由（报错时给出）。不在白名单里的键同样拒绝，这里只是给常见陷阱写清原因。
