@@ -92,7 +92,8 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
         if base["delist"][0, j]:
             continue
         ni_level = np.exp(rng.normal(8.0, 1.0))
-        ytd = 0.0
+        rev_level = ni_level * np.exp(rng.normal(2.0, 0.3))
+        ytd = rev_ytd = 0.0
         for q in qends:
             ann_day = (pd.Timestamp(q) + pd.Timedelta(days=int(rng.integers(15, 115)))).strftime("%Y%m%d")
             if ann_day > dates[-1]:
@@ -105,18 +106,20 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
                                  round(float(ratios[k]), 4), "公司", f"{ann_day} {tm}"))
             # 财报：累计口径（一季度清零）
             if q.endswith("0331"):
-                ytd = 0.0
+                ytd = rev_ytd = 0.0
             ytd += ni_level * (1 + rng.normal(0.02, 0.2))
-            v = round(ytd, 2)
+            rev_ytd += rev_level * (1 + rng.normal(0.02, 0.08))
+            v, rv = round(ytd, 2), round(rev_ytd, 2)
             ann_early = (pd.Timestamp(ann_day) - pd.Timedelta(days=int(rng.integers(0, 6)))).strftime("%Y%m%d")
             f_ann = "" if rng.random() < 0.1 else ann_day
             rows_inc.append((ts[j], ann_early if f_ann else ann_day, f_ann, q, "1",
-                             v, round(v * 8, 2), f"{ann_day} {tm}"))
+                             v, rv, f"{ann_day} {tm}"))
             if rng.random() < correction_frac:      # 之后更正：同报告期，更晚公告，数值不同
                 c_day = (pd.Timestamp(ann_day) + pd.Timedelta(days=int(rng.integers(20, 200)))).strftime("%Y%m%d")
                 if c_day <= dates[-1]:
                     cv = round(v * (1 + rng.normal(0, 0.3)), 2)
-                    rows_inc.append((ts[j], c_day, c_day, q, "1", cv, round(cv * 8, 2),
+                    crv = round(rv * (1 + rng.normal(0, 0.05)), 2)
+                    rows_inc.append((ts[j], c_day, c_day, q, "1", cv, crv,
                                      f"{c_day} {TIMES_ANN[int(rng.integers(4))]}"))
     t10 = pd.DataFrame(rows_t10, columns=["ts_code", "ann_date", "end_date", "holder_name",
                                           "hold_amount", "hold_ratio", "holder_type", "_pub"])

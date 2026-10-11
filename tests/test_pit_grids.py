@@ -414,8 +414,7 @@ def test_top10_change_ignores_later_announced_older_period(tmp_path):
 
 
 def test_empty_window_returns_all_nan(tmp_path):
-    """窗口内没有可用公告（例如重放的早期日子）：返回全 NaN 网格，不报错。
-    曾经的问题：空表时布尔筛选列是 object 类型，df[...] 被 pandas 当成选列，丢掉全部列后报 KeyError。"""
+    """窗口内没有任何公告（例如重放的早期日子）：返回全 NaN 网格，不报错。"""
     import pandas as pd
     inc = pd.DataFrame([("000001.SZ", "20210301", "20210301", "20201231", "1", "1", "1", "x")],
                        columns=["ts_code", "ann_date", "f_ann_date", "end_date", "report_type",
@@ -429,8 +428,10 @@ def test_empty_window_returns_all_nan(tmp_path):
     try:
         G = PG.PITGrids(con, ["20200102", "20200103"], ["000001"], family=FAMILY)
         g = G.fin("income", ("n_income_attr_p",))
+        m = G.fin_metrics()
         t = G.top10()                      # 窗口内唯一一行是窗口前报告期的更正 → 过滤后为空
     finally:
         con.close()
     assert np.isnan(g["fin_n_income_attr_p"]).all()
     assert all(np.isnan(v).all() for v in t.values())
+    assert all(np.isnan(v).all() and v.shape == (2, 1) for v in m.values())
