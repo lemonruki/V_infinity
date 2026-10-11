@@ -10,6 +10,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from alpha_synth import make_base  # noqa: E402
 
+from vinf.alpha import family_registry as FR  # noqa: E402
+from vinf.alpha import sign_freeze as SF  # noqa: E402
 from vinf.alpha import weekly_report as W  # noqa: E402
 from vinf.alpha.bridge import replay  # noqa: E402
 
@@ -37,8 +39,9 @@ def test_planted_vs_noise_metrics(world):
     p, n = rep["features"]["planted"], rep["features"]["noise"]
     assert p["ic_all"] > 0.1 and p["t_all"] > 3
     assert abs(n["ic_all"]) < 0.03
-    assert p["expected_sign"] == 1 and not p["sign_from_history"]
-    assert n["sign_from_history"]                      # sign_prior 缺省为 0 → 按历史方向
+    assert p["expected_sign"] == 1 and p["sign_source"] == "prior"
+    # sign_prior 缺省为 0 且没有冻结方向 → 不报警（D-C7-2：不按滚动历史定方向）
+    assert n["expected_sign"] is None and n["sign_source"] == "none" and not n["alarm"]
     assert not p["alarm"] and rep["alerts"] == []
     assert rep["asof"] == base["dates"][500]
 
@@ -158,19 +161,140 @@ def test_slice_base_shifts_dividends(world):
     assert sub["ohfq"].shape == (201, base["N"])
 
 
-def test_s10_guard():
+def test_s10_guard_without_forward_start(tmp_path):
+    fp = str(tmp_path / "fs.json")
     base, s = make_base(T=1100, N=40, seed=8, ext=False)
     d = base["dates"]
-    last_ok = max(i for i, x in enumerate(d) if x <= W.SEAL3_TO)
+    last_ok = max(i for i, x in enumerate(d) if x <= FR.DESIGN_TO)
     with pytest.raises(ValueError, match="family"):
-        W.weekly_report(base, {"s": s}, family="", asof=300, h=H)
-    W.weekly_report(base, {"s": s}, family=FAMILY, asof=last_ok, h=H)
+        W.weekly_report(base, {"s": s}, family="", asof=300, h=H, _forward_path=fp)
+    W.weekly_report(base, {"s": s}, family=FAMILY, asof=last_ok, h=H, _forward_path=fp)
+    for fam in (FAMILY, "A1016"):                      # A1016 没登记 forward_start，同样只能回放设计期
+        with pytest.raises(PermissionError, match="封存线"):
+            W.weekly_report(base, {"s": s}, family=fam, asof=last_ok + 1, h=H, _forward_path=fp)
     with pytest.raises(PermissionError, match="封存线"):
-        W.weekly_report(base, {"s": s}, family=FAMILY, asof=last_ok + 1, h=H)
-    with pytest.raises(PermissionError, match="封存线"):
-        W.weekly_batch(base, {"s": s}, family=FAMILY, start=d[last_ok - 3], h=H)
-    W._guard("A1016", "20250630")                      # A1016 沿用现行规则，不受此限制
-    W._guard("A1016_main_300k", "20260930")
+        W.weekly_batch(base, {"s": s}, family=FAMILY, start=d[last_ok - 3], h=H, _forward_path=fp)
+
+
+def test_rows_before_design_window_are_not_read(tmp_path):
+    base, s = make_base(T=400, N=260, seed=9, start="2019-06-03", ext=False)
+    d = base["dates"]
+    a = next(i for i, x in enumerate(d) if x >= FR.DESIGN_FROM)
+    assert a > 50
+    kw = dict(family=FAMILY, asof=380, h=H, sign_priors={"s": 1}, _forward_path=str(tmp_path / "f"))
+    r0 = W.weekly_report(base, {"s": s}, **kw)
+    assert r0["window"][0] == d[a]
+    b2 = dict(base)
+    for k in ("ohfq", "chfq", "total_mv"):
+        g = b2[k].copy()
+        g[:a] *= 3.0
+        b2[k] = g
+    s2 = s.copy()
+    s2[:a] = 0
+    assert _deep_equal(W.weekly_report(b2, {"s": s2}, **kw), r0)
+
+
+def test_forward_family_reads_only_from_forward_start(tmp_path):
+    fp = str(tmp_path / "fs.json")
+    base, s = make_base(T=300, N=260, seed=10, start="2026-09-01", ext=False)
+    d = base["dates"]
+    fs_i = next(i for i, x in enumerate(d) if x >= "20261009")
+    FR.register_forward_start("fwd_test", d[fs_i], path=fp)
+    kw = dict(family="fwd_test", h=H, sign_priors={"s": 1}, _forward_path=fp)
+    with pytest.raises(PermissionError, match="forward_start"):
+        W.weekly_report(base, {"s": s}, asof=fs_i - 1, **kw)
+    r0 = W.weekly_report(base, {"s": s}, asof=290, **kw)
+    assert r0["window"] == [d[fs_i], d[290]]
+    assert r0["features"]["s"]["ic_all"] > 0.1
+    # forward_start 之前（含已暴露的 2026-09）的数据改成任何值，报告都不变
+    b2 = dict(base)
+    for k in ("ohfq", "chfq"):
+        g = b2[k].copy()
+        g[:fs_i] *= 5.0
+        b2[k] = g
+    s2 = s.copy()
+    s2[:fs_i] = -s2[:fs_i]
+    assert _deep_equal(W.weekly_report(b2, {"s": s2}, asof=290, **kw), r0)
+    # 没登记的家族在同一份数据上不能出报告
+    with pytest.raises(PermissionError):
+        W.weekly_report(base, {"s": s}, family=FAMILY, asof=290, h=H, _forward_path=fp)
+
+
+def test_forward_start_registration_is_frozen(tmp_path):
+    fp = str(tmp_path / "fs.json")
+    assert FR.load_forward_starts(fp) == {}
+    for bad in ("20260930", "20240102", "2026-10-09"):
+        with pytest.raises(ValueError):
+            FR.register_forward_start("x", bad, path=fp)
+    FR.register_forward_start("x", "20261012", path=fp)
+    FR.register_forward_start("x", "20261012", path=fp)          # 同一日期：幂等
+    with pytest.raises(PermissionError, match="冻结"):
+        FR.register_forward_start("x", "20261019", path=fp)
+    assert FR.forward_start("x", fp) == "20261012" and FR.forward_start("y", fp) is None
+    with open(fp, "w", encoding="utf-8") as f:                  # 手改成封存段的日期也会被读入时拒绝
+        f.write('{"x": "20250102"}')
+    with pytest.raises(ValueError):
+        FR.load_forward_starts(fp)
+    assert FR.load_forward_starts() == {}                        # 仓库里的登记表目前为空
+
+
+def test_frozen_sign_uses_only_elimination_window(tmp_path):
+    base, s = make_base(T=1000, N=260, seed=11, ext=False)
+    d = base["dates"]
+    end = max(i for i, x in enumerate(d) if x <= SF.ELIM_TO)
+    p, tp = str(tmp_path / "signs.json"), tmp_path / "trials.jsonl"
+    with pytest.raises(ValueError, match="family"):
+        SF.freeze_sign("my_feat", base, s, family="", path=p, _trials_path=str(tp))
+    # 淘汰窗口之后反号、价格乱改，不影响冻结出来的方向和 IC
+    b2 = dict(base)
+    g = b2["ohfq"].copy()
+    g[end + 1:] *= np.exp(np.random.default_rng(1).normal(0, 0.3, g[end + 1:].shape))
+    b2["ohfq"] = g
+    f2 = _flip(s, end + 1)
+    ic_a, w = SF.elim_window_ic(base, s, h=H)
+    ic_b, _ = SF.elim_window_ic(b2, f2, h=H)
+    np.testing.assert_array_equal(ic_a, ic_b)
+    assert w == (d[0], d[end])
+    rec = SF.freeze_sign("my_feat", b2, f2, family="synthetic_test", h=H, path=p, _trials_path=str(tp))
+    assert rec["sign"] == 1 and rec["window"] == [d[0], d[end]]
+    # 冻结后不再重算：换成反号特征也返回原记录
+    again = SF.freeze_sign("my_feat", base, -s, family="synthetic_test", h=H, path=p,
+                           _trials_path=str(tp))
+    assert again == rec and SF.frozen_sign("my_feat", p) == 1
+    assert len(tp.read_text(encoding="utf-8").splitlines()) == 1   # 只算过一次、登记一次
+    assert SF.load_frozen_signs() == {}                              # 仓库里的登记表目前为空
+
+
+def test_freeze_refuses_features_with_a_prior(tmp_path):
+    import vinf.alpha.features_daily  # noqa: F401  登记特征
+    from vinf.alpha import registry as R
+    name = next(n for n in R.names() if R.get(n).sign_prior != 0)
+    base, s = make_base(T=300, N=60, seed=1, ext=False)
+    with pytest.raises(ValueError, match="sign_prior"):
+        SF.freeze_sign(name, base, s, family="synthetic_test", path=str(tmp_path / "x.json"),
+                       _trials_path=str(tmp_path / "t.jsonl"))
+
+
+def test_monitor_uses_frozen_sign_for_zero_prior(world):
+    base, s, _ = world
+    f = _flip(s, 400)
+    asof = 400 + H + 1 + 45
+    r = W.weekly_report(base, {"f": f}, family=FAMILY, asof=asof, h=H, frozen_signs={"f": 1})
+    assert r["features"]["f"]["sign_source"] == "frozen" and r["alerts"] == ["f"]
+    r = W.weekly_report(base, {"f": f}, family=FAMILY, asof=asof, h=H, frozen_signs={})
+    assert r["features"]["f"]["expected_sign"] is None and r["alerts"] == []
+
+
+def test_registry_export_shows_frozen_sign(tmp_path, monkeypatch):
+    import vinf.alpha.features_fin  # noqa: F401
+    from vinf.alpha import registry as R
+    zero = [n for n in R.names() if R.get(n).sign_prior == 0]
+    assert zero
+    p = tmp_path / "signs.json"
+    p.write_text('{"%s": {"sign": -1}}' % zero[0], encoding="utf-8")
+    monkeypatch.setattr(SF, "DEFAULT_PATH", str(p))
+    md = R.export_markdown()
+    assert f"| {zero[0]} |" in md and "未知（冻结 −）" in md
 
 
 def test_markdown(world):
@@ -184,7 +308,7 @@ def test_markdown(world):
                           account_kw={"n_random": 5})
     md = W.to_markdown(rep)
     for k in ("## 滚动 IC", "## 报警", "## 前推账户与随机组合对照", "不构成显著性结论",
-              "**报警**", "（按历史）", "main_300k", "| empty | 0 |"):
+              "**报警**", "未冻结（不报警）", "读数区间", "main_300k", "| empty | 0 |"):
         assert k in md
     assert "flip：近期 IC" in md and "stable：" not in md
     early = W.to_markdown(W.weekly_report(base, {"s": s}, family=FAMILY, asof=5, h=H))
