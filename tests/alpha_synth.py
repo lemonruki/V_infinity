@@ -41,6 +41,8 @@ def add_ext_grids(base, seed=7, truth=None):
         grids.update(g.top10())
         grids.update(g.fin_metrics())
         grids.update(g.industry())                       # C8：sw_l1（事件研究对照组、中性化默认用它）
+        grids.update(g.info_event_grids())               # R1b：E6、E7 事件网格
+        grids.update(g.unlock_ahead())                   # R1b：E8
         if truth is not None:
             grids.update(g.limit_touch())
             grids.update(g.limit_list())
