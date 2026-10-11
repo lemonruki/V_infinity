@@ -28,8 +28,8 @@
 | overnight_20 | price_volume | 20 日平均隔夜收益（开盘/前收），A 股隔夜与日内收益常反向 | − | chfq, ohfq | 21 | 1 |
 | intraday_20 | price_volume | 20 日平均日内收益（收盘/开盘） | 未知 | chfq, ohfq | 20 | 1 |
 | price_pos_60 | price_volume | 收盘价在 60 日高低区间里的位置 | 未知 | chfq | 60 | 1 |
-| top10_conc | flow_chips | 前十大股东持股比例合计；股权集中时大股东与公司利益绑定更紧、可流通筹码少，长期收益偏高 | + | top10_ratio | 0 | 1 |
-| top10_conc_chg | flow_chips | 前十大股东合计持股较上一报告期的变化；主要股东增持反映知情者看好，减持反之 | + | top10_ratio_chg | 0 | 1 |
+| top10_conc | flow_chips | 前十大股东持股比例合计（股权集中度）；文献结论不一，事先不设方向 | 未知 | top10_ratio | 0 | 1 |
+| top10_conc_chg | flow_chips | 前十大股东合计持股较上一报告期的变化；文献结论不一，事先不设方向 | 未知 | top10_ratio_chg | 0 | 1 |
 | ni_yoy | fundamental | 归母净利润累计同比；盈利增长的信息被市场逐步吸收，存在盈利动量 | + | fin_ni_yoy | 0 | 1 |
 | rev_yoy | fundamental | 营业收入累计同比；收入增长更难被会计手段操纵，反映真实需求扩张 | + | fin_rev_yoy | 0 | 1 |
 | sue_ni | fundamental | 归母净利润 SUE（季节性随机游走）；业绩超预期后股价反应不足，公告后漂移（PEAD） | + | fin_ni_sue | 0 | 1 |

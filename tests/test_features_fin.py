@@ -18,7 +18,7 @@ from vinf.alpha import features_fin  # noqa: E402,F401
 from vinf.alpha.truncation import check_feature, truncate_base  # noqa: E402
 from vinf.data import pit_grids as PG  # noqa: E402
 
-FIN = {"top10_conc": ("flow_chips", 1), "top10_conc_chg": ("flow_chips", 1),
+FIN = {"top10_conc": ("flow_chips", 0), "top10_conc_chg": ("flow_chips", 0),
        "ni_yoy": ("fundamental", 1), "rev_yoy": ("fundamental", 1),
        "sue_ni": ("fundamental", 1), "sue_rev": ("fundamental", 1)}
 METRIC_KEYS = ("fin_ni_yoy", "fin_ni_sue", "fin_rev_yoy", "fin_rev_sue")
@@ -228,3 +228,93 @@ def test_features_end_to_end_asof_replay(world, ext_base):
             con.close()
         bad += [(t, n) for n in FIN if not _same(F[n][t], R.get(n).compute(part)[t])]
     assert bad == []
+
+
+# ---------- 裁定 1：财报历史回看（SUE 预热） ----------
+
+@pytest.fixture(scope="module")
+def world_hist():
+    """财报从窗口前 3 年开始有公告；另放一张含 2018 年行的价格表，用来证明它不会被读。"""
+    base, _ = make_base(T=300, N=20, seed=33, ext=False)
+    tables = make_synth_tables(base, seed=33, fin_years_before=3)
+    tables["daily"] = pd.DataFrame({"ts_code": ["000001.SZ"] * 2, "trade_date": ["20180105", "20200103"],
+                                    "close": ["10", "11"], "_pub": ["20180105 1700", "20200103 1700"]})
+    return base, tables
+
+
+FIN_START = "20170102"            # 窗口起点 20200102 前 3 年（也不早于 20170101）
+
+
+def test_fin_history_reads_only_fin_tables_and_not_before_2017(world_hist):
+    """预热读取只涉及财报表，起点不早于 20170101；价格、成交等表一律不读窗口前。"""
+    import re
+    base, tables = world_hist
+    con = _mem(tables)
+    log = []
+    try:
+        con.set_trace_callback(log.append)
+        G = PG.PITGrids(con, base["dates"], base["codes"], family=FAMILY,
+                        fin_history_start=FIN_START)
+        G.daily_basic(), G.moneyflow(), G.margin(("rzye", "rzmre")), G.top10()
+        G.fin("income", ("n_income_attr_p",)), G.fin_metrics()
+        con.set_trace_callback(None)
+    finally:
+        con.close()
+    start = base["dates"][0]
+    stmts = [s for s in log if s.lstrip().upper().startswith("SELECT")]
+    assert stmts
+    all_dates = [d for s in stmts for d in re.findall(r"'((?:19|20)\d{6})'", s)]
+    assert min(all_dates) >= PG.FIN_HISTORY_FLOOR                    # 任何语句都不早于 20170101
+    pre = [s for s in stmts if any(d < start for d in re.findall(r"'((?:19|20)\d{6})'", s))]
+    assert pre                                                       # 确实读了窗口前
+    for s in pre:
+        tabs = set(re.findall(r"FROM \[(\w+)\]", s))
+        if tabs <= set(PG.FIN_TABLES):
+            continue                                                 # 财报回看（本裁定）
+        # 其余只能是 C3a 裁定 3 的“窗口前是否已公告”键查询：只选键列、不读数值
+        sel = re.match(r"\s*SELECT\s+DISTINCT\s+(.+?)\s+FROM", s, re.S)
+        assert sel and tabs == {"top10_holders"}, (tabs, s[:120])
+        assert {c.strip() for c in sel.group(1).split(",")} <= {"ts_code", "end_date"}, s[:120]
+    assert not any("[daily]" in s for s in stmts)                    # 价格表根本没被读
+    assert G.pre_window_reads and all(t in PG.FIN_TABLES and d >= PG.FIN_HISTORY_FLOOR
+                                      for t, d in G.pre_window_reads)
+
+
+@pytest.mark.parametrize("bad", ["20161231", "20170101"])
+def test_fin_history_start_bounds(world_hist, bad):
+    """早于 20170101，或早于窗口起点前 3 年（窗口从 20200102 起，最早 20170102）→ 拒绝。"""
+    base, tables = world_hist
+    con = _mem(tables)
+    try:
+        with pytest.raises(ValueError, match="fin_history_start"):
+            PG.PITGrids(con, base["dates"], base["codes"], family=FAMILY, fin_history_start=bad)
+    finally:
+        con.close()
+
+
+def test_fin_history_shortens_sue_warmup(world_hist):
+    base, tables = world_hist
+    con = _mem(tables)
+    try:
+        a = PG.PITGrids(con, base["dates"], base["codes"], family=FAMILY).fin_metrics()
+        b = PG.PITGrids(con, base["dates"], base["codes"], family=FAMILY,
+                        fin_history_start=FIN_START).fin_metrics()
+    finally:
+        con.close()
+    first = lambda g: int(np.argmax(np.isfinite(g).any(axis=1))) if np.isfinite(g).any() else None  # noqa: E731
+    assert first(a["fin_ni_sue"]) is None                            # 只读窗口内：300 天里还没有 SUE
+    assert first(b["fin_ni_sue"]) is not None and first(b["fin_ni_sue"]) < 80
+
+
+def test_fin_history_asof_replay_consistent(world_hist):
+    base, tables = world_hist
+
+    def build(tabs, dates, codes):
+        con = _mem(tabs)
+        try:
+            return PG.PITGrids(con, dates, codes, family=FAMILY,
+                               fin_history_start=FIN_START).fin_metrics()
+        finally:
+            con.close()
+    pts = list(range(5, base["T"], 37))
+    assert _replay((base, tables), pts, build=build) == []
