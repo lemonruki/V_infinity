@@ -22,7 +22,7 @@
   - 按 `docs/README_ALPHA_FACTORY.md` 把 alpha_factory_v0 放进 `vinf/alpha/`；
   - 加 GitHub Actions：Python 3.12，运行 `pytest -q` 和 `pytest -q -W error`；
   - 加 `scripts/export_registry.py`，导出 `FEATURE_REGISTRY.md`。
-- [ ] **C2 合成数据升级**：按 `docs/SCHEMA.md` 生成形状、单位与真实表一致的合成网格，包括停牌、涨跌停、ST、退市、新股、S 前缀。所有测试都改用它。
+- [x] **C2 合成数据升级**：按 `docs/SCHEMA.md` 生成形状、单位与真实表一致的合成网格，包括停牌、涨跌停、ST、退市、新股、S 前缀。所有测试都改用它。
 - [ ] **C3 第二批特征（日频数据类）**：每个特征都要有截断测试和事先假设的方向：
   - 融资融券（融资余额变化、融资买入占比、拥挤度）；
   - 资金流（大单、超大单净流入）；
