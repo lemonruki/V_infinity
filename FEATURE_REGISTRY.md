@@ -54,7 +54,7 @@
 | e6_fcst_upgrade_60 | event | E6：60 日内最近一次业绩预告相对同期上一次预告的上修幅度（百分点）；预告上修是管理层释放的超预期信息，市场反应不足，公告后 20–60 天正向漂移 | + | ev_fcst_up | 60 | 1 |
 | e6_yoy_ann_60 | event | E6：60 日内最近一次业绩预告（下限）或快报的归母净利润同比（%）；大幅超过去年同期的业绩，公告后存在盈余公告漂移 | + | ev_yoy_ann | 60 | 1 |
 | e7_insider_net_60 | event | E7：60 日内公告的董监高与大股东增减持合计（占流通股本 %，增持为正）；内部人掌握更多信息，增持看好、减持看空 | + | ev_insider_net | 60 | 1 |
-| e8_unlock_ahead | event | E8：已公告、在今天前 7 天到后 30 天（自然日）内解禁的比例合计（占总股本 %）；解禁带来潜在供给，解禁前后承压 | − | unlock_ahead_ratio | 0 | 1 |
+| e8_unlock_ahead | event | E8：已公告、在今天前 7 天到后 30 天（自然日）内解禁的比例合计（占公告前一交易日流通盘 %）；解禁带来潜在供给，解禁前后承压 | − | unlock_ahead_ratio | 0 | 2 |
 | e9_crowd_chg_10 | flow_chips | E9：融资余额占流通市值比例的 10 日变化（短期急升）；杠杆资金快速拥挤，之后反转 | − | margin_rzye_lag, circ_mv | 12 | 1 |
 | e9_crowd_pctl_250 | flow_chips | E9：融资余额占流通市值比例在本股过去 250 日中的分位（历史高位）；拥挤处于高位，之后反转 | − | margin_rzye_lag, circ_mv | 250 | 1 |
 
@@ -66,5 +66,5 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | E6 | 业绩超预期漂移 | registered | 独立信号 | + | e6_fcst_upgrade_60, e6_yoy_ann_60 | E6_fcst_upgrade（+，h=20）；E6_yoy_beat_50（+，h=20）；E6_yoy_beat_100（+，h=20） | 5 | forecast, express |
 | E7 | 重要股东增减持 | registered | 独立信号；减持计划用于回避 | + | e7_insider_net_60 | E7_increase_any（+，h=20）；E7_increase_exec（+，h=20）；E7_decrease_any（−，h=20） | 4 | stk_holdertrade, pledge_stat |
-| E8 | 限售股解禁 | registered | 持仓回避 | − | e8_unlock_ahead | E8_unlock_5pct（−，h=25） | 2 | share_float |
+| E8 | 限售股解禁 | registered | 持仓回避 | − | e8_unlock_ahead | E8_unlock_5pct（−，h=25） | 2 | share_float, daily_basic |
 | E9 | 融资拥挤 | registered | 止盈与回避 | − | e9_crowd_chg_10, e9_crowd_pctl_250 | — | 2 | margin_detail, daily_basic |

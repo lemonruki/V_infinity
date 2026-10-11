@@ -22,6 +22,7 @@
 """
 import os
 import sqlite3
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -60,6 +61,7 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
         "circ_mv": np.round(base["total_mv"][tt, jj] * rng.uniform(0.3, 1.0, len(tt)), 4),
         "total_mv": np.round(base["total_mv"][tt, jj], 4),
     })
+    db["float_share"] = np.round(db["circ_mv"] / base["raw_close"][tt, jj], 2)   # 万股（不消耗随机数）
     db["_pub"] = db["trade_date"] + " 1730"
 
     # ---- moneyflow（close_t，Tushare 官方字段名）----
@@ -137,7 +139,7 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
     out = {"daily_basic": db, "moneyflow": mf, "margin_detail": md,
            "top10_holders": t10, "income": inc,
            "index_member_all": _sw_member_table(dates, ts, seed),
-           **_info_tables(dates, ts, seed)}
+           **_info_tables(dates, ts, seed, base)}
     if truth is not None:
         out.update(_price_limit_tables(base, truth, ts, dates, rng))
     return out
@@ -167,7 +169,7 @@ def _price_limit_tables(base, truth, ts, dates, rng):
     return {"daily": daily, "stk_limit": stk, "limit_list_d": ll}
 
 
-def _info_tables(dates, ts, seed):
+def _info_tables(dates, ts, seed, base=None):
     """R1b 的五张信息面表（见模块说明）。独立的随机数流，不改变其他表。"""
     rng = np.random.default_rng([seed, 9])
     T = len(dates)
@@ -179,6 +181,14 @@ def _info_tables(dates, ts, seed):
         return (pd.Timestamp(day) + pd.Timedelta(days=int(k))).strftime("%Y%m%d")
 
     fc, ex, ht, sf, pl = [], [], [], [], []
+    if base is not None:                                     # 解禁股数按流通股本的 0.5%–15% 生成（万股）
+        with np.errstate(invalid="ignore", divide="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)          # 从未交易的股票：整列 NaN
+            typ_float = np.nanmedian(np.where(base["traded"], base["total_mv"] * 0.6 / base["raw_close"], np.nan),
+                                     axis=0)
+        typ_float = np.where(np.isfinite(typ_float), typ_float, 1e4)
+    else:
+        typ_float = np.full(len(ts), 1e4)
     years = sorted({d[:4] for d in dates})
     for code in ts:
         for y in years:
@@ -207,7 +217,8 @@ def _info_tables(dates, ts, seed):
             for _ in range(int(rng.integers(1, 3))):
                 fd = dates[int(rng.integers(0, T))]
                 ann = cal(fd, -int(rng.integers(5, 200)))
-                sf.append((code, ann, fd, float(np.round(rng.uniform(0.5, 15.0), 3)), pub(ann)))
+                scale = typ_float[ts.index(code)]                      # 该股的典型流通股本（万股）
+                sf.append((code, ann, fd, float(np.round(rng.uniform(0.005, 0.15) * scale, 2)), pub(ann)))
         r = float(rng.uniform(0, 40))
         for k in range(0, T, 5):
             r = float(np.clip(r + rng.normal(0, 2), 0, 80))
@@ -219,7 +230,7 @@ def _info_tables(dates, ts, seed):
         "express": pd.DataFrame(ex, columns=["ts_code", "ann_date", "end_date", "yoy_net_profit", "_pub"]),
         "stk_holdertrade": pd.DataFrame(ht, columns=["ts_code", "ann_date", "holder_type", "in_de",
                                                      "change_ratio", "_pub"]),
-        "share_float": pd.DataFrame(sf, columns=["ts_code", "ann_date", "float_date", "float_ratio", "_pub"]),
+        "share_float": pd.DataFrame(sf, columns=["ts_code", "ann_date", "float_date", "float_share", "_pub"]),
         "pledge_stat": pd.DataFrame(pl, columns=["ts_code", "end_date", "pledge_ratio", "_pub"]),
     }
 
