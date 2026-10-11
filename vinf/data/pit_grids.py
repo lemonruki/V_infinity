@@ -1,0 +1,278 @@
+# -*- coding: utf-8 -*-
+"""C3a 按时点（PIT）的 T×N 网格接口：把日频/公告类表变成 base 里的网格，供特征读取。
+
+决策约定：t 日收盘后决策（计划约 21:35 生成），t+1 开盘成交。网格第 t 行 = 第 t 日决策时
+**已经可以知道**的信息。各表的可用规则（审查方 2026-10-12 定稿，改动须经审查方）：
+
+| 表 | 规则 | 第 t 行用到的数据 |
+|---|---|---|
+| daily_basic（moneyflow 待 SCHEMA 补表后同此） | 当日收盘后发布，t 日决策可用（info_cutoff=close_t） | trade_date = t |
+| margin_detail | t 日数据 t+1 早上才发布（深市更晚），一律滞后 1 个交易日 | trade_date = t 的前一个交易日 |
+| top10_holders | 按 ann_date 对齐，公告日的**下一个交易日**起可用（盘后公告当天用不上） | ann_date < t |
+| income 等财报 | 按实际公告日（f_ann_date 优先，空则 ann_date）的下一个交易日起可用；同一报告期有更正时**只用第一次公告的数值**，更正值不回填历史，也不替换 | 首次公告日 < t |
+
+close_t 假设（daily_basic、moneyflow）：这两张表在 t 日收盘后入库、早于 21:35 的计划生成。
+**由 Zcode 在本机核对实际入库时间**；若有晚于 21:35 入库的日子，需改成滞后 1 日。
+
+S10：构造 PITGrids 时必须显式给 family，并在这里统一过一次封存守卫：
+- 窗口触碰 2016–2019 或 2026+ → protocol.guard_range（未登记解封直接报错）；
+- 非 A1016 家族的窗口晚于 SEAL3_TO（20231229）→ protocol.check_holdout_access（一次性）；
+- 公告类表要读窗口开始以前的历史（history_start 早于窗口）同样要过 guard_range；
+  默认 history_start = 窗口第一天，不读窗口前的数据（窗口初期这些网格是 NaN，属预热）。
+
+每个网格都可以附带一个“信息日期”网格（return_info=True，键名后缀 __info，值为 YYYYMMDD 浮点），
+记录该格用到的数据的日期（行情日或公告日）。audit_info_dates 用它核对 PIT 规则，
+Zcode 可以直接在真实数据上跑。
+"""
+import numpy as np
+import pandas as pd
+
+from .core import to_suffix
+
+DECISION_CUTOFF_HHMM = "2135"                 # 计划生成时刻（核对入库时间用）
+MARGIN_LAG = {"SH": 1, "SZ": 1}               # 交易日；规则 1：一律滞后 1 日（深市更晚见 PR 说明）
+
+DAILY_BASIC_COLS = ("turnover_rate", "volume_ratio", "pe_ttm", "pb", "circ_mv")
+FIN_TABLES = ("income", "balancesheet", "cashflow")
+
+
+def _is_a1016(family):
+    return family == "A1016" or str(family).startswith("A1016_")
+
+
+def s10_guard(family, start, end, history_start=None):
+    """PIT 网格读取的封存守卫（见模块说明）。family 必填。"""
+    from vinf.research import protocol as P
+    if not family or not isinstance(family, str):
+        raise ValueError("PITGrids 需要显式传 family（S10）")
+    P.guard_range(str(start), str(end))
+    if history_start is not None and str(history_start) < str(start):
+        P.guard_range(str(history_start), str(start), unseal=True,
+                      purpose="pit_history", study=family)
+    if not _is_a1016(family) and str(end) > P.SEAL3_TO:
+        P.check_holdout_access(family)
+
+
+def _num(s):
+    return pd.to_numeric(s, errors="coerce")
+
+
+def _ann_col(df):
+    """实际公告日：f_ann_date 优先，空则 ann_date。"""
+    if "f_ann_date" in df.columns:
+        f = df["f_ann_date"].astype("string").fillna("").str.strip()
+        a = df["ann_date"].astype("string").fillna("").str.strip()
+        return f.where(f != "", a)
+    return df["ann_date"].astype("string").fillna("").str.strip()
+
+
+def next_trade_idx(dates, day):
+    """严格晚于 day 的第一个交易日在 dates 里的下标（= 公告日的下一个交易日）。"""
+    return np.searchsorted(np.asarray(dates), np.asarray(day, dtype=object), side="right")
+
+
+def audit_info_dates(info, dates, *, strict):
+    """核对信息日期网格：strict=True 要求 info < dates[t]（滞后/公告类），
+    False 要求 info ≤ dates[t]（close_t 类）。返回违规格数（0 = 通过）。"""
+    d = np.array([float(x) for x in dates])[:, None]
+    ok = np.isnan(info) | ((info < d) if strict else (info <= d))
+    return int((~ok).sum())
+
+
+class PITGrids:
+    """按 PIT 规则从只读连接构造 T×N 网格。dates 是升序交易日（base["dates"]），codes 是 6 位裸码。"""
+
+    def __init__(self, con, dates, codes, *, family, history_start=None):
+        self.con = con
+        self.dates = [str(d) for d in dates]
+        self.codes = [str(c) for c in codes]
+        self.T, self.N = len(self.dates), len(self.codes)
+        self.family = family
+        self.history_start = str(history_start) if history_start else self.dates[0]
+        s10_guard(family, self.dates[0], self.dates[-1], self.history_start)
+        self._di = {d: t for t, d in enumerate(self.dates)}
+        self._ci = {c: j for j, c in enumerate(self.codes)}
+        self._suf = [to_suffix(c) for c in self.codes]
+
+    # ---------- 通用 ----------
+    def _columns(self, table):
+        return {r[1] for r in self.con.execute(f"PRAGMA table_info([{table}])")}
+
+    def _need(self, table, cols):
+        have = self._columns(table)
+        miss = [c for c in cols if c not in have]
+        if miss:
+            raise KeyError(f"{table} 缺少列 {miss}（以 docs/SCHEMA.md 与 PRAGMA table_info 为准，不猜列名）")
+
+    def _read(self, table, cols, where, params):
+        out = []
+        for i in range(0, len(self._suf), 500):
+            batch = self._suf[i:i + 500]
+            ph = ",".join("?" * len(batch))
+            out.append(pd.read_sql_query(
+                f"SELECT {', '.join(cols)} FROM [{table}] WHERE ts_code IN ({ph}) AND {where}",
+                self.con, params=batch + list(params)))
+        df = pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=cols)
+        df["j"] = df["ts_code"].astype(str).str[:6].map(self._ci)
+        return df[df["j"].notna()].assign(j=lambda x: x["j"].astype(int))
+
+    def _daily_grids(self, table, cols, lag_by_exch, return_info):
+        self._need(table, ("ts_code", "trade_date", *cols))
+        df = self._read(table, ("ts_code", "trade_date", *cols),
+                        "trade_date>=? AND trade_date<=?", (self.dates[0], self.dates[-1]))
+        df["t"] = df["trade_date"].astype(str).map(self._di)
+        df = df[df["t"].notna()]
+        t = df["t"].astype(int).to_numpy()
+        j = df["j"].to_numpy()
+        exch = np.array([s[-2:] for s in self._suf])
+        lag = np.array([lag_by_exch.get(e, max(lag_by_exch.values())) for e in exch])
+        out = {}
+        raw_info = np.full((self.T, self.N), np.nan)
+        raw_info[t, j] = [float(self.dates[k]) for k in t]
+        for c in cols:
+            raw = np.full((self.T, self.N), np.nan)
+            raw[t, j] = _num(df[c]).to_numpy(float)
+            out[c] = self._shift_rows(raw, lag)
+        if return_info:
+            out["__info"] = self._shift_rows(raw_info, lag)
+        return out
+
+    def _shift_rows(self, g, lag):
+        """按列把网格往后挪 lag[j] 行（第 t 行用第 t-lag 行的数据），前 lag 行为 NaN。"""
+        out = np.full_like(g, np.nan)
+        for k in np.unique(lag):
+            cols = lag == k
+            if k == 0:
+                out[:, cols] = g[:, cols]
+            else:
+                out[k:, cols] = g[:-k, cols]
+        return out
+
+    def _events_to_grid(self, j, avail_date, values, order):
+        """事件 → 网格：每条事件从 avail_date 的下一个交易日起生效，向后延续到被同股更新的事件替换。
+        values: {名字: 数组}；order：同一天生效多条时，order 大的覆盖小的。"""
+        eff = next_trade_idx(self.dates, avail_date.astype(object))
+        keep = eff < self.T
+        ev = pd.DataFrame({"t": eff[keep], "j": j[keep], "o": np.asarray(order)[keep]})
+        for k, v in values.items():
+            ev[k] = np.asarray(v, float)[keep]
+        ev = ev.sort_values(["j", "t", "o"]).drop_duplicates(["j", "t"], keep="last")
+        out = {}
+        for k in values:
+            g = np.full((self.T, self.N), np.nan)
+            g[ev["t"].to_numpy(), ev["j"].to_numpy()] = ev[k].to_numpy()
+            out[k] = pd.DataFrame(g).ffill().to_numpy()
+        return out
+
+    # ---------- 各表 ----------
+    def daily_basic(self, cols=DAILY_BASIC_COLS, *, return_info=False):
+        """close_t：第 t 行 = trade_date t 的 daily_basic（收盘后发布，21:35 前入库的假设由 Zcode 核对）。"""
+        g = self._daily_grids("daily_basic", tuple(cols), {"SH": 0, "SZ": 0}, return_info)
+        return self._rename(g, {c: c for c in cols}, "daily_basic")
+
+    def margin(self, cols=("rzye",), *, lag=None, return_info=False):
+        """规则 1：第 t 行 = 前一个交易日的 margin_detail（单位万元，见 SCHEMA）。
+        键名 margin_<列>_l1。lag 默认 MARGIN_LAG（按交易所）。"""
+        lag = dict(MARGIN_LAG if lag is None else lag)
+        if min(lag.values()) < 1:
+            raise ValueError("margin_detail 必须至少滞后 1 个交易日（PIT 规则 1）")
+        g = self._daily_grids("margin_detail", tuple(cols), lag, return_info)
+        return self._rename(g, {c: f"margin_{c}_l1" for c in cols}, "margin")
+
+    def top10(self, *, return_info=False):
+        """规则 3：十大股东按 ann_date 的下一个交易日起可用。
+        top10_ratio：该报告期前十大股东持股比例合计（%）；
+        top10_ratio_chg：与同股上一个报告期之差（上一期必须在本期公告时已公告）。
+        同一报告期多次公告时只用第一次公告的名单。"""
+        self._need("top10_holders", ("ts_code", "ann_date", "end_date", "hold_ratio"))
+        df = self._read("top10_holders", ("ts_code", "ann_date", "end_date", "hold_ratio"),
+                        "ann_date>=? AND ann_date<=?" + _not_revision_of_earlier(
+                            "top10_holders", False, ("end_date",)),
+                        (self.history_start, self.dates[-1], self.history_start))
+        df["ann"] = df["ann_date"].astype(str)
+        df["hold_ratio"] = _num(df["hold_ratio"])
+        first = df.groupby(["j", "end_date"])["ann"].transform("min")
+        df = df[df["ann"] == first]
+        rep = (df.groupby(["j", "end_date"], as_index=False)
+                 .agg(ann=("ann", "first"), ratio=("hold_ratio", "sum"))
+                 .sort_values(["j", "end_date"]))
+        prev_ratio = rep.groupby("j")["ratio"].shift(1)
+        prev_ann = rep.groupby("j")["ann"].shift(1)
+        rep["chg"] = np.where(prev_ann.notna() & (prev_ann <= rep["ann"]),
+                              rep["ratio"] - prev_ratio, np.nan)
+        rep["info"] = rep["ann"].astype(float)
+        g = self._events_to_grid(rep["j"].to_numpy(), rep["ann"].to_numpy(),
+                                 {"top10_ratio": rep["ratio"], "top10_ratio_chg": rep["chg"],
+                                  "__info": rep["info"]},
+                                 order=rep["end_date"].astype(float))
+        if not return_info:
+            g.pop("__info")
+        else:
+            g["top10__info"] = g.pop("__info")
+        return g
+
+    def fin_first(self, table, fields, *, report_type="1", return_info=False):
+        """规则 4：财报（累计口径，按报告期）。每个 (股票, 报告期) 只取**第一次公告**的数值，
+        从首次公告日（f_ann_date 优先）的下一个交易日起可用；更正版本一律不用。
+        第 t 行给出“t 日已知的最新报告期”的数值；晚到的旧报告期不会覆盖较新的报告期。
+        键名 fin_<字段>，另给 fin_end_date（报告期 YYYYMMDD 浮点）。"""
+        if table not in FIN_TABLES:
+            raise ValueError(f"未登记的财报表 {table}")
+        cols = ["ts_code", "ann_date", "end_date", "report_type", *fields]
+        if "f_ann_date" in self._columns(table):
+            cols.insert(2, "f_ann_date")
+        self._need(table, cols)
+        has_f = "f_ann_date" in cols
+        ann_sql = _ann_sql(has_f)
+        df = self._read(table, cols,
+                        f"report_type=? AND {ann_sql}>=? AND {ann_sql}<=?"
+                        + _not_revision_of_earlier(table, has_f, ("end_date", "report_type")),
+                        (str(report_type), self.history_start, self.dates[-1],
+                         self.history_start))
+        df["ann"] = _ann_col(df)
+        df = df[df["ann"] != ""]
+        ev = first_announcements(df)
+        # 晚到的旧报告期不覆盖新报告期：按生效日排序后，只保留报告期创新高的事件
+        ev["eff"] = next_trade_idx(self.dates, ev["ann"].to_numpy(object))
+        ev = ev.sort_values(["j", "eff", "end_date"])
+        ev["end_f"] = ev["end_date"].astype(float)
+        ev = ev[ev["end_f"] >= ev.groupby("j")["end_f"].cummax()]
+        vals = {f"fin_{f}": _num(ev[f]) for f in fields}
+        vals["fin_end_date"] = ev["end_f"]
+        vals["__info"] = ev["ann"].astype(float)
+        g = self._events_to_grid(ev["j"].to_numpy(), ev["ann"].to_numpy(), vals,
+                                 order=ev["end_f"])
+        info = g.pop("__info")
+        if return_info:
+            g["fin__info"] = info
+        return g
+
+    @staticmethod
+    def _rename(g, mapping, prefix):
+        out = {mapping[k]: v for k, v in g.items() if k != "__info"}
+        if "__info" in g:
+            out[f"{prefix}__info"] = g["__info"]
+        return out
+
+
+def _ann_sql(has_f_ann, alias=""):
+    """实际公告日的 SQL 表达式（f_ann_date 优先，空则 ann_date）。"""
+    p = f"{alias}." if alias else ""
+    return f"COALESCE(NULLIF({p}f_ann_date,''), {p}ann_date)" if has_f_ann else f"{p}ann_date"
+
+
+def _not_revision_of_earlier(table, has_f_ann, keys):
+    """SQL 片段：排除“同一 (股票, 报告期[, 报告类型]) 在 history_start 之前已经公告过”的行。
+    这些行是窗口前报告的更正版，不是第一次公告；不排除的话会被误当成首次公告使用。
+    只查“窗口前是否公告过”（日期），不读窗口前的任何数值。占位符：history_start。"""
+    cond = " AND ".join(f"e.{k} = [{table}].{k}" for k in ("ts_code", *keys))
+    return (f" AND NOT EXISTS (SELECT 1 FROM [{table}] e WHERE {cond} "
+            f"AND {_ann_sql(has_f_ann, 'e')} < ?)")
+
+
+def first_announcements(df):
+    """同一 (股票 j, 报告期 end_date) 的多条记录里取实际公告日最早的一条（第一次公告）；
+    同一天多条时取原表顺序第一条。df 需含 j、end_date、ann 列。"""
+    df = df.reset_index(drop=True).assign(_row=lambda x: np.arange(len(x)))
+    df = df.sort_values(["j", "end_date", "ann", "_row"])
+    return df.drop_duplicates(["j", "end_date"], keep="first").drop(columns="_row")

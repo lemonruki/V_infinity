@@ -67,7 +67,9 @@ def test_whitelist_keys_documented_in_schema():
     import re
     with open(os.path.join(ROOT, "docs", "SCHEMA.md"), encoding="utf-8") as f:
         schema = f.read()
-    sec = schema.split("## 三、", 1)[1].split("## 四、", 1)[0]     # base 网格表那一节
+    sec = schema.split("## 三、", 1)[1].split("## 四、", 1)[0]      # base 网格表那一节
+    if "## 六、" in schema:                                          # C3a：PIT 扩展网格
+        sec += schema.split("## 六、", 1)[1]
     missing = [k for k in sorted(R.ALLOWED_INPUTS)
                if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(k)}(?![A-Za-z0-9_])", sec)]
     assert not missing, missing
