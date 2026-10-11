@@ -42,6 +42,9 @@ ALLOWED_INPUTS = frozenset({
     "touch_lu", "ll_fd_amount",
     # R1b（E6–E8）：信息面事件网格。只在公告日的下一个交易日（事件行）有值；解禁只汇总已公告的
     "ev_fcst_up", "ev_yoy_ann", "ev_insider_net", "unlock_ahead_ratio",
+    # R1c（E1–E3）：未复权最高/最低价（close_t）；股东户数变化（公告日下一交易日起，延续）；
+    # 龙虎榜机构 / 游资席位净买入（上榜日的下一个交易日落在事件行上）
+    "raw_high", "raw_low", "holder_num_chg", "lhb_inst_net", "lhb_hot_net",
 })
 
 # 明确禁止的键及理由（报错时给出）。不在白名单里的键同样拒绝，这里只是给常见陷阱写清原因。

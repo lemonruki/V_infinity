@@ -88,5 +88,8 @@ T=交易日数（升序 YYYYMMDD），N=股票数（6 位裸码升序）。除 `
 | ev_yoy_ann | express.yoy_net_profit；没有快报时用 forecast.p_change_min（R1b，同上待核对） | % | 只在事件行有值：公告日的下一个交易日 = t；同一天两者都有时用快报 |
 | ev_insider_net | stk_holdertrade.change_ratio × (IN +1 / DE −1)（R1b，同上待核对） | 占流通股本 % | 只在事件行有值：公告日的下一个交易日 = t；同一股票同一天多条相加 |
 | unlock_ahead_ratio | share_float.float_share ÷ 公告前一交易日的 daily_basic.float_share（均为万股，R1b，待核对；裁定 D-R1b-3；窗口前公告的解禁用 2017 年起窗口前的 float_share 这一列，D-R1b-8） | 占流通盘 % | 已公告（ann_date < t）且解禁日 float_date 落在 [dates[t] − 7 天, dates[t] + 30 天]（自然日）的解禁比例之和；没有为 0 |
+| raw_high / raw_low | daily.high / low（`PITGrids.daily_hl`；R1c） | 元（未复权） | close_t：trade_date = t（与 touch_lu 同源） |
+| holder_num_chg | stk_holdernumber.holder_num（`PITGrids.holder_number`；R1c，Tushare 官方表名与字段名，待 Zcode 核对并补表结构） | 比例 | 报告期首次公告日 ann_date < t（公告日的下一个交易日起，延续）；= 本期户数 / 公告时已公告的上一期户数 − 1 |
+| lhb_inst_net / lhb_hot_net | top_inst.net_buy（exalter = “机构专用” 为机构，其余为游资；`PITGrids.lhb`；R1c，同上待核对） | 元 | 只在事件行有值：上榜日 trade_date 的下一个交易日 = t；同一席位因多个上榜理由重复列出时只算一次 |
 | pledge_ratio_lag（未进白名单，只作 E7 事件属性） | pledge_stat.pledge_ratio（R1b，同上待核对） | % | 截止日 end_date 的下一个交易日再往后 5 个交易日起可用，向后延续（没有发布日期，按保守滞后） |
 | fin_<字段>、fin_end_date（未进白名单） | income 等 | 原表单位 | 公告日（f_ann_date 优先）< t 的最新一次公告；更正从更正公告的下一个交易日起替换，之前保留首次值，严禁回填；晚到的旧报告期不覆盖新报告期 |

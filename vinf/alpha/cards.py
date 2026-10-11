@@ -22,6 +22,8 @@ class EventDef:
     sign_prior: int                 # 事先方向：事件后超额收益的符号
     horizons: Tuple[int, ...]       # 报告的 CAR 周期（交易日）
     primary_h: int
+    module: str = "events_info"     # 生成函数所在模块（vinf.alpha.<module>）
+    source: str = "pit"             # 生成函数的输入：pit = PITGrids；base = 已并入扩展网格的 base
 
 
 @dataclass(frozen=True)
@@ -45,8 +47,9 @@ class Card:
         return len(self.features) + len(self.events)
 
 
-def _ev(name, builder, sign, horizons, primary, **kw):
-    return EventDef(name, builder, tuple(sorted(kw.items())), sign, tuple(horizons), primary)
+def _ev(name, builder, sign, horizons, primary, module="events_info", source="pit", **kw):
+    return EventDef(name, builder, tuple(sorted(kw.items())), sign, tuple(horizons), primary,
+                    module, source)
 
 
 CARDS: Dict[str, Card] = {}
@@ -59,6 +62,46 @@ def _add(c: Card):
         raise ValueError(f"卡片重复：{c.id}")
     CARDS[c.id] = c
 
+
+_add(Card(
+    "E1", "冲高回落", "持仓的止盈和回避", -1,
+    "短期涨幅极端、放量，同时当天出现长上影线或高开低走，说明追涨资金接力乏力、获利盘开始兑现；"
+    "过度反应之后回吐，之后 5、10、20 天超额为负",
+    "daily（high、low，原价）、daily_basic.volume_ratio 都是 close_t；涨幅分位只在当天截面里算；"
+    "条件在 t 日收盘就能判断，决策日为 t",
+    {"daily": ("ts_code", "trade_date", "open", "high", "low", "close"),
+     "daily_basic": ("ts_code", "trade_date", "volume_ratio")},
+    features=("e1_spike_fade",),
+    events=(_ev("E1_spike_fade", "e1_events", -1, (5, 10, 20), 10,
+                module="events_behavior", source="base"),),
+    note="卡片列的 stk_limit 只用于涨停判定，本卡的条件没有用到；参数见 D-R1c-1"))
+
+_add(Card(
+    "E2", "低位吸筹", "提前布局", +1,
+    "低波动横盘中温和放量、大单连续净流入、股东户数减少，说明有资金在不推高价格的情况下收集筹码；"
+    "之后 20、60 天超额为正",
+    "moneyflow 为 close_t；stk_holdernumber 从公告日的下一个交易日起可用，户数变化只和公告时已公告的上一期比；"
+    "条件在 t 日收盘就能判断，决策日为 t；同一股票 20 个交易日内只算第一次",
+    {"moneyflow": ("ts_code", "trade_date", "buy_lg_amount", "sell_lg_amount",
+                   "buy_elg_amount", "sell_elg_amount"),
+     "stk_holdernumber": ("ts_code", "ann_date", "end_date", "holder_num")},
+    features=("e2_quiet_accum", "e2_holder_drop"),
+    events=(_ev("E2_quiet_accum", "e2_events", +1, (5, 10, 20, 40, 60), 20,
+                module="events_behavior", source="base"),),
+    note="卡片提醒“大单分类噪声大”：大单条件只要求连续净流入，不用金额门槛"))
+
+_add(Card(
+    "E3", "龙虎榜席位", "独立信号", +1,
+    "文献的普遍结论：机构席位净买入之后偏正（有研究支撑的需求），游资席位净买入之后偏反转（短线接力）",
+    "龙虎榜在上榜日晚间才完整发布：按上榜日的下一个交易日落在事件行上；机构席位 = 营业部名称为“机构专用”",
+    {"top_inst": ("ts_code", "trade_date", "exalter", "buy", "sell", "net_buy")},
+    features=("e3_inst_net_5", "e3_hot_net_5"),
+    events=(_ev("E3_inst_buy", "e3_events", +1, (1, 5, 10, 20), 5,
+                module="events_behavior", source="base", kind="inst_buy"),
+            _ev("E3_hot_buy", "e3_events", -1, (1, 5, 10, 20), 5,
+                module="events_behavior", source="base", kind="hot_buy")),
+    note="卡片列的 top_list（上榜汇总）没有用到：席位分类只需要 top_inst",
+    extra={"feature_signs": {"e3_hot_net_5": -1}}))
 
 _add(Card(
     "E6", "业绩超预期漂移", "独立信号", +1,
@@ -110,8 +153,13 @@ _add(Card(
 
 
 def check_consistency(registry):
-    """登记了的卡：特征都在 registry 里、方向与卡片一致；事件方向只能是 ±1；定义了生成函数。"""
-    from . import events_info
+    """登记了的卡：特征都在 registry 里、方向与卡片一致；事件方向只能是 ±1；定义了生成函数。
+    先 import vinf.alpha 下全部 features_* 模块（特征在 import 时登记）。"""
+    import importlib
+    import pkgutil
+    import vinf.alpha as pkg
+    for m in sorted(x.name for x in pkgutil.iter_modules(pkg.__path__) if x.name.startswith("features_")):
+        importlib.import_module(f"vinf.alpha.{m}")
     problems = []
     for c in CARDS.values():
         if c.status != "registered":
@@ -126,7 +174,7 @@ def check_consistency(registry):
         for e in c.events:
             if e.sign_prior not in (1, -1):
                 problems.append(f"{c.id}：事件 {e.name} 方向必须是 ±1")
-            if not hasattr(events_info, e.builder):
+            if not hasattr(importlib.import_module(f"vinf.alpha.{e.module}"), e.builder):
                 problems.append(f"{c.id}：事件 {e.name} 的生成函数 {e.builder} 不存在")
     return problems
 
@@ -135,11 +183,12 @@ def _feature_sign(card, name):
     return card.extra.get("feature_signs", {}).get(name, card.sign_prior)
 
 
-def build_events(card_id, event_name, g, **extra):
-    """按卡片定义生成事件表（g：PITGrids）。"""
-    from . import events_info
+def build_events(card_id, event_name, src, **extra):
+    """按卡片定义生成事件表。src：事件定义的 source 为 pit 时传 PITGrids，为 base 时传 base。"""
+    import importlib
     e = next(x for x in CARDS[card_id].events if x.name == event_name)
-    return getattr(events_info, e.builder)(g, **dict(e.kwargs), **extra)
+    fn = getattr(importlib.import_module(f"vinf.alpha.{e.module}"), e.builder)
+    return fn(src, **dict(e.kwargs), **extra)
 
 
 def export_markdown():

@@ -18,7 +18,9 @@
   用 _key 表示同一条记录的不同版本（load_into 只保留截止时刻前最后一版）；
 - R1b 信息面（Tushare 字段名）：forecast（同一报告期 1–2 次预告，第二次是修正）、express、stk_holdertrade、
   share_float（解禁安排在解禁日前 5–200 天公告，可以早于窗口）都在公告日当天不同时刻发布（含 23:30）；
-  pledge_stat 每 5 个交易日一期，截止日后 1–4 个交易日 18:00 才发布（所以 PIT 规则要滞后 5 个交易日）。
+  pledge_stat 每 5 个交易日一期，截止日后 1–4 个交易日 18:00 才发布（所以 PIT 规则要滞后 5 个交易日）；
+- R1c：stk_holdernumber（季度户数，公告时刻含 23:30，少数旧报告期晚到）；top_inst（约 3% 的股票-日上榜，
+  每次 2–6 个席位，含“机构专用”，同一席位因两个上榜理由重复列出；当晚 19:00 或 23:30 发布）。
 """
 import os
 import sqlite3
@@ -139,7 +141,7 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
     out = {"daily_basic": db, "moneyflow": mf, "margin_detail": md,
            "top10_holders": t10, "income": inc,
            "index_member_all": _sw_member_table(dates, ts, seed),
-           **_info_tables(dates, ts, seed, base)}
+           **_info_tables(dates, ts, seed, base), **_behavior_tables(dates, ts, seed)}
     if truth is not None:
         out.update(_price_limit_tables(base, truth, ts, dates, rng))
     return out
@@ -182,6 +184,39 @@ def _price_limit_tables(base, truth, ts, dates, rng):
                                    "_pub": [dates[k] + " 1800" for k in kt]}))
     ll = pd.concat([ll, *extra], ignore_index=True)
     return {"daily": daily, "stk_limit": stk, "limit_list_d": ll}
+
+
+def _behavior_tables(dates, ts, seed):
+    """R1c 的两张表（见模块说明）。独立的随机数流。"""
+    rng = np.random.default_rng([seed, 10])
+    T = len(dates)
+    hn, ti = [], []
+    years = sorted({d[:4] for d in dates})
+    for code in ts:
+        n = float(rng.uniform(2e4, 2e5))
+        for y in years:
+            for q in ("0331", "0630", "0930", "1231"):
+                end = y + q
+                k0 = int(np.searchsorted(dates, end, side="right"))
+                if k0 >= T:
+                    continue
+                n *= float(np.exp(rng.normal(0, 0.08)))
+                k = min(T - 1, k0 + int(rng.integers(5, 40)))
+                if rng.random() < 0.1:                          # 少数旧报告期晚到
+                    k = min(T - 1, k + int(rng.integers(40, 120)))
+                hn.append((code, dates[k], end, round(n), f"{dates[k]} {TIMES_ANN[int(rng.integers(4))]}"))
+        for k in np.flatnonzero(rng.random(T) < 0.03):
+            pub = f"{dates[k]} {'1900' if rng.random() < 0.6 else '2330'}"
+            for s_ in range(int(rng.integers(2, 7))):
+                seat = "机构专用" if rng.random() < 0.3 else f"营业部{int(rng.integers(50))}"
+                buy, sell = float(rng.uniform(0, 5e7)), float(rng.uniform(0, 5e7))
+                row = (code, dates[k], seat, round(buy, 2), round(sell, 2), round(buy - sell, 2), pub)
+                ti.append(row)
+                if rng.random() < 0.2:                          # 同一席位因第二个上榜理由重复列出
+                    ti.append(row)
+    return {"stk_holdernumber": pd.DataFrame(hn, columns=["ts_code", "ann_date", "end_date", "holder_num", "_pub"]),
+            "top_inst": pd.DataFrame(ti, columns=["ts_code", "trade_date", "exalter", "buy", "sell", "net_buy",
+                                                  "_pub"])}
 
 
 def _info_tables(dates, ts, seed, base=None):
