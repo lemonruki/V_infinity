@@ -56,8 +56,9 @@ def job_bars5m_collect(rec):
     info_path = os.path.join(OPS_ROOT, "locks", "bars5m_collect.info")
     try:
         os.makedirs(os.path.dirname(info_path), exist_ok=True)
-        open(info_path, "w", encoding="utf-8").write(
-            f"{os.getpid()} {psutil.Process().create_time()}")
+        with open(info_path, "w", encoding="utf-8") as _fh:
+            _fh.write(
+                f"{os.getpid()} {psutil.Process().create_time()}")
     except Exception:
         pass
 
@@ -259,7 +260,8 @@ def _archive_csv(snap_csv):
     import zipfile
     try:
         zip_path = snap_csv.replace(".csv", ".zip")
-        n_lines = sum(1 for _ in open(snap_csv, encoding="utf-8"))
+        with open(snap_csv, encoding="utf-8") as _fh:
+            n_lines = sum(1 for _ in _fh)
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.write(snap_csv, os.path.basename(snap_csv))
         # 验证解压后行数
@@ -285,7 +287,8 @@ def _archive_csv(snap_csv):
 
 def _lock_pid(lock_path):
     try:
-        parts = open(lock_path, encoding="utf-8").read().strip().split()
+        with open(lock_path, encoding="utf-8") as _fh:
+            parts = _fh.read().strip().split()
         return int(parts[0]) if parts else None
     except (OSError, ValueError, IndexError):
         return None
@@ -307,7 +310,8 @@ def _pid_alive(pid, lock_path=None):
                                  "bars5m_collect.info")
         if os.path.exists(info_path):
             try:
-                parts = open(info_path, encoding="utf-8").read().strip().split()
+                with open(info_path, encoding="utf-8") as _fh:
+                    parts = _fh.read().strip().split()
                 recorded_ct = float(parts[1]) if len(parts) > 1 else None
                 if recorded_ct is not None:
                     if abs(proc.create_time() - recorded_ct) > 1.0:
@@ -349,7 +353,8 @@ def job_bars5m_wd(rec):
         wd_flag = os.path.join(OPS_ROOT, "locks", "bars5m_collect.wd_restart")
         if os.path.exists(wd_flag):
             try:
-                last_ts = float(open(wd_flag, encoding="utf-8").read().strip())
+                with open(wd_flag, encoding="utf-8") as _fh:
+                    last_ts = float(_fh.read().strip())
                 if _t.time() - last_ts < 600:
                     return {"steps": [_step("check", True,
                                             note="10 分钟内已重启过")],
@@ -358,7 +363,8 @@ def job_bars5m_wd(rec):
                 pass
         try:
             os.makedirs(os.path.dirname(wd_flag), exist_ok=True)
-            open(wd_flag, "w", encoding="utf-8").write(str(_t.time()))
+            with open(wd_flag, "w", encoding="utf-8") as _fh:
+                _fh.write(str(_t.time()))
         except Exception:
             pass
         import subprocess

@@ -49,7 +49,8 @@ def _lock_streak_path(job):
 def _read_lock_streak(job):
     """REVIEW_073 0.2：连续 locked 计数（持久化，跨进程）。"""
     try:
-        return json.load(open(_lock_streak_path(job), encoding="utf-8")).get("n", 0)
+        with open(_lock_streak_path(job), encoding="utf-8") as _fh:
+            return json.load(_fh).get("n", 0)
     except Exception:
         return 0
 
@@ -57,8 +58,8 @@ def _read_lock_streak(job):
 def _write_lock_streak(job, n):
     try:
         os.makedirs(os.path.dirname(_lock_streak_path(job)), exist_ok=True)
-        json.dump({"n": n, "ts": _now()},
-                  open(_lock_streak_path(job), "w", encoding="utf-8"))
+        with open(_lock_streak_path(job), "w", encoding="utf-8") as _fh:
+            json.dump({"n": n, "ts": _now()}, _fh)
     except Exception:
         pass
 
@@ -120,7 +121,8 @@ def _write_summary():
         if not os.path.isfile(lp):
             continue
         try:
-            r = json.load(open(lp, encoding="utf-8"))
+            with open(lp, encoding="utf-8") as _fh:
+                r = json.load(_fh)
         except Exception:
             continue
         rows.append((job, r))
@@ -134,17 +136,18 @@ def _write_summary():
         recent = []
         ap = os.path.join(base, "ALERTS.md")
         if os.path.isfile(ap):
-            for ln in open(ap, encoding="utf-8", errors="replace"):
-                parts = ln.rstrip("\n").split("\t")
-                if len(parts) >= 4:
-                    try:
-                        ts = _dt.datetime.fromisoformat(parts[0])
-                        if ts.tzinfo is None:          # 历史遗留 naive 行按北京时间补
-                            ts = ts.replace(tzinfo=now_cn().tzinfo)
-                        if ts >= cutoff:
-                            recent.append(ln.rstrip("\n"))
-                    except ValueError:
-                        continue
+            with open(ap, encoding="utf-8", errors="replace") as _fh:
+                for ln in _fh:
+                    parts = ln.rstrip("\n").split("\t")
+                    if len(parts) >= 4:
+                        try:
+                            ts = _dt.datetime.fromisoformat(parts[0])
+                            if ts.tzinfo is None:          # 历史遗留 naive 行按北京时间补
+                                ts = ts.replace(tzinfo=now_cn().tzinfo)
+                            if ts >= cutoff:
+                                recent.append(ln.rstrip("\n"))
+                        except ValueError:
+                            continue
         lines += ["", f"## 最近 24 小时告警（{len(recent)} 条）"]
         lines += recent[-20:] if recent else ["（无）"]
     except Exception as e:
@@ -169,11 +172,13 @@ def _git_commit():
     import re
     gd = os.path.join(PROJECT, ".git")
     try:
-        head = open(os.path.join(gd, "HEAD"), encoding="utf-8").read().strip()
+        with open(os.path.join(gd, "HEAD"), encoding="utf-8") as _fh:
+            head = _fh.read().strip()
         if head.startswith("ref:"):
             ref = head[4:].strip()
             path = os.path.join(gd, ref.replace("/", os.sep))
-            return open(path, encoding="utf-8").read().strip()
+            with open(path, encoding="utf-8") as _fh:
+                return _fh.read().strip()
         return head                                   # detached HEAD
     except Exception:
         return None
