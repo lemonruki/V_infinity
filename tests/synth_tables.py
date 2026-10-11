@@ -11,7 +11,11 @@
   拖到 t+2 日 08:30（SCHEMA 记载的“深市 T+1~T+2”，所以深市要滞后 2 日）；
 - top10_holders：ann_date 当天不同时刻公告（07:30 盘前 / 12:00 / 19:30 盘后 / 23:30 深夜）；
 - income：实际公告日 f_ann_date，部分行 ann_date 早于 f_ann_date，部分 f_ann_date 为空；
-  一部分报告期在之后更正（同报告期、更晚公告、数值不同）。
+  一部分报告期在之后更正（同报告期、更晚公告、数值不同）；
+- index_member_all（C8，申万一级行业成分，Tushare 字段名）：部分股票在窗口内调整行业。调整公告一半提前
+  2 个交易日 18:00 发布，一半在生效日（in_date）当天 23:30 才发布（晚于 21:35）；旧记录的 out_date
+  一半等于新记录的 in_date、一半是它的前一个自然日（两种口径都要能处理）。旧记录被“改写”出 out_date，
+  用 _key 表示同一条记录的不同版本（load_into 只保留截止时刻前最后一版）。
 """
 import os
 import sqlite3
@@ -128,7 +132,8 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
     inc = pd.DataFrame(rows_inc, columns=["ts_code", "ann_date", "f_ann_date", "end_date",
                                           "report_type", "n_income_attr_p", "revenue", "_pub"])
     out = {"daily_basic": db, "moneyflow": mf, "margin_detail": md,
-           "top10_holders": t10, "income": inc}
+           "top10_holders": t10, "income": inc,
+           "index_member_all": _sw_member_table(dates, ts, seed)}
     if truth is not None:
         out.update(_price_limit_tables(base, truth, ts, dates, rng))
     return out
@@ -173,10 +178,54 @@ def _price_limit_tables(base, truth, ts, dates, rng):
     return {"daily": daily, "stk_limit": stk, "limit_list_d": ll}
 
 
+SW_L1 = ("801010.SI", "801030.SI", "801040.SI", "801050.SI", "801080.SI",
+         "801110.SI", "801120.SI", "801150.SI")
+
+
+def _sw_member_table(dates, ts, seed, reclass_frac=0.3, late_list_frac=0.1, ancient_frac=0.3):
+    """申万一级成分表（见模块说明）。用独立的随机数流，不改变其他表。"""
+    rng = np.random.default_rng([seed, 8])
+    T = len(dates)
+    rows = []
+
+    def row(code, l1, in_d, out_d, pub, key):
+        rows.append({"l1_code": l1, "l1_name": f"行业{l1[:6]}", "l2_code": l1[:5] + "1.SI",
+                     "l2_name": "二级", "l3_code": l1[:5] + "2.SI", "l3_name": "三级",
+                     "ts_code": code, "name": code[:6], "in_date": in_d, "out_date": out_d,
+                     "is_new": "Y" if out_d is None else "N", "_pub": pub, "_key": key})
+
+    for code in ts:
+        l1 = SW_L1[int(rng.integers(len(SW_L1)))]
+        if rng.random() < ancient_frac:                       # 窗口之前早已结束的旧记录（不应被读到）
+            old = SW_L1[int(rng.integers(len(SW_L1)))]
+            row(code, old, "20050104", "20091231", "20050101 0000", f"{code}|20050104")
+        if rng.random() < late_list_frac:                     # 窗口内才有行业（例如新上市）
+            k0 = int(rng.integers(5, T // 3))
+            in0, pub0 = dates[k0], f"{dates[k0 - 1]} 1800"
+        else:
+            in0, pub0 = "20100104", "20100101 0000"
+        if rng.random() < reclass_frac and T > 60:
+            k = int(rng.integers(max(30, dates.index(in0) + 10 if in0 in dates else 30), T - 5))
+            new = SW_L1[(SW_L1.index(l1) + 1 + int(rng.integers(len(SW_L1) - 1))) % len(SW_L1)]
+            pub = f"{dates[k - 2]} 1800" if rng.random() < 0.5 else f"{dates[k]} 2330"
+            out_d = dates[k] if rng.random() < 0.5 else \
+                (pd.Timestamp(dates[k]) - pd.Timedelta(days=1)).strftime("%Y%m%d")
+            row(code, l1, in0, None, pub0, f"{code}|{in0}")           # 旧记录第一版：还没有 out_date
+            row(code, l1, in0, out_d, pub, f"{code}|{in0}")           # 旧记录第二版：写上 out_date
+            row(code, new, dates[k], None, pub, f"{code}|{dates[k]}")
+        else:
+            row(code, l1, in0, None, pub0, f"{code}|{in0}")
+    return pd.DataFrame(rows)
+
+
 def load_into(con, tables):
     """把表写进已打开的 sqlite 连接（全部 TEXT 列，与真实库一致）。
-    数值直接插入：TEXT 亲和列会把数字存成文本，NaN 存成 NULL（省掉逐格转字符串）。"""
+    数值直接插入：TEXT 亲和列会把数字存成文本，NaN 存成 NULL（省掉逐格转字符串）。
+    有 _key 列的表表示“同一条记录被改写过”：只保留每个 _key 按 _pub 最后的一版，并去掉 _key 列。"""
     for name, df in tables.items():
+        if "_key" in df.columns:
+            df = (df.sort_values("_pub", kind="stable").drop_duplicates("_key", keep="last")
+                  .drop(columns="_key"))
         cols = ", ".join(f"[{c}] TEXT" for c in df.columns)
         con.execute(f"CREATE TABLE [{name}] ({cols})")
         rows = df.astype(object).where(df.notna(), None).to_numpy(dtype=object)

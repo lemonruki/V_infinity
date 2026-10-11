@@ -9,6 +9,7 @@
 | daily_basic（moneyflow 待 SCHEMA 补表后同此） | 当日收盘后发布，t 日决策可用（info_cutoff=close_t） | trade_date = t |
 | margin_detail | t 日数据 t+1 早上才发布，深市更晚：沪市滞后 1 个交易日、深市滞后 2 个交易日 | 沪：t 的前 1 个交易日；深：前 2 个交易日 |
 | top10_holders | 按 ann_date 对齐，公告日的**下一个交易日**起可用（盘后公告当天用不上） | ann_date < t |
+| index_member_all（申万行业成分） | 进出都滞后一个交易日：in_date 的下一个交易日起生效；out_date 之后的第一个交易日仍沿用，再往后失效；同时有效取 in_date 最晚的 | in_date < t，且 out_date ≥ t 的前一个交易日 |
 | income 等财报 | 按实际公告日（f_ann_date 优先，空则 ann_date）的下一个交易日起可用；更正从更正公告的下一个交易日起替换数值，之前的历史保留首次公告的值，**严禁回填** | 公告日 < t 的最新一次公告 |
 
 close_t 假设（daily_basic、moneyflow）：这两张表在 t 日收盘后入库、早于 21:35 的计划生成。
@@ -54,6 +55,8 @@ MONEYFLOW_COLS = ("buy_lg_amount", "sell_lg_amount", "buy_elg_amount", "sell_elg
                   "buy_sm_amount", "sell_sm_amount", "buy_md_amount", "sell_md_amount",
                   "net_mf_amount")
 FIN_TABLES = ("income", "balancesheet", "cashflow")
+SW_TABLE = "index_member_all"                  # 申万行业成分（Tushare 官方表名与字段名；SCHEMA 尚未收录）
+SW_LEVELS = ("l1",)                            # C8 只做一级行业
 
 
 def _is_a1016(family):
@@ -398,6 +401,51 @@ class PITGrids:
         if return_info:
             g["fin_metrics__info"] = info
         return g
+
+    def industry(self, level="l1", *, return_info=False):
+        """C8：PIT 申万行业网格，键名 sw_<level>（如 sw_l1），值为行业代码的 6 位数字（如 801010.0），
+        缺失为 NaN。用 Tushare index_member_all 的 ts_code、<level>_code、in_date、out_date
+        （运行时缺列直接报错）。
+
+        规则：进出都滞后一个交易日。一条成分记录在 in_date 的**下一个交易日**起生效（与公告类表相同，
+        in_date 当天的计划用不上）；退出同样晚一个交易日——out_date 之后的第一个交易日仍沿用旧记录，
+        再往后才失效（调整当晚才发布时，当天的计划看到的还是旧行业；out_date 记成新 in_date 当天或前一天
+        两种口径都不会留出空档）；out_date 为空表示仍然有效。即第 t 行用 in_date < dates[t] 且
+        out_date ≥ dates[t−1] 的记录（第 0 行用 out_date ≥ dates[0]）；同一股票有多条同时有效时取 in_date
+        最晚的一条（调整日的新旧重叠由新记录覆盖）。只读窗口内有效过的记录（in_date 早于窗口末日、
+        out_date 不早于窗口首日），这些记录的 in_date 可以早于窗口——那是行业归属的起始日，不是行情或标签。
+        行业代码转成数字而不是按出现顺序编号，截断窗口后同一行业的值不变（截断一致）。"""
+        if level not in SW_LEVELS:
+            raise ValueError(f"industry 只支持 {SW_LEVELS}")
+        col = f"{level}_code"
+        self._need(SW_TABLE, ("ts_code", col, "in_date", "out_date"))
+        df = self._read(SW_TABLE, ("ts_code", col, "in_date", "out_date"),
+                        "in_date < ? AND (out_date IS NULL OR out_date = '' OR out_date >= ?)",
+                        (self.dates[-1], self.dates[0]))
+        code = df[col].astype(str).str.strip()
+        bad = ~code.str.match(r"^\d{6}")
+        if bad.any():
+            raise ValueError(f"{SW_TABLE}.{col} 有不是 6 位数字开头的代码：{sorted(set(code[bad]))[:5]}")
+        ind = df["in_date"].astype(str).str.strip()
+        out = df["out_date"].astype("string").fillna("").str.strip()
+        t0 = next_trade_idx(self.dates, ind.to_numpy(dtype=object))               # 生效：in_date 的下一个交易日
+        # 失效：最后一个 ≤ out_date 的交易日再往后一个交易日仍有效（第 0 行不往前借）
+        last = np.searchsorted(np.asarray(self.dates), out.to_numpy(dtype=object), side="right")
+        t1 = np.where(out == "", self.T, np.minimum(np.where(last > 0, last + 1, 0), self.T))
+        val = code.str[:6].astype(float).to_numpy()
+        g = np.full((self.T, self.N), np.nan)
+        info = np.full((self.T, self.N), np.nan)
+        order = np.lexsort((ind.to_numpy(dtype=str), df["j"].to_numpy()))        # 同股按 in_date 升序，后者覆盖
+        jj, ind_f = df["j"].to_numpy(), ind.astype(float).to_numpy()
+        for r in order:
+            a, b = int(t0[r]), int(t1[r])
+            if a < b:
+                g[a:b, jj[r]] = val[r]
+                info[a:b, jj[r]] = ind_f[r]
+        res = {f"sw_{level}": g}
+        if return_info:
+            res[f"sw_{level}__info"] = info
+        return res
 
     @staticmethod
     def _rename(g, mapping, prefix):
