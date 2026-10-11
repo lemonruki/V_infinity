@@ -214,8 +214,8 @@ class PITGrids:
                         "ann_date>=? AND ann_date<=?", (self.history_start, self.dates[-1]))
         prior = self._prior_keys("top10_holders", False, ("end_date",))
         if prior:                                  # 窗口前已公告过的报告期：不是首次公告，整期不用
-            key = list(zip(df["ts_code"].astype(str), df["end_date"].astype(str)))
-            df = df[[k not in prior for k in key]]
+            key = zip(df["ts_code"].astype(str), df["end_date"].astype(str))
+            df = df[np.array([k not in prior for k in key], dtype=bool)]   # 空表时也按行过滤
         df["ann"] = df["ann_date"].astype(str)
         df["hold_ratio"] = _num(df["hold_ratio"])
         first = df.groupby(["j", "end_date"])["ann"].transform("min")
@@ -257,8 +257,10 @@ class PITGrids:
         df = self._read(table, cols, f"report_type=? AND {ann_sql}>=? AND {ann_sql}<=?",
                         (str(report_type), self.history_start, self.dates[-1]))
         prior = self._prior_keys(table, has_f, ("end_date", "report_type"))
-        df["_prior"] = [k in prior for k in zip(df["ts_code"].astype(str), df["end_date"].astype(str),
-                                                df["report_type"].astype(str))]
+        df["_prior"] = np.array([k in prior for k in zip(df["ts_code"].astype(str),
+                                                         df["end_date"].astype(str),
+                                                         df["report_type"].astype(str))],
+                                dtype=bool)                  # 空表时也是布尔列（否则 df[~...] 变成选列）
         df["ann"] = _ann_col(df)
         df = df[df["ann"] != ""].copy()
         df["is_first"] = False
