@@ -28,7 +28,8 @@ def parse_findings(tmp_path):
         return []
     latest = sorted(os.listdir(rep_root))[-1]
     p = os.path.join(rep_root, latest, "findings.jsonl")
-    return [json.loads(l) for l in open(p, encoding="utf-8") if l.strip()]
+    with open(p, encoding="utf-8") as _fh:
+        return [json.loads(l) for l in _fh if l.strip()]
 
 
 def test_hardcoded_secret_caught_and_redacted(tmp_path):
@@ -106,15 +107,20 @@ def test_baseline_suppression(tmp_path, monkeypatch):
     # 临时基线：写进仓库根（扫描器固定读 ROOT/security_baseline.json）
     bp = os.path.join(ROOT, "security_baseline.json")
     had = os.path.exists(bp)
-    old = open(bp, encoding="utf-8").read() if had else None
+    old = None
+    if had:
+        with open(bp, encoding="utf-8") as _fh:
+            old = _fh.read()
     try:
-        open(bp, "w", encoding="utf-8").write(json.dumps(base))
+        with open(bp, "w", encoding="utf-8") as _fh:
+            _fh.write(json.dumps(base))
         out = subprocess.run([sys.executable, SCAN, "--path", str(d)],
                              capture_output=True, text=True, cwd=ROOT, timeout=120)
         assert out.returncode == 0, out.stdout
         assert "suppressed=1" in out.stdout
     finally:
         if had:
-            open(bp, "w", encoding="utf-8").write(old)
+            with open(bp, "w", encoding="utf-8") as _fh:
+                _fh.write(old)
         else:
             os.remove(bp)

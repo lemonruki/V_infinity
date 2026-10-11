@@ -133,7 +133,8 @@ class TestP01ExecDayNotInGrid:
             assert rec and rec["positions"] and rec["rebalance"] is True
             got_shares[acc] = sorted((p["code"], p["shares"])
                                      for p in rec["positions"])
-            fills = [json.loads(ln) for ln in open(led.fill_file, encoding="utf-8")]
+            with open(led.fill_file, encoding="utf-8") as _fh:
+                fills = [json.loads(ln) for ln in _fh]
             assert len(fills) == 1 and fills[0]["date"] == ex
         assert got_shares["main_300k"] == want_shares
 
@@ -151,10 +152,12 @@ class TestP01ExecDayNotInGrid:
                   now=datetime(2024, 3, 4, 9, 27, tzinfo=TZ))
         rec1, _ = PF.execute_day_for_account("main_300k", CAP,
                                              base=_synth_base(days[:21]), **kw)
-        n_lines = sum(1 for _ in open(led.fill_file, encoding="utf-8"))
+        with open(led.fill_file, encoding="utf-8") as _fh:
+            n_lines = sum(1 for _ in _fh)
         rec2, _ = PF.execute_day_for_account("main_300k", CAP,
                                              base=_synth_base(days[:21]), **kw)
-        n_lines2 = sum(1 for _ in open(led.fill_file, encoding="utf-8"))
+        with open(led.fill_file, encoding="utf-8") as _fh:
+            n_lines2 = sum(1 for _ in _fh)
         assert rec2.get("skipped") is True and n_lines2 == n_lines
 
 

@@ -14,6 +14,8 @@ RELAY_DB = r"D:\stockdb\tushare_relay.db"
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "needs_db: 需要本机 tushare_relay.db；数据库不存在时自动跳过")
+    config.addinivalue_line(
+        "markers", "slow: 运行较慢的测试（可用 -m 'not slow' 排除）")
 
 
 def _db_available():
@@ -31,6 +33,43 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "needs_db" in item.keywords:
             item.add_marker(skip)
+
+
+def _clear_relay_caches():
+    """进程内按 relay 路径缓存的读取（lru_cache）——夹具前后都要清，
+    否则合成数据会泄漏给后续用真实库的测试（或反过来）。"""
+    from vinf.data import lastpull
+    from vinf.news import classify
+    for fn in (lastpull._open_days, classify._stock_names,
+               classify._industry_map, classify._sw_l1_names):
+        clear = getattr(fn, "cache_clear", None)    # 测试可能已把它 monkeypatch 成普通函数
+        if clear:
+            clear()
+
+
+@pytest.fixture
+def fake_relay(tmp_path, monkeypatch):
+    """C0：临时 sqlite 冒充 D:/stockdb/tushare_relay.db（合成数据见 tests/fake_relay.py）。
+
+    生产代码写死了 relay 路径；本夹具把指向它的 sqlite3.connect 重定向到
+    tmp_path 下的合成库（保留 mode=ro 等 URI 参数），其余连接原样放行。
+    云端与本机行为一致：用了本夹具的测试**不再读真实库**。返回合成库路径。"""
+    import sqlite3
+    import fake_relay as FR
+    d = tmp_path / "fake_relay"
+    d.mkdir(exist_ok=True)
+    path = FR.build(str(d / FR.RELAY_NAME))
+    real_connect = sqlite3.connect
+
+    def _connect(database, *args, **kwargs):
+        if FR.is_relay_target(database):
+            database = FR.redirect(database, path)
+        return real_connect(database, *args, **kwargs)
+
+    _clear_relay_caches()
+    monkeypatch.setattr(sqlite3, "connect", _connect)
+    yield path
+    _clear_relay_caches()
 
 
 @pytest.fixture

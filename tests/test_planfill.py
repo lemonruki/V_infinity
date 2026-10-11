@@ -11,6 +11,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from vinf.bt.planfill import _next_trade_date, fill_from_auction, LEDGER_DIR
 
+# C0：本模块写死读 D:/stockdb/tushare_relay.db 的路径一律走合成临时库（tests/fake_relay.py）
+pytestmark = pytest.mark.usefixtures("fake_relay")
+
 
 # ---------- 辅助 ----------
 

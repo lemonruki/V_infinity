@@ -23,7 +23,8 @@ def q_con(tmp_path):
         con.execute("INSERT INTO stk_limit VALUES(?,?,11.0,9.0)", (c, "20260108"))
     con.execute("INSERT INTO index_daily VALUES('399001.SZ','20260108',10000)")
     con.commit()
-    return con
+    yield con
+    con.close()
 
 
 def test_all_pass(q_con):

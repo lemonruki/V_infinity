@@ -5,6 +5,7 @@ import inspect
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -25,10 +26,19 @@ def _spec(fn=None, **kw):
 
 def _latest(job="t_job"):
     p = os.path.join(R.OPS_ROOT, "status", job, "latest.json")
-    return json.load(open(p, encoding="utf-8"))
+    with open(p, encoding="utf-8") as _fh:
+        return json.load(_fh)
 
 
-def test_status_written_on_success(_tmp_ops):
+def test_status_written_on_success(_tmp_ops, monkeypatch):
+    # C0：R.PROJECT 写死 D:\stockdb\vinf_factors（本机仓库）。改指向 tmp 下的
+    # 最小 .git（HEAD→ref→提交号），云端/本机一致地走 _git_commit 的读文件逻辑。
+    proj = _tmp_ops / "proj"
+    (proj / ".git" / "refs" / "heads").mkdir(parents=True)
+    (proj / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (proj / ".git" / "refs" / "heads" / "main").write_text("0123456789abcdef" * 2 + "01234567\n",
+                                                           encoding="utf-8")
+    monkeypatch.setattr(R, "PROJECT", str(proj))
     spec = _spec(lambda rec: {"steps": [{"name": "s1", "ok": True}],
                               "metrics": {"rows": 3}})
     assert run_job(spec) == EXIT_OK
@@ -60,7 +70,8 @@ def test_timeout_writes_status_and_exits_3(_tmp_ops, monkeypatch):
 def test_lock_conflict_skips(_tmp_ops):
     os.makedirs(os.path.join(R.OPS_ROOT, "locks"), exist_ok=True)
     lock = os.path.join(R.OPS_ROOT, "locks", "t_job.lock")
-    open(lock, "w").write("999 既有实例")
+    with open(lock, "w") as _fh:
+        _fh.write("999 既有实例")
     spec = _spec(timeout_s=60)
     assert run_job(spec) == EXIT_SKIP
     rec = _latest()
@@ -71,7 +82,8 @@ def test_lock_conflict_skips(_tmp_ops):
 def test_stale_lock_taken_over(_tmp_ops):
     os.makedirs(os.path.join(R.OPS_ROOT, "locks"), exist_ok=True)
     lock = os.path.join(R.OPS_ROOT, "locks", "t_job.lock")
-    open(lock, "w").write("1 僵尸锁")
+    with open(lock, "w") as _fh:
+        _fh.write("1 僵尸锁")
     os.utime(lock, (time.time() - 3600, time.time() - 3600))
     spec = _spec(timeout_s=30)
     assert run_job(spec) == EXIT_OK
@@ -102,8 +114,11 @@ def test_dry_run_has_no_side_effects(_tmp_ops):
     assert not os.path.exists(lk)
 
 
-def test_register_dry_run_prints_no_exec(_tmp_ops, capsys):
+def test_register_dry_run_prints_no_exec(_tmp_ops, capsys, monkeypatch):
     from vinf.ops.runner import register_commands
+    # C0：_template_principal 调 Windows schtasks 读模板任务 VINF_pull_1650 的运行身份，
+    # 非 Windows/无该任务时读不到。固定为模板现值（SYSTEM / HIGHEST / 无需密码）。
+    monkeypatch.setattr(R, "_template_principal", lambda: ("SYSTEM", "HIGHEST", False))
     assert register_commands(dry_run=True) == EXIT_SKIP
     out = capsys.readouterr().out
     assert "schtasks /Create /F /TN VINF_OPS_news_collect" in out
@@ -119,10 +134,12 @@ def test_alerts_written_on_error_exit(_tmp_ops):
     spec2 = _spec(lambda rec: {"steps": [{"name": "s", "ok": False}]}, name="a_bad")
     assert run_job(spec2) == EXIT_ERROR
     ap = os.path.join(R.OPS_ROOT, "status", "ALERTS.md")
-    txt = open(ap, encoding="utf-8").read()
+    with open(ap, encoding="utf-8") as _fh:
+        txt = _fh.read()
     assert "a_bad\t4" in txt
     assert "a_ok" not in txt
-    sm = open(os.path.join(R.OPS_ROOT, "status", "SUMMARY.md"), encoding="utf-8").read()
+    with open(os.path.join(R.OPS_ROOT, "status", "SUMMARY.md"), encoding="utf-8") as _fh:
+        sm = _fh.read()
     assert "最近 24 小时告警" in sm and "a_bad" in sm
 
 
@@ -142,9 +159,11 @@ def test_netthrottle_backoff_and_guard(_tmp_ops, monkeypatch):
         nt.guard("https://push2.eastmoney.com/api/qt/x")
     # 无规则主机不受退避影响
     nt.guard("https://example.com/x")
-    st = __import__("json").load(open(nt.STATE_FILE, encoding="utf-8"))
+    with open(nt.STATE_FILE, encoding="utf-8") as _fh:
+        st = __import__("json").load(_fh)
     assert "push2.eastmoney.com" in st and "example.com" in st
-    al = open(nt.ALERTS_FILE, encoding="utf-8").read()
+    with open(nt.ALERTS_FILE, encoding="utf-8") as _fh:
+        al = _fh.read()
     assert "push2.eastmoney.com" in al
 
 
@@ -167,7 +186,8 @@ def test_is_trade_day_guard_uses_days(_tmp_ops, monkeypatch):
     import sqlite3
     import vinf.news.sessions as S
     assert hasattr(S.TradeCalendar, "__init__")
-    src = open(S.__file__, encoding="utf-8").read()
+    with open(S.__file__, encoding="utf-8") as _fh:
+        src = _fh.read()
     assert "self.days" in src and "self.opens" not in src
 
 
@@ -192,28 +212,33 @@ def test_lock_streak_persists_across_calls(_tmp_ops):
     """REVIEW_073 0.2：连续 locked 计数持久化（跨进程/跨调用）。"""
     os.makedirs(os.path.join(R.OPS_ROOT, "locks"), exist_ok=True)
     lock = os.path.join(R.OPS_ROOT, "locks", "ls_test.lock")
-    open(lock, "w").write("1")
+    with open(lock, "w") as _fh:
+        _fh.write("1")
     # 第一次 locked
     spec = _spec(timeout_s=60, name="ls_test")
     assert run_job(spec) == EXIT_SKIP
-    s1 = json.load(open(os.path.join(R.OPS_ROOT, "status", "ls_test",
-                                      "lock_streak.json")))["n"]
+    with open(os.path.join(R.OPS_ROOT, "status", "ls_test",
+                                      "lock_streak.json")) as _fh:
+        s1 = json.load(_fh)["n"]
     assert s1 == 1
     # 第二次 locked（跨调用的计数应累加）
     assert run_job(spec) == EXIT_SKIP
-    s2 = json.load(open(os.path.join(R.OPS_ROOT, "status", "ls_test",
-                                      "lock_streak.json")))["n"]
+    with open(os.path.join(R.OPS_ROOT, "status", "ls_test",
+                                      "lock_streak.json")) as _fh:
+        s2 = json.load(_fh)["n"]
     assert s2 == 0                              # 第2次触发告警后重置
     # 第三次（重新从 1 开始）
     assert run_job(spec) == EXIT_SKIP
-    s3 = json.load(open(os.path.join(R.OPS_ROOT, "status", "ls_test",
-                                      "lock_streak.json")))["n"]
+    with open(os.path.join(R.OPS_ROOT, "status", "ls_test",
+                                      "lock_streak.json")) as _fh:
+        s3 = json.load(_fh)["n"]
     assert s3 == 1
     # 释放锁 → 成功运行 → 计数归零
     os.remove(lock)
     assert run_job(spec) == EXIT_OK
-    s4 = json.load(open(os.path.join(R.OPS_ROOT, "status", "ls_test",
-                                      "lock_streak.json")))["n"]
+    with open(os.path.join(R.OPS_ROOT, "status", "ls_test",
+                                      "lock_streak.json")) as _fh:
+        s4 = json.load(_fh)["n"]
     assert s4 == 0
 
 
@@ -252,7 +277,8 @@ def test_on_job_exit_no_email(_tmp_ops, monkeypatch):
     n.on_job_exit({"job": "test_job", "exit_code": 4,
                    "exit_reason": "test", "ended_at": "2026-10-09T14:00:00+08:00"})
     assert len(calls) == 0                     # 不发邮件
-    alerts = open(n.ALERTS_FILE, encoding="utf-8").read()
+    with open(n.ALERTS_FILE, encoding="utf-8") as _fh:
+        alerts = _fh.read()
     assert "test_job" in alerts                 # 写了 ALERTS
 
 
@@ -319,7 +345,7 @@ def test_backup_daily_wait_cap():
 def test_send_email_gate_subprocess_no_env():
     """子进程不设 VINF_NOTIFY → 被拒绝。"""
     import subprocess, sys
-    code = '''
+    code = r'''
 import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
 from vinf.ops.notify import _send_email
 ok, err = _send_email("test", "b", "一般", sender="notify_morning")
@@ -333,7 +359,7 @@ print(f"{ok}|{err}")
 def test_send_email_gate_subprocess_prod_no_whitelist():
     """设 prod 但 sender 不在白名单 → 被拒绝。"""
     import subprocess, sys
-    code = '''
+    code = r'''
 import sys, os; sys.path.insert(0, r"D:\stockdb\vinf_factors")
 os.environ["VINF_NOTIFY"] = "prod"
 from vinf.ops.notify import _send_email
@@ -389,6 +415,7 @@ def test_send_alert_passes_sender_to_send_email(_tmp_ops, monkeypatch):
 
 # ---------- REVIEW_085 一：收盘日报 ----------
 
+@pytest.mark.usefixtures("fake_relay")   # C0：relay 写死路径 → 合成临时库
 def test_close_report_body_has_sections(_tmp_ops):
     """close_report 正文包含：大盘/全市场/持仓/板块/系统状态/固定说明。"""
     import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
@@ -428,14 +455,16 @@ def _wd_setup(_tmp_ops, monkeypatch, pid_alive=True, snap_fresh=True,
     os.makedirs(lock_dir, exist_ok=True)
     lock_file = os.path.join(lock_dir, "bars5m_collect.lock")
     if lock_pid is not None:
-        open(lock_file, "w").write(f"{lock_pid} 2026-10-12T09:25:00+08:00")
+        with open(lock_file, "w") as _fh:
+            _fh.write(f"{lock_pid} 2026-10-12T09:25:00+08:00")
 
     from vinf.timeutil import now_cn as _nc
     _today = _nc().strftime("%Y%m%d")
     out_dir = os.path.join(str(_tmp_ops), "out", "bars5m")
     os.makedirs(out_dir, exist_ok=True)
     snap = os.path.join(out_dir, f"snapshots_{_today}.csv")
-    open(snap, "w").write("header")
+    with open(snap, "w") as _fh:
+        _fh.write("header")
     if not snap_fresh:
         old = time.time() - 300
         os.utime(snap, (old, old))
@@ -473,7 +502,7 @@ def test_wd_pid_dead_restart_once(_tmp_ops, monkeypatch):
     assert r["metrics"]["action"] == "restarted"
     assert len(restarts) == 1
     # 旧锁被清掉，新锁被看门狗持有
-    assert not os.path.exists(lock) or "watchdog" in open(lock).read()
+    assert not os.path.exists(lock) or "watchdog" in Path(lock).read_text()
 
 
 def test_wd_pid_alive_snap_stale_alert_no_restart(_tmp_ops, monkeypatch):
@@ -486,7 +515,7 @@ def test_wd_pid_alive_snap_stale_alert_no_restart(_tmp_ops, monkeypatch):
     # ALERTS 有记录
     alerts = os.path.join(str(_tmp_ops), "status", "ALERTS.md")
     assert os.path.isfile(alerts)
-    assert "卡死" in open(alerts, encoding="utf-8").read()
+    assert "卡死" in Path(alerts).read_text(encoding="utf-8")
 
 
 def test_wd_two_watchdogs_one_restart(_tmp_ops, monkeypatch):
@@ -516,7 +545,8 @@ def test_wd_afternoon_restart_after_morning(_tmp_ops, monkeypatch):
     # 模拟下午：把标记文件时间戳改为 11 分钟前
     wd_flag = os.path.join(str(_tmp_ops), "locks", "bars5m_collect.wd_restart")
     old_ts = str(time.time() - 660)  # 11 分钟前
-    open(wd_flag, "w").write(old_ts)
+    with open(wd_flag, "w") as _fh:
+        _fh.write(old_ts)
     # 下午 13:05 再触发 → 允许重启
     r2 = jobs.job_bars5m_wd({})
     assert r2["metrics"]["action"] == "restarted"
@@ -560,10 +590,12 @@ def test_wd_real_subprocess_alive(_tmp_ops, monkeypatch):
 
     # 写锁和 info 文件
     lock_file = os.path.join(lock_dir, "bars5m_collect.lock")
-    open(lock_file, "w").write(f"{proc.pid} fake_timestamp")
+    with open(lock_file, "w") as _fh:
+        _fh.write(f"{proc.pid} fake_timestamp")
     info_file = os.path.join(lock_dir, "bars5m_collect.info")
     import psutil
-    open(info_file, "w").write(f"{proc.pid} {psutil.Process(proc.pid).create_time()}")
+    with open(info_file, "w") as _fh:
+        _fh.write(f"{proc.pid} {psutil.Process(proc.pid).create_time()}")
 
     # 设置路径
     monkeypatch.setattr(bars5m_jobs, "PROJECT_OUT",
@@ -582,7 +614,8 @@ def test_wd_real_subprocess_alive(_tmp_ops, monkeypatch):
     _today = _nc().strftime("%Y%m%d")
     out_dir = os.path.join(str(_tmp_ops), "out", "bars5m")
     os.makedirs(out_dir, exist_ok=True)
-    open(os.path.join(out_dir, f"snapshots_{_today}.csv"), "w").write("header")
+    with open(os.path.join(out_dir, f"snapshots_{_today}.csv"), "w") as _fh:
+        _fh.write("header")
 
     # mock _pid_alive 确认存活（cmdline 含 bars5m_collect + create_time 匹配）
     monkeypatch.setattr(bars5m_jobs, "_pid_alive",
@@ -594,6 +627,8 @@ def test_wd_real_subprocess_alive(_tmp_ops, monkeypatch):
     # 清理
     proc.terminate()
     proc.wait(timeout=5)
+    proc.stdout.close()
+    proc.stderr.close()
 
 
 def test_wd_pid_reuse_with_info_file(_tmp_ops, monkeypatch):
@@ -605,10 +640,12 @@ def test_wd_pid_reuse_with_info_file(_tmp_ops, monkeypatch):
     lock_dir = os.path.join(str(_tmp_ops), "locks")
     os.makedirs(lock_dir, exist_ok=True)
     lock_file = os.path.join(lock_dir, "bars5m_collect.lock")
-    open(lock_file, "w").write("99999 fake")
+    with open(lock_file, "w") as _fh:
+        _fh.write("99999 fake")
     # info 文件写一个旧的 create_time（与当前进程的不匹配）
     info_file = os.path.join(lock_dir, "bars5m_collect.info")
-    open(info_file, "w").write(f"99999 {1000000.0}")  # 很旧的时间
+    with open(info_file, "w") as _fh:
+        _fh.write(f"99999 {1000000.0}")  # 很旧的时间
 
     # _pid_alive: PID 99999 不存在 → False → 判死 → 重启
     result = bars5m_jobs._pid_alive(99999, lock_file)

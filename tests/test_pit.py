@@ -33,7 +33,8 @@ def pit_con(tmp_path):
     con.execute("INSERT INTO daily VALUES('000001.SZ','20240101',10.0)")
     con.execute("INSERT INTO daily VALUES('000001.SZ','20240102',10.5)")
     con.commit()
-    return con
+    yield con
+    con.close()
 
 
 def test_pit_income_f_ann_date(pit_con):
