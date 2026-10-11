@@ -19,6 +19,10 @@ S10：构造 PITGrids 时必须显式给 family，并在这里统一过一次封
 - 非 A1016 家族的窗口晚于 SEAL3_TO（20231229）→ protocol.check_holdout_access（一次性）；
 - 公告类表要读窗口开始以前的历史（history_start 早于窗口）同样要过 guard_range；
   默认 history_start = 窗口第一天，不读窗口前的数据（窗口初期这些网格是 NaN，属预热）。
+- 例外（审查方 2026-10-12 裁定）：**财报类表**（income / balancesheet / cashflow 及其公告日期）
+  允许为特征输入回看窗口前的历史，用 fin_history_start 指定，最早到窗口起点前 3 年且不早于
+  FIN_HISTORY_FLOOR（20170101）。这是特征输入的历史回看（SUE、同比的预热），**不是在封存段上
+  做检验**：不读 2020 年以前的任何价格、收益、标签类数据，窗口前读取逐条记在 pre_window_reads。
 
 每个网格都可以附带一个“信息日期”网格（return_info=True，键名后缀 __info，值为 YYYYMMDD 浮点），
 记录该格用到的数据的日期（行情日或公告日）。audit_info_dates 用它核对 PIT 规则，
@@ -35,6 +39,8 @@ MARGIN_LAG = {"SH": 1, "SZ": 2}               # 交易日；规则 1（2026-10-1
 FIN_METRIC_FIELDS = {"n_income_attr_p": "ni", "revenue": "rev"}
 SUE_LOOKBACK = 8                              # SUE 分母：此前最多 8 个季度的同比差
 SUE_MIN_QUARTERS = 4                          # 至少 4 个才计算
+FIN_HISTORY_FLOOR = "20170101"                # 财报回看的最早日期（裁定，见模块说明）
+FIN_HISTORY_MAX_YEARS = 3                     # 财报回看最多到窗口起点前几年
 PRE_WINDOW_YEARS = 3                          # 判断“是否首次公告”时最多往窗口前看几年（只看日期）
 
 DAILY_BASIC_COLS = ("turnover_rate", "volume_ratio", "pe_ttm", "pb", "circ_mv")
@@ -92,16 +98,24 @@ def audit_info_dates(info, dates, *, strict):
 class PITGrids:
     """按 PIT 规则从只读连接构造 T×N 网格。dates 是升序交易日（base["dates"]），codes 是 6 位裸码。"""
 
-    def __init__(self, con, dates, codes, *, family, history_start=None):
+    def __init__(self, con, dates, codes, *, family, history_start=None, fin_history_start=None):
         self.con = con
         self.dates = [str(d) for d in dates]
         self.codes = [str(c) for c in codes]
         self.T, self.N = len(self.dates), len(self.codes)
         self.family = family
         self.history_start = str(history_start) if history_start else self.dates[0]
-        hs = pd.Timestamp(self.history_start)
-        self._pre_window_lo = (hs - pd.DateOffset(years=PRE_WINDOW_YEARS)).strftime("%Y%m%d")
         s10_guard(family, self.dates[0], self.dates[-1], self.history_start)
+        self.pre_window_reads = []                       # (表, 起点)：窗口前读取的审计记录
+        self.fin_start = self.history_start
+        if fin_history_start is not None:
+            fs = str(fin_history_start)
+            lo = (pd.Timestamp(self.dates[0])
+                  - pd.DateOffset(years=FIN_HISTORY_MAX_YEARS)).strftime("%Y%m%d")
+            if fs < FIN_HISTORY_FLOOR or fs < lo:
+                raise ValueError(f"fin_history_start={fs} 早于允许的最早日期 "
+                                 f"max({FIN_HISTORY_FLOOR}, 窗口起点前 {FIN_HISTORY_MAX_YEARS} 年={lo})")
+            self.fin_start = min(fs, self.history_start)
         self._di = {d: t for t, d in enumerate(self.dates)}
         self._ci = {c: j for j, c in enumerate(self.codes)}
         self._suf = [to_suffix(c) for c in self.codes]
@@ -129,13 +143,18 @@ class PITGrids:
         df["j"] = df["ts_code"].astype(str).str[:6].map(self._ci)
         return df[df["j"].notna()].assign(j=lambda x: x["j"].astype(int))
 
-    def _prior_keys(self, table, has_f_ann, keys):
-        """裁定 3：[history_start − PRE_WINDOW_YEARS 年, history_start) 之间公告过的
-        (股票, 报告期[, 报告类型]) 集合。只选键列、只按日期列过滤，不读任何数值列
-        （_prior_keys_sql 有 sqlite 授权回调测试）。"""
+    def _prior_keys(self, table, has_f_ann, keys, start=None):
+        """裁定 3：[start − PRE_WINDOW_YEARS 年, start) 之间公告过的 (股票, 报告期[, 报告类型]) 集合。
+        只选键列、只按日期列过滤，不读任何数值列（_prior_keys_sql 有 sqlite 授权回调测试）。
+        财报表的下界另受 FIN_HISTORY_FLOOR 约束（2017 年以前一律不读，日期也不读）。"""
+        start = start or self.history_start
+        lo = (pd.Timestamp(start) - pd.DateOffset(years=PRE_WINDOW_YEARS)).strftime("%Y%m%d")
+        if table in FIN_TABLES:
+            lo = max(lo, FIN_HISTORY_FLOOR)
+        if lo >= start:
+            return set()
         sql_cols, where = _prior_keys_sql(has_f_ann, keys)
-        df = self._read(table, sql_cols, where, (self._pre_window_lo, self.history_start),
-                        distinct=True)
+        df = self._read(table, sql_cols, where, (lo, start), distinct=True)
         return set(zip(*(df[c].astype(str) for c in ("ts_code", *keys))))
 
     def _daily_grids(self, table, cols, lag_by_exch, return_info):
@@ -258,9 +277,11 @@ class PITGrids:
             cols.insert(2, "f_ann_date")
         self._need(table, cols)
         ann_sql = _ann_sql(has_f)
+        if self.fin_start < self.dates[0]:
+            self.pre_window_reads.append((table, self.fin_start))
         df = self._read(table, cols, f"report_type=? AND {ann_sql}>=? AND {ann_sql}<=?",
-                        (str(report_type), self.history_start, self.dates[-1]))
-        prior = self._prior_keys(table, has_f, ("end_date", "report_type"))
+                        (str(report_type), self.fin_start, self.dates[-1]))
+        prior = self._prior_keys(table, has_f, ("end_date", "report_type"), start=self.fin_start)
         df["_prior"] = np.array([k in prior for k in zip(df["ts_code"].astype(str),
                                                          df["end_date"].astype(str),
                                                          df["report_type"].astype(str))],
@@ -304,7 +325,8 @@ class PITGrids:
         - fin_<简称>_sue：季节性随机游走 SUE。单季值 sq（一季度 = YTD，其余 = YTD − 上一季 YTD），
           d(q) = sq(q) − sq(q−4)；SUE = d(L) / std(d(L−1..L−SUE_LOOKBACK))（ddof=1），
           分母只用公告时已知的历史季度，至少 SUE_MIN_QUARTERS 个。
-        窗口内的公告才进入状态（history_start 之前的不读），所以窗口初期需要 1–2 年预热。"""
+        默认只有窗口内的公告进入状态，窗口初期需要 1–2 年预热；构造时给 fin_history_start
+        （最早 20170101、且不早于窗口前 3 年）则窗口前的财报公告也进入状态（只读财报表）。"""
         ev = self.fin_events(table, tuple(fields), report_type=report_type)
         ev = ev[ev["end_date"].astype(str).str[4:].isin(("0331", "0630", "0930", "1231"))]
         keys = [(f"fin_{s}_yoy", f"fin_{s}_sue") for s in fields.values()]

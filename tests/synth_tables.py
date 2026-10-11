@@ -30,8 +30,9 @@ def _quarter_ends(first_year, last_year):
 
 
 def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
-                      correction_frac=0.15):
-    """返回 {表名: DataFrame}。base 来自 synth_base.make_synth_base。"""
+                      correction_frac=0.15, fin_years_before=1):
+    """返回 {表名: DataFrame}。base 来自 synth_base.make_synth_base。
+    fin_years_before：公告类表（十大股东、财报）从窗口第一年往前几年开始生成报告期。"""
     rng = np.random.default_rng(seed)
     dates, codes = list(base["dates"]), [str(c) for c in base["codes"]]
     T, N = base["T"], base["N"]
@@ -85,7 +86,7 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
     md = md[md["_pub"].notna() & ~md["_pub"].astype(str).str.startswith("nan")]
 
     # ---- top10_holders / income（公告类）----
-    y0, y1 = int(dates[0][:4]) - 1, int(dates[-1][:4])
+    y0, y1 = int(dates[0][:4]) - fin_years_before, int(dates[-1][:4])
     qends = _quarter_ends(y0, y1)
     rows_t10, rows_inc = [], []
     for j, code in enumerate(codes):

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """C3c 十大股东与财报特征（输入网格来自 vinf/data/pit_grids.py 的 top10 / fin_metrics）。
 
-每个特征的 sign_prior 和经济学理由在登记时事先写定（2026-10-12），之后不改。
+每个特征的 sign_prior 和经济学理由在登记时事先写定（2026-10-12；top10 两个按审查方裁定改为 0），之后不改。
 预期方向是**事先假设**，不是检验结论。
 
 网格口径（详见 docs/SCHEMA.md 第六节）：
@@ -23,15 +23,15 @@ def _grid(b, key):
 # ---------------- 十大股东 ----------------
 
 @register("top10_conc", "flow_chips",
-          "前十大股东持股比例合计；股权集中时大股东与公司利益绑定更紧、可流通筹码少，长期收益偏高",
-          ("top10_ratio",), 0, sign_prior=1)
+          "前十大股东持股比例合计（股权集中度）；文献结论不一，事先不设方向",
+          ("top10_ratio",), 0, sign_prior=0)
 def top10_conc(b):
     return _grid(b, "top10_ratio")
 
 
 @register("top10_conc_chg", "flow_chips",
-          "前十大股东合计持股较上一报告期的变化；主要股东增持反映知情者看好，减持反之",
-          ("top10_ratio_chg",), 0, sign_prior=1)
+          "前十大股东合计持股较上一报告期的变化；文献结论不一，事先不设方向",
+          ("top10_ratio_chg",), 0, sign_prior=0)
 def top10_conc_chg(b):
     return _grid(b, "top10_ratio_chg")
 
