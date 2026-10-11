@@ -2,6 +2,20 @@
 
 规则：一个任务一个 PR；只用合成数据；PR 合并以前由 Zcode 拉到本机，用真实数据验收，再由审查方核对。
 
+- [ ] **C0 让测试在云端（Linux、无本机数据库）全绿**（审查方 2026-10-11 23:50 在干净的 Python 3.13 环境实测）：
+  - `pytest -q` 结果是 24 failed / 350 passed / 156 skipped。失败的测试来自 test_dryrun_routing、test_frozen、test_lastpull、test_news、test_news_hang、test_pipeline_jobs、test_planfill、test_vinf_ops，原因都是运行时连接了写死的 `D:/stockdb/tushare_relay.db`，或者依赖 Windows 路径。
+  - `pytest -q -W error` 在收集阶段就报错：`pytest.mark.slow` 没有注册。
+  - 修法：
+    1. 真正需要本机数据库的测试，标上 `needs_db`；
+    2. 注册 `slow` marker；
+    3. 能改成用临时 sqlite 夹具的，优先改用夹具，让这些测试在云端也真的在跑；
+    4. **不改生产代码的行为，不改断言**。
+  - PR 里逐个列出每个测试的处理方式和理由。
+  - 验收：两条命令都是 0 failed、0 error。
+- [ ] **C0b 特征输入白名单**（Zcode 的一维数组审计发现）：base 里的 `dl_map`（未来退市日）和 `dividends`（未来除权事件）不随截断测试一起截断，特征如果读它们，未来信息查不出来。
+  - 在 `vinf/alpha/registry.py` 加允许输入的网格白名单。只放 point-in-time 的 T×N 网格，`dl_map`、`dividends` 等明确禁止。
+  - `register` 时检查 `inputs`，`Feature.compute` 只把白名单里的键传给特征函数。
+  - 补测试。
 - [ ] **C1 仓库落位**：
   - 按 `docs/README_ALPHA_FACTORY.md` 把 alpha_factory_v0 放进 `vinf/alpha/`；
   - 加 GitHub Actions：Python 3.12，运行 `pytest -q` 和 `pytest -q -W error`；
