@@ -40,7 +40,8 @@ def load_real(family):
         for part in (g.daily_basic(), g.moneyflow(), g.margin(("rzye", "rzmre")), g.top10(),
                      g.fin_metrics(), g.limit_touch(), g.limit_list(), g.industry(),
                      g.info_event_grids(), g.unlock_ahead(),             # R1b（E6–E8）
-                     g.daily_hl(), g.holder_number(), g.lhb()):          # R1c（E1–E3）
+                     g.daily_hl(), g.holder_number(), g.lhb(),           # R1c（E1–E3）
+                     g.survey(), g.repurchase(), g.block_trade(), g.cyq()):  # R1c2（E11–E14）
             base.update({k: np.asarray(v, float) for k, v in part.items()})
     finally:
         con.close()

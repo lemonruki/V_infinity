@@ -45,10 +45,14 @@ def add_ext_grids(base, seed=7, truth=None):
         grids.update(g.unlock_ahead())                   # R1b：E8
         grids.update(g.holder_number())                  # R1c：E2
         grids.update(g.lhb())                            # R1c：E3
+        grids.update(g.survey())                         # R1c2：E11
+        grids.update(g.repurchase())                     # R1c2：E12
+        grids.update(g.cyq())                            # R1c2：E14
         if truth is not None:
             grids.update(g.limit_touch())
             grids.update(g.limit_list())
             grids.update(g.daily_hl())                   # R1c：E1
+            grids.update(g.block_trade())                # R1c2：E13
     finally:
         con.close()
     for key, v in grids.items():

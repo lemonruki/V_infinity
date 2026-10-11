@@ -20,7 +20,10 @@
   share_float（解禁安排在解禁日前 5–200 天公告，可以早于窗口）都在公告日当天不同时刻发布（含 23:30）；
   pledge_stat 每 5 个交易日一期，截止日后 1–4 个交易日 18:00 才发布（所以 PIT 规则要滞后 5 个交易日）；
 - R1c：stk_holdernumber（季度户数，公告时刻含 23:30，少数旧报告期晚到）；top_inst（约 3% 的股票-日上榜，
-  每次 2–6 个席位，含“机构专用”，同一席位因两个上榜理由重复列出；当晚 19:00 或 23:30 发布）。
+  每次 2–6 个席位，含“机构专用”，同一席位因两个上榜理由重复列出；当晚 19:00 或 23:30 发布）；
+- R1c2：stk_surv（每次调研 1–15 家机构，调研后 1–4 个交易日 18:00 才发布）；repurchase（预案 → 实施 → 完成，
+  部分预案没有 amount、只有价格上限和数量上限）；block_trade（成交价相对当天收盘 −12%～+2%，当晚 17:30 或 23:30
+  发布，需要 truth 才生成）；cyq_perf（每个有行情的股票-日，次日 08:00 才可得）。
 """
 import os
 import sqlite3
@@ -141,7 +144,8 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
     out = {"daily_basic": db, "moneyflow": mf, "margin_detail": md,
            "top10_holders": t10, "income": inc,
            "index_member_all": _sw_member_table(dates, ts, seed),
-           **_info_tables(dates, ts, seed, base), **_behavior_tables(dates, ts, seed)}
+           **_info_tables(dates, ts, seed, base), **_behavior_tables(dates, ts, seed),
+           **_market_tables(base, dates, ts, seed, with_block=truth is not None)}
     if truth is not None:
         out.update(_price_limit_tables(base, truth, ts, dates, rng))
     return out
@@ -169,6 +173,48 @@ def _price_limit_tables(base, truth, ts, dates, rng):
                        "open_times": rng.integers(0, 4, len(lt)),
                        "_pub": [dates[k] + " 1800" for k in lt]})
     return {"daily": daily, "stk_limit": stk, "limit_list_d": ll}
+
+
+def _market_tables(base, dates, ts, seed, with_block=True):
+    """R1c2 的四张表（见模块说明）。独立的随机数流。"""
+    rng = np.random.default_rng([seed, 11])
+    T, N = len(dates), len(ts)
+    sv, rp, bt = [], [], []
+    for j, code in enumerate(ts):
+        for k in np.flatnonzero(rng.random(T) < 0.01):
+            kp = min(T - 1, k + int(rng.integers(1, 5)))
+            for o in range(int(rng.integers(1, 16))):
+                sv.append((code, dates[k], f"机构{int(rng.integers(500))}", f"{dates[kp]} 1800"))
+        if rng.random() < 0.1:
+            k = int(rng.integers(0, T))
+            amt = float(rng.uniform(5e6, 5e8)) if rng.random() < 0.7 else np.nan
+            hl, vol = float(rng.uniform(5, 50)), float(rng.uniform(1e5, 1e7))
+            rp.append((code, dates[k], "董事会预案", amt, vol, hl, f"{dates[k]} {TIMES_ANN[int(rng.integers(4))]}"))
+            for stage in ("实施", "完成"):
+                k = min(T - 1, k + int(rng.integers(5, 60)))
+                rp.append((code, dates[k], stage, np.nan, np.nan, np.nan, f"{dates[k]} 1930"))
+        if with_block:
+            for k in np.flatnonzero((rng.random(T) < 0.006) & base["traded"][:, j]):
+                for _ in range(int(rng.integers(1, 3))):
+                    px = float(base["raw_close"][k, j]) * float(rng.uniform(0.88, 1.02))
+                    bt.append((code, dates[k], round(px, 2), float(rng.uniform(1e6, 5e7)),
+                               f"{dates[k]} {'1730' if rng.random() < 0.6 else '2330'}"))
+    tt, jj = np.where(base["traded"])
+    w = base["raw_close"][tt, jj] * rng.uniform(0.8, 1.2, len(tt))
+    nxt = np.minimum(tt + 1, T - 1)
+    cyq = pd.DataFrame({"ts_code": np.array(ts)[jj], "trade_date": np.array(dates)[tt],
+                        "winner_rate": np.round(rng.uniform(0, 100, len(tt)), 2),
+                        "weight_avg": np.round(w, 3), "cost_15pct": np.round(w * 0.85, 3),
+                        "cost_50pct": np.round(w * rng.uniform(0.95, 1.05, len(tt)), 3),
+                        "cost_85pct": np.round(w * 1.15, 3),
+                        "_pub": [f"{dates[k]} 0800" if k > t else f"{dates[t]} 2359" for t, k in zip(tt, nxt)]})
+    out = {"stk_surv": pd.DataFrame(sv, columns=["ts_code", "surv_date", "rece_org", "_pub"]),
+           "repurchase": pd.DataFrame(rp, columns=["ts_code", "ann_date", "proc", "amount", "vol", "high_limit",
+                                                   "_pub"]),
+           "cyq_perf": cyq}
+    if with_block:
+        out["block_trade"] = pd.DataFrame(bt, columns=["ts_code", "trade_date", "price", "amount", "_pub"])
+    return out
 
 
 def _behavior_tables(dates, ts, seed):
