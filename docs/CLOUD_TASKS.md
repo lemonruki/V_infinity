@@ -50,4 +50,17 @@
 - [x] **R1d E4、E5**：5 分钟线类，只写定义、不登记（等 R2 回补和质检）。
 - E15 暂缓（要先做事件分类）。
 
+## D1：设计期数据快照（审查方 2026-10-11 布置，排在 R2 之前）
+- [x] **D1a 导出脚本 `scripts/export_research_snapshot.py`**（Zcode 在本机运行）：base 网格 + PITGrids 原始表 + 日历，
+  只到 20231229；封存硬约束写成断言，失败不留半成品；parquet（zstd，单文件 ≤ 90MB 分片）+ MANIFEST.json；`--pilot`。
+  - **快照标签规则**（用户 2026-10-12）：每次正式导出快照（不含 `--pilot`），都给 MANIFEST.json 里记录的 commit
+    打标签 `snapshot-export-<7 位短哈希>` 并推送到 GitHub，在任何 rebase / 强制推送之前完成，确保清单记录的提交永久可查。
+    云端推不了标签时，先用 `claude/snapshot-export-<短哈希>` 分支保留这个提交，再由本机补推标签。
+    已有：`snapshot-export-1e7746d`（云端已推保留分支 `claude/snapshot-export-1e7746d`，标签待 Zcode 在本机补推）。
+- [ ] **D1b 云端加载器 `vinf/data/snapshot.py`**：按 MANIFEST 校验后加载，接口与 load_base / PITGrids 一致；
+  `research_run.py --data snapshot:<路径>`；CLAUDE.md 写明快照只用于设计期研究。
+
+## R2：组合与执行层参数研究工具（D1 之后）
+- [ ] 接在 Engine2 上；参数网格事先登记计入试验；参数平原分析与随机组合对照；前推账户配置（H30K10）只读；新组合登记新家族。
+
 每个任务的 PR 描述末尾都要列出“需要 Zcode 在真实数据上确认的事项”。

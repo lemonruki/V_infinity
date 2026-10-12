@@ -44,3 +44,8 @@ build/
 # --- 本机 ---
 Thumbs.db
 .DS_Store
+
+# D1：研究快照只放数据仓库 lemonruki/V_infinity_data，代码仓库不放任何数据文件
+*.parquet
+*.partial/
+snapshots/
