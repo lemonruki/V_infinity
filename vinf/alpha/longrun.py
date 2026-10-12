@@ -11,8 +11,8 @@ START_ORDER = "SO-20261012-02"
 STAGES = {                                     # 阶段 → (family, 上限)
     "w2e": ("w2e_events_2020_2021", 15),
     "w3": ("w3_rolling_2022_2023", 30),
-    "lib_w2": ("lib_w2_screen_2020_2021", 450),
-    "lib_w3": ("lib_w3_rolling_2022_2023", 85),
+    "lib_w2": ("lib_w2_screen_2020_2021", 442),    # D-SO2-4（10-13 03:15）：从 450 挪 8 次给库内 W3（W2 实际用 359）
+    "lib_w3": ("lib_w3_rolling_2022_2023", 93),    # D-SO2-4：85 → 93；合计 700 不变
     "combo": ("combo_grid_2022_2023", 120),
 }
 TOTAL = 700

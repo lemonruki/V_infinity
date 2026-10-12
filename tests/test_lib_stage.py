@@ -33,9 +33,9 @@ def test_hash_and_cap_guards(world, tmp_path):
         LS.run_lib_w2(world, _feats(), trials_path=str(tmp_path / "t"), expect_hash="0" * 64)
     from vinf.alpha import trials
     p = str(tmp_path / "t2")
-    for _ in range(445):
+    for _ in range(437):
         trials.register("x", "lib_w2_screen_2020_2021", "x", {}, "a", "b", {}, _fallback_path=p)
-    with pytest.raises(RuntimeError, match="上限 450"):
+    with pytest.raises(RuntimeError, match="上限 442"):
         LS.run_lib_w2(world, _feats(), trials_path=p, expect_hash=LS.ok_names_hash(PICK))
 
 
@@ -82,3 +82,38 @@ def test_tight_redundancy_when_too_many(world, tmp_path, monkeypatch):
     assert first, "合成数据上应至少有一个存活，才能检验收紧门槛"
     assert res["tight"] is not None and res["survivors"][0] == first[0]          # 按登记顺序，第一个总保留
     assert res["status"] == "too_many_survivors" and "停止" in res["stopped_at"]
+
+
+def test_lib_w3_from_completed_w2(tmp_path, monkeypatch):
+    """D-SO2-4：库内 W3 直接读取已完成的库内 W2 结果（不重跑 W2）；方向由数据决定的公式在结果表里标注。"""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+    import lib_run
+    from vinf.alpha import longrun
+    assert longrun.STAGES["lib_w2"][1] == 442 and longrun.STAGES["lib_w3"][1] == 93 and LS.W3_CAP == 93
+    b = make_lib_base(T=1060, N=260, seed=19)
+    d = b["dates"]
+    k = sum(1 for x in d if x <= "20231229")
+    b = {kk: (v[:k] if isinstance(v, np.ndarray) and v.ndim == 2 and v.shape[0] == len(d) else v) for kk, v in b.items()}
+    b["dates"], b["T"] = list(d[:k]), k
+    surv = ["a101_003", "a191_014", "a158_STD20"]
+    w2 = {"list_sha256": "h", "status": "too_many_survivors", "survivors": surv,
+          "elimination": {"a101_003": "keep", "a191_014": "sign_flip", "a158_STD20": "keep"},
+          "direction": {"a101_003": 1, "a191_014": -1, "a158_STD20": 1}}
+    p = tmp_path / "lib_w2.json"
+    p.write_text(json.dumps(w2), encoding="utf-8")
+    monkeypatch.setattr(lib_run, "catalog_hash", lambda: "h")
+    t = tmp_path / "t.jsonl"
+    out = tmp_path / "o"
+    assert lib_run.main(["--data", "snapshot:/x", "--trials", str(t), "--prereg", "p", "--out", str(out),
+                         "--from-w2", str(p)], loader=lambda s, f: b) == 0
+    with open(t, encoding="utf-8") as fh:
+        recs = [json.loads(x) for x in fh]
+    assert {r["factor"] for r in recs} == set(surv) and {r["params"]["family"] for r in recs} == {"lib_w3_rolling_2022_2023"}
+    md = (out / "LIB_W3.md").read_text(encoding="utf-8")
+    assert "| a191_014 | -1 | 方向由 2020–2021 年数据决定 |" in md
+    assert "| a158_STD20 | +1 | 方向由 2020–2021 年数据决定 |" in md and "| a101_003 | +1 | 事先 |" in md
+    w2["survivors"] = [f"x{i}" for i in range(94)]
+    p.write_text(json.dumps(w2), encoding="utf-8")
+    with pytest.raises(ValueError, match="上限 93"):
+        lib_run.main(["--data", "snapshot:/x", "--trials", str(t), "--prereg", "p", "--from-w2", str(p)],
+                     loader=lambda s, f: b)

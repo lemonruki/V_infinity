@@ -38,6 +38,7 @@ SUBJECTS = {
 }
 
 FIRST_TEST, LAST_TEST = "20220104", "20231229"
+DATA_DIR_NOTE = "方向由 2020–2021 年数据决定"      # D-SO2-2 / D-SO2-4：这类特征的 W3 结果是第一份独立证据
 TRAIN_FROM = "20200102"
 H = E.PRIMARY_HORIZON
 T_MIN = 1.5
@@ -114,7 +115,8 @@ def verdict(r):
     return "淘汰", "weak_t" if t < T_MIN else "unstable_quarters"
 
 
-def run_w3(base, subjects, *, trials_path, events=None, start_order=longrun.START_ORDER, prereg=None, stage="w3"):
+def run_w3(base, subjects, *, trials_path, events=None, start_order=longrun.START_ORDER, prereg=None, stage="w3",
+           data_direction=()):
     """subjects：{名字: (特征网格, 方向)}；events：{名字: (events DataFrame, event_ar_study 的参数 dict, 方向)}（第二阶段存活者）。
     先核对本阶段上限，再逐个评估并各登记 1 次试验。"""
     events = events or {}
@@ -136,6 +138,7 @@ def run_w3(base, subjects, *, trials_path, events=None, start_order=longrun.STAR
     for name, (feat, direction) in subjects.items():
         r = eval_feature(base, feat, direction, U, fwd, fwd1)
         r["verdict"], r["reason"] = verdict(r)
+        r["direction_note"] = DATA_DIR_NOTE if name in set(data_direction) else ""
         trials.register(stage, fam, name, {"direction": int(direction), "h": H, "prereg": prereg},
                         FIRST_TEST, LAST_TEST,
                         {"ic_mean": r["ic_mean"], "t_cons": r["t_cons"], "pos_quarters": r["pos_quarters"],
@@ -182,11 +185,11 @@ def to_markdown(out):
          f"- 判定：保守 t ≥ {T_MIN} 且季度平均 IC > 0 的季度 ≥ {MIN_POS_QUARTERS} → 存活；否则淘汰。DSR 只报告",
          f"- DSR 的 N = 累计试验数 {out['dsr_n']}；本阶段运行前已用 {out['used_before']}，本次 {out['n_planned']}",
          "- 只报“淘汰 / 存活”和原始统计量；结论由审查方裁定。", "",
-         "| 特征 | 方向 | IC(10) 均值 | 保守 t | IC 天数 | 正 IC 季度 | 多空年化 Sharpe | DSR | 训练段方向一致的季度 | 结果 |",
-         "|---|---|---|---|---|---|---|---|---|---|"]
+         "| 特征 | 方向 | 方向来源 | IC(10) 均值 | 保守 t | IC 天数 | 正 IC 季度 | 多空年化 Sharpe | DSR | 训练段方向一致的季度 | 结果 |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
     for name, r in out["features"].items():
         agree = sum(1 for q in r["quarters"] if q["train_sign_agrees"])
-        L.append(f"| {name} | {r['direction']:+d} | {f(r['ic_mean'])} | {f(r['t_cons'], 2)} | {r['n_days']} | "
+        L.append(f"| {name} | {r['direction']:+d} | {r.get('direction_note') or '事先'} | {f(r['ic_mean'])} | {f(r['t_cons'], 2)} | {r['n_days']} | "
                  f"{r['pos_quarters']}/{len(r['quarters'])} | {f(r['ls_sharpe_ann'], 2)} | {f(r['dsr'], 3)} | "
                  f"{agree}/{len(r['quarters'])} | {r['verdict']}（{r['reason']}） |")
     if out["features"]:

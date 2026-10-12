@@ -21,7 +21,7 @@ from .research_pipeline import SCREEN_END, ls_daily, _sr, PBO_BLOCKS, check_wind
 
 LIB_FROZEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library", "frozen_signs.json")
 CORR_EVERY = 5
-W3_CAP = 85
+W3_CAP = 93                       # D-SO2-4：库内 W3 上限 85 → 93（淘汰规则不变；本次库内 W2 已按 85 停下，不重跑）
 TIGHT_CORR = 0.7
 INTEGRITY_POINTS = 2
 

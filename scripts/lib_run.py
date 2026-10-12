@@ -44,6 +44,8 @@ def main(argv=None, loader=None):
     ap.add_argument("--trials", required=True)
     ap.add_argument("--prereg", required=True)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--from-w2", default=None,
+                    help="已完成的库内 W2 结果（lib_w2.json）：不重跑 W2，只对其中的存活者跑库内 W3（D-SO2-4）")
     a = ap.parse_args(argv)
     from vinf.alpha import library as L, lib_stage as LS, longrun, w3
     from vinf.alpha.research_pipeline import _clean
@@ -52,17 +54,31 @@ def main(argv=None, loader=None):
     base = (loader or load_v2)(a.data, longrun.family("lib_w2"))
     od = a.out or os.path.join(ROOT, "out", "lib_" + time.strftime("%Y%m%d_%H%M%S"))
     os.makedirs(od, exist_ok=True)
-    res = LS.run_lib_w2(base, dict(L.LIB_REGISTRY), trials_path=a.trials, expect_hash=catalog_hash(), prereg=a.prereg)
-    with open(os.path.join(od, "LIB_W2.md"), "w", encoding="utf-8") as fh:
-        fh.write(LS.lib_w2_markdown(res))
-    with open(os.path.join(od, "lib_w2.json"), "w", encoding="utf-8") as fh:
-        json.dump(_clean({k: v for k, v in res.items() if k != "reports"}), fh, ensure_ascii=False, indent=1,
-                  allow_nan=False)
-    print(f"[lib_w2] {res['status']}；存活 {len(res.get('survivors', []))}；{time.time() - t0:.0f}s → {od}", flush=True)
-    if res["status"] != "lib_w2_complete":
-        return 1
+    if a.from_w2:
+        with open(a.from_w2, encoding="utf-8") as fh:
+            res = json.load(fh)
+        if res.get("list_sha256") != catalog_hash():
+            raise ValueError("库内 W2 结果的清单 sha256 与 docs/LIB_CATALOG.md 不一致：停止")
+        if len(res["survivors"]) > LS.W3_CAP:
+            raise ValueError(f"存活 {len(res['survivors'])} 个，超过库内 W3 上限 {LS.W3_CAP}：停止")
+        print(f"[lib_w2] 读取已完成的结果（{a.from_w2}，状态 {res['status']}），存活 {len(res['survivors'])}；不重跑", flush=True)
+    else:
+        res = LS.run_lib_w2(base, dict(L.LIB_REGISTRY), trials_path=a.trials, expect_hash=catalog_hash(),
+                            prereg=a.prereg)
+        with open(os.path.join(od, "LIB_W2.md"), "w", encoding="utf-8") as fh:
+            fh.write(LS.lib_w2_markdown(res))
+        with open(os.path.join(od, "lib_w2.json"), "w", encoding="utf-8") as fh:
+            json.dump(_clean({k: v for k, v in res.items() if k != "reports"}), fh, ensure_ascii=False, indent=1,
+                      allow_nan=False)
+        print(f"[lib_w2] {res['status']}；存活 {len(res.get('survivors', []))}；{time.time() - t0:.0f}s → {od}", flush=True)
+        if res["status"] != "lib_w2_complete":
+            return 1
     subjects = {n: (L.LIB_REGISTRY[n].compute(base), res["direction"][n]) for n in res["survivors"]}
-    out = w3.run_w3(base, subjects, trials_path=a.trials, prereg=a.prereg, stage="lib_w3") if subjects else None
+    # 方向由 2020–2021 年数据决定的（D-SO2-4）：sign_flip 的，与 sign_prior = 0 的（方向取 W2 窗口 IC 的符号）
+    data_dir = [n for n in res["survivors"]
+                if res["elimination"][n] == "sign_flip" or L.LIB_REGISTRY[n].sign_prior == 0]
+    out = w3.run_w3(base, subjects, trials_path=a.trials, prereg=a.prereg, stage="lib_w3",
+                    data_direction=data_dir) if subjects else None
     if out is not None:
         with open(os.path.join(od, "LIB_W3.md"), "w", encoding="utf-8") as fh:
             fh.write(w3.to_markdown(out))
