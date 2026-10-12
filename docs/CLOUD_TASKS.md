@@ -14,7 +14,7 @@
   - Zcode 在本机做静态扫描，列出了可能要处理的测试文件，见 `docs/C0_TARGET_LIST.md`。清单只作参考，以 Linux 上实际失败的测试为准。
   - 安全扫描测试会在仓库根目录生成 `reports/security/…`，跑完测试后这些文件在 git 里显示为未跟踪。修法二选一：改成写到 tmp_path，或者在 .gitignore 里加根锚定的 `/reports/`。
   - 验收：两条命令都是 0 failed、0 error，并且跑完以后 `git status` 是干净的。
-- [ ] **C0b 特征输入白名单**（Zcode 的一维数组审计发现）：base 里的 `dl_map`（未来退市日）和 `dividends`（未来除权事件）不随截断测试一起截断，特征如果读它们，未来信息查不出来。
+- [x] **C0b 特征输入白名单**（Zcode 的一维数组审计发现）：base 里的 `dl_map`（未来退市日）和 `dividends`（未来除权事件）不随截断测试一起截断，特征如果读它们，未来信息查不出来。
   - 在 `vinf/alpha/registry.py` 加允许输入的网格白名单。只放 point-in-time 的 T×N 网格，`dl_map`、`dividends` 等明确禁止。
   - `register` 时检查 `inputs`，`Feature.compute` 只把白名单里的键传给特征函数。
   - 补测试。
