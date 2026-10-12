@@ -24,6 +24,15 @@ from vinf.data import snapshot_export as X  # noqa: E402
 FAMILY = "synthetic_test"
 
 
+@pytest.fixture(scope="module", autouse=True)
+def clean_tree():
+    """导出要求工作区干净（D-D1-6）；这里把 git 状态固定成干净，拒绝导出的行为在 test_snapshot_export 里测。"""
+    mp = pytest.MonkeyPatch()
+    mp.setattr(X, "git_commit", lambda: ("0" * 40, False))
+    yield
+    mp.undo()
+
+
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
     base, truth = make_synth_base(T=320, N=70, seed=5)
