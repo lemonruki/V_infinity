@@ -9,7 +9,15 @@
 - codes：股票范围（窗口内有过成交的主板股票，含已退市），ts_code + board；
 - trade_cal：交易日历（只到 20231229）；
 - raw/<表名>：PITGrids 读的原始表，按 TABLE_SPECS 的日期规则过滤，只保留 PITGrids 用到的列；
-- MANIFEST.json：每个文件的 sha256、行数、字节数、各日期列的最小值和最大值，以及导出代码的 commit。
+- MANIFEST.json：每个文件的 sha256、行数、字节数、各日期列的最小值和最大值，导出代码的 commit，
+  以及 dropped_rows（按表登记的剔除规则各剔除了多少行）。
+
+剔除规则（DROP_RULES，用户 2026-10-12 裁定）：在查询阶段按表显式登记（表名、条件、理由），目前只有
+top10_holders 的 end_date > 20231229（本机实测 002439.SZ 20231228 公告、end_date=20240104 的 20 行）。
+validate_frame 的封存校验一字不改；没有登记规则的表出现越线日期，导出仍然整体失败。
+
+内存（Zcode 本机可用约 8GB）：原始表用游标按 CHUNK_ROWS 行一批读取、分片写出，base_grids 按 BASE_BLOCK_DAYS 个
+交易日一批展开，都不把整张表读进内存；写完的复核也是逐个分片读。
 
 封存硬约束（validate_frame / validate_dir；任何一条不满足就整体失败，临时目录整个删除，不留半成品）：
 1. 所有文件里所有日期列（列名以 date 结尾，或 trade_date / ann_date / end_date 等）的最大值 ≤ 20231229；
@@ -88,6 +96,22 @@ TABLE_SPECS = {
 }
 KEY_COLS = {"ts_code", "ann_date", "end_date", "trade_date", "f_ann_date", "in_date", "out_date",
             "float_date", "surv_date", "report_type"}
+
+CHUNK_ROWS = 500_000                 # 原始表每批读取的行数，也是每个分片文件的最大行数（控制内存峰值）
+BASE_BLOCK_DAYS = 60                 # base_grids 每批的交易日数
+
+# 按表登记的剔除规则（查询阶段执行；validate_frame 的封存校验不放宽）。没有登记的表出现越线日期，导出整体失败。
+# 每条：rule 规则名、column 列、above 剔除该列（非空且）大于此值的行、condition 条件、reason 理由。
+# 剔除的行数逐表记进 MANIFEST.dropped_rows。
+DROP_RULES = {
+    "top10_holders": {
+        "rule": "end_date_after_seal", "column": "end_date", "above": END,
+        "condition": f"end_date > {END}",
+        "reason": "报告期截止日越过封存线的行（本机实测 002439.SZ 于 20231228 公告、end_date=20240104 的 20 行，"
+                  "报告期晚于公告日，属数据源异常）。这类行在设计期内没有可用的报告期，剔除不影响 PIT 口径；"
+                  "validate_frame 不放宽，其他表出现越线日期仍整体失败（用户 2026-10-12 裁定）",
+    },
+}
 
 
 class SnapshotError(RuntimeError):
@@ -173,9 +197,8 @@ def _columns(con, table):
     return [r[1] for r in con.execute(f"PRAGMA table_info([{table}])")]
 
 
-def _select(con, table, cols, rule, family):
-    """按规则读一张原始表（只读需要的列）。缺表返回 None；缺列直接报错（与 PITGrids 一致）。"""
-    _guard(family)
+def _queries(con, table, cols, rule):
+    """按规则生成这张表的查询列表 [(sql, params, 后处理)]（只读需要的列）。缺表返回 None；缺列直接报错。"""
     have = _columns(con, table)
     if not have:
         return None
@@ -186,40 +209,91 @@ def _select(con, table, cols, rule, family):
     if miss:
         raise KeyError(f"{table} 缺少列 {miss}")
     sel = ", ".join(f"[{c}]" for c in use)
-    q = lambda where, params: pd.read_sql_query(f"SELECT {sel} FROM [{table}] WHERE {where}", con,  # noqa: E731
-                                                params=params)
+
+    def q(where, params, post=None):
+        return (f"SELECT {sel} FROM [{table}] WHERE {where}", tuple(params), post)
     if rule == "trade":
-        return q("trade_date>=? AND trade_date<=?", (START, END))
+        return use, [q("trade_date>=? AND trade_date<=?", (START, END))]
     if rule in ("ann", "ann_pre_keys"):
-        df = q("ann_date>=? AND ann_date<=?", (START, END))
+        out = []
         if rule == "ann_pre_keys":
             keys = [c for c in use if c in KEY_COLS]
-            pre = pd.read_sql_query(f"SELECT DISTINCT {', '.join(keys)} FROM [{table}] "
-                                    "WHERE ann_date>=? AND ann_date<?", con, params=(PRE_KEYS_FROM, START))
-            for c in use:
-                if c not in keys:
-                    pre[c] = None                 # 窗口前只导出键和日期，数值列置空
-            df = pd.concat([pre[use], df], ignore_index=True)
-        return df
+
+            def fill(df):                        # 窗口前只导出键和日期，数值列置空
+                for c in use:
+                    if c not in keys:
+                        df[c] = None
+                return df[use]
+            out.append((f"SELECT DISTINCT {', '.join(f'[{c}]' for c in keys)} FROM [{table}] "
+                        "WHERE ann_date>=? AND ann_date<?", (PRE_KEYS_FROM, START), fill))
+        out.append(q("ann_date>=? AND ann_date<=?", (START, END)))
+        return use, out
     if rule == "fin":
         has_f = "f_ann_date" in use
         ann = "COALESCE(NULLIF(f_ann_date,''), ann_date)" if has_f else "ann_date"
         extra = " AND (f_ann_date IS NULL OR f_ann_date='' OR f_ann_date<=?)" if has_f else ""
         params = (FIN_FLOOR, END, END) + ((END,) if has_f else ())
-        return q(f"{ann}>=? AND {ann}<=? AND ann_date<=?{extra}", params)
+        return use, [q(f"{ann}>=? AND {ann}<=? AND ann_date<=?{extra}", params)]
     if rule == "sw":
-        df = q("in_date<=?", (END,))
-        out = df["out_date"].astype("string").fillna("").str.strip()
-        df["out_date"] = out.where((out != "") & (out <= END), None)      # 窗口之后才退出 → 截至 END 仍在册
-        return df
+        def cut_out(df):                         # 窗口之后才退出 → 截至 END 仍在册
+            out = df["out_date"].astype("string").fillna("").str.strip()
+            df["out_date"] = out.where((out != "") & (out <= END), None).astype(object)
+            return df
+        return use, [q("in_date<=?", (END,), cut_out)]
     if rule == "float":
         lo = (pd.Timestamp(START) - pd.Timedelta(days=7)).strftime("%Y%m%d")
-        return q("float_date>=? AND float_date<=? AND ann_date<=?", (lo, END, END))
+        return use, [q("float_date>=? AND float_date<=? AND ann_date<=?", (lo, END, END))]
     if rule == "end":
-        return q("end_date>=? AND end_date<=?", (START, END))
+        return use, [q("end_date>=? AND end_date<=?", (START, END))]
     if rule == "surv":
-        return q("surv_date>=? AND surv_date<=?", (START, END))
+        return use, [q("surv_date>=? AND surv_date<=?", (START, END))]
     raise ValueError(rule)
+
+
+def iter_select(con, table, cols, rule, family, chunk_rows=CHUNK_ROWS):
+    """按规则分批读一张原始表：每批最多 chunk_rows 行（游标 fetchmany，不把整张表读进内存）。
+    返回 (列, 批次迭代器)；缺表返回 None。"""
+    _guard(family)
+    qs = _queries(con, table, cols, rule)
+    if qs is None:
+        return None
+    use, queries = qs
+
+    def gen():
+        for sql, params, post in queries:
+            cur = con.execute(sql, params)
+            names = [d[0] for d in cur.description]
+            try:
+                while True:
+                    rows = cur.fetchmany(chunk_rows)
+                    if not rows:
+                        break
+                    df = pd.DataFrame.from_records(rows, columns=names)
+                    yield post(df) if post else df
+            finally:
+                cur.close()
+    return use, gen()
+
+
+def _select(con, table, cols, rule, family, chunk_rows=CHUNK_ROWS):
+    """整表读（只用于小表和测试；内部仍按批取数）。"""
+    r = iter_select(con, table, cols, rule, family, chunk_rows)
+    if r is None:
+        return None
+    use, it = r
+    parts = list(it)
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=use)
+
+
+def apply_drop_rules(table, df):
+    """按表登记的剔除规则（DROP_RULES）。返回 (保留的行, 剔除的行数)；没有登记规则的表原样返回。"""
+    rule = DROP_RULES.get(table)
+    if rule is None or df.empty or rule["column"] not in df.columns:
+        return df, 0
+    v = df[rule["column"]].astype("string").fillna("").str.strip()
+    drop = ((v != "") & (v > rule["above"])).to_numpy(bool)
+    n = int(drop.sum())
+    return (df.loc[~drop].reset_index(drop=True) if n else df), n
 
 
 def float_base_pre(con, family, share_float):
@@ -259,7 +333,12 @@ def universe_mask(base):
     return (board == 2) & np.asarray(base["traded"], bool).any(axis=0)
 
 
-def base_frames(base):
+def _suffix(codes):
+    return np.array([c + (".SH" if c.startswith(("6", "9")) else ".SZ") for c in codes], dtype=object)
+
+
+def base_meta(base):
+    """base 的检查与小表（dividends、codes、trade_cal）；返回 (小表, 股票范围, 保留的列号)。"""
     dates = [str(d) for d in base["dates"]]
     if dates and dates[-1] > END:
         raise SnapshotError(f"base 的最后一个交易日 {dates[-1]} 晚于封存线 {END}")
@@ -269,48 +348,40 @@ def base_frames(base):
         raise SnapshotError(f"base 含未登记的键 {sorted(extra)}（新增网格要先登记导出口径）")
     keep = np.flatnonzero(universe_mask(base))
     codes = np.asarray(base["codes"]).astype(str)[keep]
-    T = len(dates)
-    cols = {}
-    for k in GRID_FLOAT:
-        cols[k] = np.asarray(base[k], float)[:, keep]
-    for k in GRID_BOOL:
-        cols[k] = np.asarray(base[k], bool)[:, keep]
-    for k in GRID_UINT8:
-        cols[k] = np.asarray(base[k], np.uint8)[:, keep]
-    any_val = np.zeros((T, len(keep)), bool)
-    for k, v in cols.items():
-        any_val |= np.isfinite(v) if v.dtype.kind == "f" else (v != 0)
-    tt, jj = np.nonzero(any_val)
-    suf = np.array([c + (".SH" if c.startswith(("6", "9")) else ".SZ") for c in codes], dtype=object)
-    g = pd.DataFrame({"trade_date": np.asarray(dates, dtype=object)[tt], "ts_code": suf[jj]})
-    for k, v in cols.items():
-        g[k] = v[tt, jj]
+    suf = _suffix(codes)
     kpos = {int(j): n for n, j in enumerate(keep)}
     div = [(suf[kpos[j]], dates[t], c, bo, co) for j, t, c, bo, co in base["dividends"] if int(j) in kpos]
-    frames = {"base_grids": g,
-              "dividends": pd.DataFrame(div, columns=["ts_code", "ex_date", "cash", "bo", "co"]),
+    frames = {"dividends": pd.DataFrame(div, columns=["ts_code", "ex_date", "cash", "bo", "co"]),
               "codes": pd.DataFrame({"ts_code": suf, "board": np.asarray(base["board"])[keep].astype(int)}),
               "trade_cal": pd.DataFrame({"cal_date": dates})}
-    return frames, [c for c in codes]
+    return frames, [c for c in codes], keep
 
 
-def raw_frames(con, family, universe, tables=None):
-    out, missing = {}, []
-    suf = set(c + (".SH" if c.startswith(("6", "9")) else ".SZ") for c in universe)
-    for t in (tables or TABLE_SPECS):
-        cols, rule = TABLE_SPECS[t]
-        df = _select(con, t, cols, rule, family)
-        if df is None:
-            missing.append(t)
-            continue
-        out[f"raw/{t}"] = df[df["ts_code"].astype(str).isin(suf)].reset_index(drop=True)
-    if "raw/daily_basic" in out and "raw/share_float" in out:
-        pre = float_base_pre(con, family, out["raw/share_float"])
-        if len(pre):
-            db = out["raw/daily_basic"]
-            pre = pre.reindex(columns=db.columns)            # 其他数值列置空
-            out["raw/daily_basic"] = pd.concat([pre, db], ignore_index=True)
-    return out, missing
+def base_grid_blocks(base, keep, block_days=BASE_BLOCK_DAYS):
+    """base 网格 → 长表（trade_date, ts_code, 各网格列），按 block_days 个交易日一批产出，只保留至少有一个
+    非默认值的格。不一次性展开整张长表（控制内存峰值）。"""
+    dates = np.asarray([str(d) for d in base["dates"]], dtype=object)
+    suf = _suffix(np.asarray(base["codes"]).astype(str)[keep])
+    kinds = [(k, float) for k in GRID_FLOAT] + [(k, bool) for k in GRID_BOOL] + [(k, np.uint8) for k in GRID_UINT8]
+    for a in range(0, len(dates), block_days):
+        b = min(a + block_days, len(dates))
+        cols = {k: np.asarray(base[k][a:b], dt)[:, keep] for k, dt in kinds}
+        any_val = np.zeros((b - a, len(keep)), bool)
+        for v in cols.values():
+            any_val |= np.isfinite(v) if v.dtype.kind == "f" else (v != 0)
+        tt, jj = np.nonzero(any_val)
+        g = pd.DataFrame({"trade_date": dates[a:b][tt], "ts_code": suf[jj]})
+        for k, v in cols.items():
+            g[k] = v[tt, jj]
+        yield g
+
+
+def base_frames(base):
+    """整表版本（小数据和测试用）：小表 + 完整的 base_grids。"""
+    frames, universe, keep = base_meta(base)
+    parts = list(base_grid_blocks(base, keep))
+    frames = {"base_grids": pd.concat(parts, ignore_index=True), **frames}
+    return frames, universe
 
 
 # ---------------- 写出 ----------------
@@ -351,6 +422,96 @@ def write_table(df, out_dir, name, max_bytes=MAX_FILE_BYTES):
         k += 1
 
 
+class PartWriter:
+    """分片写出一张表：攒够 chunk_rows 行就写一个分片（name.partNNN.parquet），单个文件超过 max_bytes 再对半拆；
+    整张表只有一个分片时改名为 name.parquet。每个分片写之前过 validate_frame，日期范围记在清单里。"""
+
+    def __init__(self, out_dir, name, universe, *, columns=None, chunk_rows=CHUNK_ROWS, max_bytes=MAX_FILE_BYTES):
+        self.out_dir, self.name, self.universe = out_dir, name, universe
+        self.columns, self.chunk_rows, self.max_bytes = columns, chunk_rows, max_bytes
+        self.buf, self.n_buf, self.files, self.k = [], 0, [], 0
+
+    def add(self, df):
+        if df is None or not len(df):
+            if self.columns is None and df is not None:
+                self.columns = list(df.columns)
+            return
+        if self.columns is None:
+            self.columns = list(df.columns)
+        self.buf.append(df)
+        self.n_buf += len(df)
+        while self.n_buf >= self.chunk_rows:
+            self._flush(self.chunk_rows)
+
+    def _flush(self, n):
+        df = pd.concat(self.buf, ignore_index=True) if len(self.buf) > 1 else self.buf[0]
+        head, rest = df.iloc[:n].reset_index(drop=True), df.iloc[n:].reset_index(drop=True)
+        self.buf, self.n_buf = ([rest] if len(rest) else []), len(rest)
+        self._write(head)
+
+    def _write(self, df):
+        rel = f"{self.name}.part{self.k:03d}.parquet"
+        path = os.path.join(self.out_dir, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        ranges = validate_frame(self.name, df, self.universe)
+        size = _write_parquet(df, path)
+        if size > self.max_bytes and len(df) > 1:
+            os.remove(path)
+            h = len(df) // 2
+            self._write(df.iloc[:h].reset_index(drop=True))
+            self._write(df.iloc[h:].reset_index(drop=True))
+            return
+        self.k += 1
+        self.files.append({"path": rel, "table": self.name, "rows": int(len(df)), "bytes": size,
+                           "sha256": _sha256(path), "date_ranges": ranges})
+
+    def close(self):
+        if self.n_buf:
+            self._flush(self.n_buf)
+        if not self.files:                                   # 空表也写一个文件（保留列）
+            self._write(pd.DataFrame(columns=self.columns or []))
+        if len(self.files) == 1:
+            f = self.files[0]
+            rel = f"{self.name}.parquet"
+            os.replace(os.path.join(self.out_dir, f["path"]), os.path.join(self.out_dir, rel))
+            f["path"] = rel
+        return self.files
+
+
+def _write_raw(con, family, tmp, universe, tables, chunk_rows, max_bytes):
+    """原始表逐张、逐批读取 → 股票范围过滤 → 登记的剔除规则 → 封存校验 → 分片写出。
+    返回 (清单文件条目, 缺表, 剔除记录)。"""
+    files, missing, dropped = [], [], {}
+    suf = set(_suffix(universe))
+    for t in (tables or TABLE_SPECS):
+        cols, rule = TABLE_SPECS[t]
+        r = iter_select(con, t, cols, rule, family, chunk_rows)
+        if r is None:
+            missing.append(t)
+            continue
+        use, it = r
+        w = PartWriter(tmp, f"raw/{t}", universe, columns=use, chunk_rows=chunk_rows, max_bytes=max_bytes)
+        n_drop = 0
+        for df in it:
+            df = df[df["ts_code"].astype(str).isin(suf)].reset_index(drop=True)
+            df, n = apply_drop_rules(t, df)
+            n_drop += n
+            w.add(df)
+        if t == "daily_basic":                               # D-R1b-8：窗口前公告的解禁所需的 float_share
+            sf = _select(con, "share_float", *TABLE_SPECS["share_float"], family, chunk_rows) \
+                if "share_float" in (tables or TABLE_SPECS) else None
+            if sf is not None:
+                sf = sf[sf["ts_code"].astype(str).isin(suf)]
+                pre = float_base_pre(con, family, sf)
+                if len(pre):
+                    w.add(pre.reindex(columns=use))           # 其他数值列置空
+        files += w.close()
+        if t in DROP_RULES:
+            d = DROP_RULES[t]
+            dropped[t] = {"rule": d["rule"], "condition": d["condition"], "reason": d["reason"], "rows": n_drop}
+    return files, missing, dropped
+
+
 def git_commit():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     try:
@@ -374,8 +535,9 @@ def validate_dir(out_dir, manifest):
 
 
 def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=MAX_FILE_BYTES,
-           pilot_bytes=PILOT_BYTES, tables=None):
-    """导出快照到 out_dir（不能已存在）。先在 out_dir.partial 里写，全部校验通过后改名；任何失败都删掉临时目录。"""
+           pilot_bytes=PILOT_BYTES, tables=None, chunk_rows=CHUNK_ROWS, block_days=BASE_BLOCK_DAYS):
+    """导出快照到 out_dir（不能已存在）。先在 out_dir.partial 里写，全部校验通过后改名；任何失败都删掉临时目录。
+    内存：原始表按 chunk_rows 行一批读取、分片写出；base_grids 按 block_days 个交易日一批展开，都不整表进内存。"""
     from vinf.timeutil import now_cn                 # 统一的北京时间时钟（禁裸 datetime.now）
     if not family:
         raise ValueError("export 需要显式传 family（S10）")
@@ -391,35 +553,39 @@ def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=M
     try:
         _guard(family)
         base = (loader or default_loader)(con, family)
-        frames, universe = base_frames(base)
-        missing = []
-        if pilot:
-            g = frames["base_grids"].sort_values(["trade_date", "ts_code"], kind="stable")
-            probe = g.head(min(len(g), 200_000))
-            os.makedirs(tmp, exist_ok=True)
+        small, universe, keep = base_meta(base)
+        os.makedirs(tmp, exist_ok=True)
+        files, missing, dropped = [], [], {}
+        blocks = base_grid_blocks(base, keep, block_days)
+        if pilot:                                    # 只要开头约 pilot_bytes 的 base_grids
+            first = next(blocks, pd.DataFrame())
+            probe = first.head(200_000)
             bpr = _write_parquet(probe, os.path.join(tmp, "_probe.parquet")) / max(len(probe), 1)
             os.remove(os.path.join(tmp, "_probe.parquet"))
-            frames = {"base_grids": g.head(int(pilot_bytes / max(bpr, 1e-9)))}
+            want, got, parts = int(pilot_bytes / max(bpr, 1e-9)), 0, []
+            for g in (first, *blocks):
+                parts.append(g.head(want - got))
+                got += len(parts[-1])
+                if got >= want:
+                    break
+            w = PartWriter(tmp, "base_grids", universe, chunk_rows=10 ** 12, max_bytes=max_bytes)
+            w.add(pd.concat(parts, ignore_index=True))
+            files += w.close()
         else:
-            raw, missing = raw_frames(con, family, universe, tables)
-            frames.update(raw)
-        for name, df in frames.items():                     # 写之前先查一遍
-            validate_frame(name, df, universe)
-        os.makedirs(tmp, exist_ok=True)
-        files = []
-        for name, df in frames.items():
-            for rel in write_table(df, tmp, name, max_bytes=max_bytes):
-                p = os.path.join(tmp, rel)
-                part = pd.read_parquet(p)
-                files.append({"path": rel, "table": name, "rows": int(len(part)),
-                              "bytes": os.path.getsize(p), "sha256": _sha256(p),
-                              "date_ranges": validate_frame(name, part, universe)})
+            w = PartWriter(tmp, "base_grids", universe, chunk_rows=chunk_rows, max_bytes=max_bytes)
+            for g in blocks:
+                w.add(g)
+            files += w.close()
+            for name, df in small.items():
+                files += _write_small(tmp, name, df, universe, max_bytes)
+            raw_files, missing, dropped = _write_raw(con, family, tmp, universe, tables, chunk_rows, max_bytes)
+            files += raw_files
         manifest = {"kind": "V_infinity research snapshot", "family": family, "start": START, "end": END,
                     "fin_floor": FIN_FLOOR, "pilot": bool(pilot), "commit": commit, "dirty": dirty,
                     "created_at": now_cn().strftime("%Y-%m-%d %H:%M:%S"),
-                    "n_dates": int(len(frames.get("trade_cal", pd.DataFrame()))) or None,
-                    "universe": universe, "missing_tables": missing,
-                    "max_file_bytes": max_bytes, "files": files}
+                    "n_dates": None if pilot else int(len(small["trade_cal"])) or None,
+                    "universe": universe, "missing_tables": missing, "dropped_rows": dropped,
+                    "chunk_rows": chunk_rows, "max_file_bytes": max_bytes, "files": files}
         with open(os.path.join(tmp, "MANIFEST.json"), "w", encoding="utf-8") as fh:
             json.dump(manifest, fh, ensure_ascii=False, indent=1)
         validate_dir(tmp, manifest)
@@ -428,6 +594,12 @@ def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=M
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
+
+
+def _write_small(tmp, name, df, universe, max_bytes):
+    w = PartWriter(tmp, name, universe, columns=list(df.columns), chunk_rows=10 ** 12, max_bytes=max_bytes)
+    w.add(df)
+    return w.close()
 
 
 def manifest_date_max(manifest):

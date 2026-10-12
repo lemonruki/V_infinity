@@ -284,3 +284,132 @@ def test_cli_pilot(world, tmp_path, capsys):
     finally:
         con.close()
     assert "pilot" in capsys.readouterr().out and (tmp_path / "cli" / "MANIFEST.json").exists()
+
+
+# ---------- 按表登记的剔除规则（top10_holders 报告期越线）与分批导出 ----------
+
+def _in_code(b, k=0):
+    j = int(np.flatnonzero((b["board"] == 2) & b["traded"].any(axis=0))[k])
+    c = str(b["codes"][j])
+    return c + (".SH" if c.startswith(("6", "9")) else ".SZ")
+
+
+def _table(out, m, name):
+    parts = [pd.read_parquet(out / f["path"]) for f in m["files"] if f["table"] == name]
+    return pd.concat(parts, ignore_index=True)
+
+
+def test_drop_rules_are_explicit_and_documented():
+    assert set(X.DROP_RULES) == {"top10_holders"}                      # 只有登记过的表才有剔除规则
+    for t, r in X.DROP_RULES.items():
+        assert t in X.TABLE_SPECS and r["column"] in X.TABLE_SPECS[t][0]
+        assert r["rule"] and r["condition"] and len(r["reason"]) > 20 and r["above"] == X.END
+
+
+def test_top10_rows_with_end_date_after_seal_are_dropped_and_counted(world, tmp_path):
+    """本机实测：002439.SZ 于 20231228 公告、end_date=20240104。这种行在查询阶段按登记的规则剔除，行数记进清单；
+    validate_frame 本身不放宽（越线的行直接交给它仍然报错）。"""
+    b = world[0]
+    code = _in_code(b)
+    late = [("INSERT INTO top10_holders (ts_code, ann_date, end_date, holder_name, hold_amount, hold_ratio) "
+             "VALUES (?,?,?,?,?,?)", (code, "20201228", "20240104", f"H{i}", 1.0, 0.5)) for i in range(3)]
+    late.append(("INSERT INTO top10_holders (ts_code, ann_date, end_date, holder_name, hold_amount, hold_ratio) "
+                 "VALUES (?,?,?,?,?,?)", ("999999.SZ", "20201228", "20240104", "X", 1.0, 0.5)))   # 股票范围外
+    out = tmp_path / "t10"
+    m = _export(world, out, extra=late)
+    t10 = _table(out, m, "raw/top10_holders")
+    assert not (t10["end_date"] > X.END).any() and len(t10)
+    d = m["dropped_rows"]
+    assert d == {"top10_holders": {"rule": "end_date_after_seal", "condition": f"end_date > {X.END}",
+                                   "reason": X.DROP_RULES["top10_holders"]["reason"], "rows": 3}}
+    assert X.manifest_date_max(m) <= X.END
+    with pytest.raises(X.SnapshotError, match="top10_holders.end_date"):
+        X.validate_frame("raw/top10_holders", pd.DataFrame({"ts_code": [code], "ann_date": ["20231228"],
+                                                            "end_date": ["20240104"], "hold_ratio": [1.0]}))
+    m0 = _export(world, tmp_path / "t10_clean")
+    assert m0["dropped_rows"]["top10_holders"]["rows"] == 0                # 规则照样登记进清单，没有剔除就是 0
+
+
+@pytest.mark.parametrize("table,sql,params", [
+    ("forecast", "INSERT INTO forecast (ts_code, ann_date, end_date, type, p_change_min, p_change_max) "
+                 "VALUES (?,?,?,?,?,?)", ("{c}", "20231228", "20240104", "预增", 10, 20)),
+    ("express", "INSERT INTO express (ts_code, ann_date, end_date, yoy_net_profit) VALUES (?,?,?,?)",
+     ("{c}", "20231228", "20240331", 5.0)),
+    ("stk_holdernumber", "INSERT INTO stk_holdernumber (ts_code, ann_date, end_date, holder_num) VALUES (?,?,?,?)",
+     ("{c}", "20231228", "20240104", 1000)),
+])
+def test_unregistered_table_with_late_date_still_fails_whole_export(world, tmp_path, table, sql, params):
+    """没有登记剔除规则的表出现越线日期：整体失败，不留任何目录（与 top10 的同一种越线行对照）。"""
+    code = _in_code(world[0])
+    out = tmp_path / f"bad_{table}"
+    with pytest.raises(X.SnapshotError, match=f"{table}.end_date"):
+        _export(world, out, extra=[(sql, tuple(code if p == "{c}" else p for p in params))])
+    assert not out.exists() and not os.path.exists(str(out) + ".partial")
+
+
+def test_chunked_export_equals_whole_table_export(world, tmp_path):
+    """分批读取、分片写出（小批量）与整批的结果逐表相同；大表确实分了片，每片不超过批量。"""
+    big = _export(world, tmp_path / "big", chunk_rows=10 ** 9, block_days=10 ** 6)
+    small = _export(world, tmp_path / "small", chunk_rows=700, block_days=7)
+    names = sorted({f["table"] for f in big["files"]})
+    assert names == sorted({f["table"] for f in small["files"]})
+    for n in names:
+        a = _table(tmp_path / "big", big, n)
+        c = _table(tmp_path / "small", small, n)
+        key = list(a.columns)
+        a = a.astype(str).sort_values(key).reset_index(drop=True)
+        c = c.astype(str).sort_values(key).reset_index(drop=True)
+        pd.testing.assert_frame_equal(a, c, check_dtype=False, obj=n)
+    for n in ("base_grids", "raw/daily", "raw/moneyflow"):
+        parts = [f for f in small["files"] if f["table"] == n]
+        assert len(parts) > 1 and all(f["rows"] <= 700 for f in parts), n
+    assert big["dropped_rows"] == small["dropped_rows"]
+
+
+class _CurSpy:
+    def __init__(self, cur, log):
+        self.cur, self.log = cur, log
+
+    def fetchmany(self, n):
+        self.log.append(("fetchmany", n))
+        return self.cur.fetchmany(n)
+
+    def fetchall(self):
+        self.log.append(("fetchall", None))
+        return self.cur.fetchall()
+
+    def __getattr__(self, k):
+        return getattr(self.cur, k)
+
+    def __iter__(self):
+        return iter(self.cur)
+
+
+class _ConSpy:
+    def __init__(self, con, log):
+        self.con, self.log = con, log
+
+    def execute(self, sql, params=()):
+        self.log.append(("sql", sql))
+        return _CurSpy(self.con.execute(sql, params), self.log)
+
+    def __getattr__(self, k):
+        return getattr(self.con, k)
+
+
+def test_raw_tables_are_never_read_whole(world, tmp_path, monkeypatch):
+    """内存：原始表只用游标 fetchmany 按批读取（每批 ≤ chunk_rows），不调用 fetchall，也不用 pd.read_sql_query 整表读。"""
+    b, tables = world
+    con = _con(tables)
+    log = []
+
+    def boom(*a, **k):
+        raise AssertionError("不应整表读取（pd.read_sql_query）")
+    monkeypatch.setattr(pd, "read_sql_query", boom)
+    try:
+        X.export(_ConSpy(con, log), str(tmp_path / "spy"), loader=lambda c, f: b, chunk_rows=500)
+    finally:
+        con.close()
+    sizes = [n for k, n in log if k == "fetchmany"]
+    assert sizes and max(sizes) <= 500
+    assert not [k for k, _ in log if k == "fetchall"]
