@@ -548,6 +548,17 @@ class PITGrids:
             out["daily_hl__info"] = g["__info"]
         return out
 
+    def pre_close(self, *, return_info=False):
+        """R2（D-R2-5 裁定）：daily.pre_close，交易所给的除权后前收盘价（元）。第 t 行是 trade_date = t 的值。
+        只在执行日（决策日的下一个交易日）开盘时和 raw_open 一起用（竞价跳过），与 limit_up_open 同属执行时点的
+        信息，不是 t 日收盘的决策输入，不进 ALLOWED_INPUTS。缺列直接报错。"""
+        self._need("daily", ("ts_code", "trade_date", "pre_close"))
+        g = self._daily_grids("daily", ("pre_close",), {"SH": 0, "SZ": 0}, return_info)
+        out = {"pre_close": g["pre_close"]}
+        if return_info:
+            out["pre_close__info"] = g["__info"]
+        return out
+
     def holder_number(self, *, return_info=False):
         """E2：股东户数。holder_num_chg = 本期户数 / 上一期户数 − 1，上一期必须在本期公告时已公告
         （与 top10_ratio_chg 同一套 _change_vs_known_previous）；公告日的下一个交易日起可用，向后延续；

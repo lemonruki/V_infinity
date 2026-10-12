@@ -39,7 +39,8 @@ def add_pit_grids(base, con, family, skip_tables=()):
              (("share_float", "daily_basic"), g.unlock_ahead),
              (("daily",), g.daily_hl), (("stk_holdernumber",), g.holder_number), (("top_inst",), g.lhb),  # R1c
              (("stk_surv",), g.survey), (("repurchase",), g.repurchase),
-             (("block_trade", "daily"), g.block_trade), (("cyq_perf",), g.cyq))         # R1c2（E11–E14）
+             (("block_trade", "daily"), g.block_trade), (("cyq_perf",), g.cyq),         # R1c2（E11–E14）
+             (("daily",), g.pre_close))                                                # R2 竞价跳过（D-R2-5）
     skipped = []
     for tables, fn in parts:
         miss = set(tables) & set(skip_tables)
