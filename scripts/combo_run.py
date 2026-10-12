@@ -34,6 +34,8 @@ def main(argv=None, loader=None):
     ap.add_argument("--w3", required=True)
     ap.add_argument("--lib-w3", required=True)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--resume", default=None,
+                    help="中断前写出的 combo_progress.jsonl：其中的配置已复算核对，沿用、不重算（D-SO2-6 第 3 条）")
     a = ap.parse_args(argv)
     import lightgbm  # noqa: F401  没装直接报错（开工令：不降级）
     from vinf.alpha import combo, longrun, regime, w3
@@ -61,8 +63,17 @@ def main(argv=None, loader=None):
     od = a.out or os.path.join(ROOT, "out", "combo_" + time.strftime("%Y%m%d_%H%M%S"))
     os.makedirs(od, exist_ok=True)
     # D-SO2-5：每个配置算完立即追加写入 combo_progress.jsonl；建好张量后释放特征网格
+    resume = {}
+    if a.resume:
+        with open(a.resume, encoding="utf-8") as fh:
+            for ln in fh:
+                if ln.strip():
+                    x = json.loads(ln)
+                    resume[x["cid"]] = x
+        print(f"[combo] 沿用中断前已复算核对的 {len(resume)} 个配置（不重算）", flush=True)
     res = combo.run_combo(base, feats, cats, trials_path=a.trials, regime_labels=labels, prereg=a.prereg,
-                          progress_path=os.path.join(od, "combo_progress.jsonl"), release_feats=True)
+                          progress_path=os.path.join(od, "combo_progress.jsonl"), release_feats=True,
+                          resume=resume)
     combo.save(res, od)
     print(f"[combo] {res['n_configs']} 个配置；PBO {res['pbo']['pbo']}；最优 {res['best']}；候选 {res['candidates']}；"
           f"{time.time() - t0:.0f}s → {od}", flush=True)

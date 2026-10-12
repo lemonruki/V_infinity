@@ -263,8 +263,18 @@ def _stack_design(Xm, Y, U, rows, design):
     return np.vstack(xs), np.concatenate(ys)
 
 
-def _fit_predict(cfg, Xm, Y, U, rows, test_rows, st=None):
-    """在 rows 上训练，给 test_rows 打分。返回 {t: (股票掩码, 分数)}。st 给了（状态作为输入）就按行构建交互项。"""
+def _n_nonzero(mdl, K):
+    """模型的非零系数个数（D-SO2-6 诊断）：线性模型 = |w| > 0 的个数；LightGBM = 被用来分裂过的特征个数。"""
+    if hasattr(mdl, "w"):
+        return int(np.count_nonzero(np.asarray(mdl.w)))
+    if hasattr(mdl, "m"):
+        return int(np.count_nonzero(mdl.m.feature_importance(importance_type="split")))
+    return K
+
+
+def _fit_predict(cfg, Xm, Y, U, rows, test_rows, st=None, diag=None):
+    """在 rows 上训练，给 test_rows 打分。返回 {t: (股票掩码, 分数)}。st 给了（状态作为输入）就按行构建交互项。
+    diag：给了就追加本窗口的非零系数个数（D-SO2-6 诊断，不影响计算）。"""
     design = (lambda x, t: _row_design(x, cfg, int(st[t]))) if st is not None else (lambda x, t: x)
     out = {}
     if cfg.method in ("ew", "hier_ew"):
@@ -275,6 +285,8 @@ def _fit_predict(cfg, Xm, Y, U, rows, test_rows, st=None):
         return out
     if cfg.method == "icw":
         w, _ = _ic_weights(Xm, Y, U, rows)
+        if diag is not None:
+            diag.append(int(np.count_nonzero(w)))
         for t in test_rows:
             m = U[t]
             if m.any():
@@ -288,6 +300,8 @@ def _fit_predict(cfg, Xm, Y, U, rows, test_rows, st=None):
     else:
         kind = "ridge" if cfg.method in ("ridge", "hier_ridge") else cfg.method
         mdl = Linear(kind, cfg.strength).fit(Xt, yt)
+    if diag is not None:
+        diag.append(_n_nonzero(mdl, Xt.shape[1]))
     for t in test_rows:
         m = U[t]
         if m.any():
@@ -295,7 +309,7 @@ def _fit_predict(cfg, Xm, Y, U, rows, test_rows, st=None):
     return out
 
 
-def score_config(cfg, X, cats, Y, U, dates, st=None, materialize=False):
+def score_config(cfg, X, cats, Y, U, dates, st=None, materialize=False, diag=None):
     """一个配置在测试段的分数网格 (T, N)。materialize=True 走旧路径（先建整张设计张量，只用于等价性测试）。"""
     d = E.norm_dates(dates)
     T, N, _ = X.shape
@@ -317,16 +331,16 @@ def score_config(cfg, X, cats, Y, U, dates, st=None, materialize=False):
         rows = _rows(tr_end, step, d)
         test_rows = list(range(s, e))
         if cfg.regime == "split" and cfg.method not in ("ew", "hier_ew"):
-            pooled = _fit_predict(cfg, Xm, Yh, U, rows, test_rows)
+            pooled = _fit_predict(cfg, Xm, Yh, U, rows, test_rows, diag=diag)
             for k in range(len(STATES)):
                 rk = [t for t in rows if st[t] == k]
                 tk = [t for t in test_rows if st[t] == k]
-                part = _fit_predict(cfg, Xm, Yh, U, rk, tk) if tk else {}
+                part = _fit_predict(cfg, Xm, Yh, U, rk, tk, diag=diag) if tk else {}
                 for t in tk:                                # 该状态训练样本不足 → 用合并训练的模型
                     pooled[t] = part.get(t, pooled.get(t))
             res = pooled
         else:
-            res = _fit_predict(cfg, Xm, Yh, U, rows, test_rows, st=row_st)
+            res = _fit_predict(cfg, Xm, Yh, U, rows, test_rows, st=row_st, diag=diag)
         for t, v in res.items():
             if v is not None:
                 score[t, v[0]] = v[1]
@@ -345,7 +359,8 @@ def _ic_series(score, fwd, U, method):
         a, b = score[t, m], fwd[t, m]
         if method == "spearman":
             a, b = pd.Series(a).rank().to_numpy(), pd.Series(b).rank().to_numpy()
-        out[t] = np.corrcoef(a, b)[0, 1]
+        with np.errstate(invalid="ignore", divide="ignore"):       # 近似常数的截面：corrcoef 给 NaN（不改任何取值）
+            out[t] = np.corrcoef(a, b)[0, 1]
     return out
 
 
@@ -464,10 +479,30 @@ def default_portfolio(base):
 
 
 RECHECK_TOL = 1e-9
+CONST_DAY_SHARE = 0.99
+CONST_NOTE = "系数全为 0，分数为常数，无信息量"
 
 
-def ledger_rank_ic(path, fam):
-    """台账里本阶段已登记（source = research）的配置 → 登记的 rank IC 均值（按登记顺序）。"""
+def constant_diag(cfg, score, U, nonzero):
+    """D-SO2-6 的机械标准：训练窗口内全部系数都是 0（每个窗口的非零系数个数都为 0），或测试期内超过 99% 的交易日
+    分数横截面标准差为 0。返回诊断 dict（只是诊断信息，不算试验）。ew / hier_ew 没有训练出的系数，nonzero 为空。"""
+    days = zero = 0
+    for t in range(score.shape[0]):
+        x = score[t][U[t] & np.isfinite(score[t])]
+        if len(x) < 2:
+            continue
+        days += 1
+        zero += int(np.std(x) == 0)
+    share = zero / days if days else np.nan
+    all_zero = bool(nonzero) and all(n == 0 for n in nonzero)
+    flag = all_zero or (days > 0 and share > CONST_DAY_SHARE)
+    return {"nonzero_coef_per_window": list(nonzero), "nonzero_min": min(nonzero) if nonzero else None,
+            "nonzero_max": max(nonzero) if nonzero else None, "zero_std_day_share": share,
+            "constant_score": bool(flag), "note": CONST_NOTE if flag else ""}
+
+
+def ledger_rank_ic(path, fam, key="rank_ic_mean"):
+    """台账里本阶段已登记（source = research）的配置 → 登记的指标（默认 rank IC 均值，按登记顺序）。"""
     out = {}
     if not os.path.exists(path):
         return out
@@ -477,31 +512,38 @@ def ledger_rank_ic(path, fam):
                 continue
             r = json.loads(ln)
             if r.get("params", {}).get("family") == fam and r.get("source", "research") == "research":
-                out[r["factor"]] = r["metrics"].get("rank_ic_mean")
+                v = r["metrics"].get(key)
+                out[r["factor"]] = np.nan if v is None else float(v)
     return out
 
 
-def _mark_recheck(path, fam, cid, logged, got):
+def _mark_recheck(path, fam, cid, logged, got, by_sharpe=None):
     """D-SO2-5：复算核对通过后，在台账末尾追加一条标记行（source = recheck，n_configs = 0，不计试验；原记录不改）。"""
     from vinf.timeutil import now_cn
     rec = {"ts": now_cn().strftime("%F %T"), "study": "combo_recheck", "factor": cid,
            "params": {"family": fam, "n_configs": 0}, "range": [FIRST_TEST, LAST_TEST],
-           "metrics": {"rank_ic_mean_logged": logged, "rank_ic_mean_recomputed": got, "abs_diff": abs(got - logged)},
+           "metrics": {"value_logged": logged, "value_recomputed": got, "abs_diff": abs(got - logged),
+                       "compared": "rank_ic_mean" if not by_sharpe else "ls_sharpe_ann（rank IC 两边都是 NaN，D-SO2-6）"},
            "note": "已复算、结果一致（D-SO2-5）", "source": "recheck", "for_tuning": False}
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
 def run_combo(base, feats, cats, *, trials_path, regime_labels=None, configs=None, run_portfolio="default",
-              prereg=None, start_order=longrun.START_ORDER, progress_path=None, release_feats=False):
+              prereg=None, start_order=longrun.START_ORDER, progress_path=None, release_feats=False,
+              resume=None):
     """feats：{名字: 带方向的特征网格（方向已乘好）}；cats：{名字: 类别}。configs 默认 = grid()。
     先核对本阶段上限，再逐个配置训练、打分、评估，各登记 1 次试验；最后 PBO（CSCV）与 DSR。
     D-SO2-5：台账里已登记过的配置（中断前算完的）复算、核对 rank IC 与登记值差异 < RECHECK_TOL，不另计试验，通过后追加
     “已复算、结果一致”标记行；对不上直接报错停下。progress_path：每个配置算完立即追加一行结果（中断也不丢已完成的配置）。
-    release_feats=True：建好张量后清空 feats（省内存；调用方不能再用这个 dict）。"""
+    release_feats=True：建好张量后清空 feats（省内存；调用方不能再用这个 dict）。
+    D-SO2-6：核对时台账值与复算值都是 NaN、且复算的逐日多空 Sharpe 与台账差异 < 1e-9，也算一致；每个配置输出非零系数个数与
+    分数恒定的机械判定（constant_diag）。resume：{cid: 已保存的结果}（中断前已复算核对并写出的配置），直接沿用、不重算。"""
     configs = grid() if configs is None else configs
     fam = longrun.family("combo")
     logged = ledger_rank_ic(trials_path, fam)
+    logged_sr = ledger_rank_ic(trials_path, fam, key="ls_sharpe_ann")
+    resume = resume or {}
     done = [c.cid for c in configs if c.cid in logged]
     if done != [c.cid for c in configs[:len(done)]] or set(logged) - set(done):
         raise RuntimeError("台账里已登记的组合配置不是网格的前缀（顺序或内容不一致）：停下报告")
@@ -524,15 +566,38 @@ def run_combo(base, feats, cats, *, trials_path, regime_labels=None, configs=Non
     res = {"family": fam, "start_order": start_order, "auth": longrun.AUTH, "prereg": prereg,
            "used_before": used_before, "features": names, "n_configs": len(configs), "configs": {},
            "cost_model": costs, "rechecked": [], "registered": []}
+    res["resumed"] = []
     for cfg in configs:
-        score = score_config(cfg, X, cat_list, Y, U, base["dates"], st)
+        if cfg.cid in resume:                                  # D-SO2-6 第 3 条：前 35 个已核对、已标记，沿用
+            r = dict(resume[cfg.cid])
+            r["_ls"] = np.array([np.nan if v is None else v for v in r["_ls"]], float)
+            dg = dict(r.get("diag") or {"constant_score": False, "note": "", "nonzero_coef_per_window": None})
+            dg["resumed_without_recompute"] = True
+            r["diag"] = dg
+            res["configs"][cfg.cid] = r
+            res["resumed"].append(cfg.cid)
+            continue
+        nonzero = []
+        score = score_config(cfg, X, cat_list, Y, U, base["dates"], st, diag=nonzero)
         r = evaluate_config(cfg, score, base, U, fwd, fwd1, st, rp)
         r["config"] = cfg.as_dict()
+        r["diag"] = constant_diag(cfg, score, U, nonzero)
         if cfg.cid in logged:
             lv, got = logged[cfg.cid], r["rank_ic_mean"]
-            if lv is None or got is None or not np.isfinite(got) or abs(got - lv) >= RECHECK_TOL:
+            lv_nan = lv is None or not np.isfinite(lv)
+            got_nan = got is None or not np.isfinite(got)
+            if lv_nan and got_nan:                              # D-SO2-6 第 1 条：两边都是 NaN → 看逐日多空 Sharpe
+                ls_l, ls_g = logged_sr.get(cfg.cid), r["ls_sharpe_ann"]
+                ok = ls_l is not None and ls_g is not None and np.isfinite(ls_l) and np.isfinite(ls_g) \
+                    and abs(ls_g - ls_l) < RECHECK_TOL
+                if not ok:
+                    raise RuntimeError(f"复算不一致：{cfg.cid} rank IC 两边都是 NaN，但逐日多空 Sharpe 台账 = {ls_l}，"
+                                       f"复算 = {ls_g}（D-SO2-6：停下报告）")
+                _mark_recheck(trials_path, fam, cfg.cid, ls_l, ls_g, by_sharpe=True)
+            elif lv_nan or got_nan or abs(got - lv) >= RECHECK_TOL:
                 raise RuntimeError(f"复算不一致：{cfg.cid} 台账 rank IC = {lv}，复算 = {got}（D-SO2-5：停下报告）")
-            _mark_recheck(trials_path, fam, cfg.cid, lv, got)
+            else:
+                _mark_recheck(trials_path, fam, cfg.cid, lv, got)
             res["rechecked"].append(cfg.cid)
         else:
             trials.register("combo", fam, cfg.cid, {**cfg.as_dict(), "prereg": prereg}, FIRST_TEST, LAST_TEST,
@@ -572,6 +637,8 @@ def finalize(res, trials_path):
     res["dsr_n"], res["var_sr_trials"] = n_total, var_sr
 
     def key(c):
+        if (res["configs"][c].get("diag") or {}).get("constant_score"):
+            return -np.inf                                   # D-SO2-6：分数恒定的配置计入 PBO，但不能当候选（机械标准）
         p = res["configs"][c].get("portfolio") or {}
         v = p.get("sharpe")
         return v if v is not None and np.isfinite(v) else -np.inf
@@ -596,6 +663,7 @@ def finalize(res, trials_path):
         if len(cands) == 3:
             break
     res["candidates"] = cands
+    res["constant_configs"] = [c for c in cids if (res["configs"][c].get("diag") or {}).get("constant_score")]
     for c in cids:
         res["configs"][c].pop("_ls", None)
     return res
@@ -618,8 +686,12 @@ def to_markdown(res):
          + "。逐日多空（前后各 10%）是不计成本的毛收益。",
          "- 市值暴露（描述性）：持仓平均市值分位 = 测试段每天持仓股票 log 总市值的池内百分位的平均（0.5 = 中性）；"
          "市值中性 rank IC = 分数逐日对 log 总市值回归取残差后的 rank IC。", "",
-         "| 配置 | IC | rank IC | rank IC t | 市值中性 rank IC | 多空年化 | 多空 Sharpe | Top-K 年化 | 最大回撤 | 换手 | 持仓市值分位 | 容量（万元） |",
-         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+         "- 分数恒定（D-SO2-6 机械标准：训练窗口内全部系数为 0，或测试期 > 99% 的交易日分数截面标准差为 0）的配置标注“"
+         + CONST_NOTE + "”：计入 PBO，不能当最优配置或候选。非零系数个数是各训练窗口的最小–最大（诊断信息，不算试验）；"
+         "“沿用”= 中断前已复算核对的配置，按裁定不重算，没有这项诊断。"
+         + (f"本次分数恒定的配置：{', '.join(res.get('constant_configs') or []) or '无'}。" if "constant_configs" in res else ""), "",
+         "| 配置 | IC | rank IC | rank IC t | 市值中性 rank IC | 多空年化 | 多空 Sharpe | Top-K 年化 | 最大回撤 | 换手 | 持仓市值分位 | 容量（万元） | 非零系数 | 分数恒定 |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for c, r in res["configs"].items():
         p = r.get("portfolio") or {}
         cap = r.get("capacity_yuan")
@@ -627,7 +699,8 @@ def to_markdown(res):
                  f"{f(r.get('rank_ic_size_neutral'))} | {f(r['ls_ann_mean'], 3)} | "
                  f"{f(r['ls_sharpe_ann'], 2)} | {f(p.get('ann_return'), 3)} | {f(p.get('max_dd'), 3)} | "
                  f"{f(p.get('turnover'), 2)} | {f(p.get('size_pctl_mean'), 3)} | "
-                 f"{f(cap / 1e4 if cap is not None and np.isfinite(cap) else np.nan, 0)} |")
+                 f"{f(cap / 1e4 if cap is not None and np.isfinite(cap) else np.nan, 0)} | {_nz(r)} | "
+                 f"{(r.get('diag') or {}).get('note') or ''} |")
     if res.get("candidates"):
         L += ["", "## 封存段候选（D-SO2-5 第 7 条：市值暴露、扣费后收益、换手；2022–2023 的数字用于挑选，不是独立证据）", "",
               "| 候选 | 方法族 | Top-K 年化（扣费） | Top-K 年化 Sharpe | 最大回撤 | 换手 | 持仓市值分位 | rank IC | 市值中性 rank IC |",
@@ -648,6 +721,14 @@ def to_markdown(res):
                 f"{f(r['by_regime'][s]['rank_ic_mean'])} / {f(r['by_regime'][s]['ls_mean'], 5)}（{r['by_regime'][s]['days']} 天）"
                 for s in STATES) + " |")
     return "\n".join(L) + "\n"
+
+
+def _nz(r):
+    d = r.get("diag") or {}
+    if d.get("resumed_without_recompute"):
+        return "沿用"
+    lo, hi = d.get("nonzero_min"), d.get("nonzero_max")
+    return "—" if lo is None else (str(lo) if lo == hi else f"{lo}–{hi}")
 
 
 def save(res, out_dir):

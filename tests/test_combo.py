@@ -294,3 +294,72 @@ def test_memprobe_reports_only_peak_memory(world, tmp_path, capsys):
         regime.regime_labels = orig
     out = capsys.readouterr().out
     assert rc == 0 and "峰值内存" in out and "IC" not in out and "收益" not in out
+
+
+
+# ---------------- D-SO2-6：NaN 核对规则、分数恒定的机械判定、从中断处接着跑 ----------------
+
+def test_constant_diag_and_exclusion(world, tmp_path):
+    """lasso 正则极强 → 系数全为 0 → 分数恒定：标注、计入 PBO、不当候选；非零系数个数作为诊断输出。"""
+    base, feats, cats, labels = world
+    strong = C.Config("lasso_strong", "lasso", 10.0, 10, "none", 10, 10)
+    normal = next(c for c in C.grid() if c.cid == "ridge_0.1|h10|none|H10K10")
+    ew = next(c for c in C.grid() if c.cid == "ew|h10|none|H10K10")
+    res = C.run_combo(base, feats, cats, trials_path=str(tmp_path / "t.jsonl"), regime_labels=labels,
+                      configs=[strong, normal, ew])
+    d = res["configs"]["lasso_strong"]["diag"]
+    assert d["constant_score"] and d["nonzero_max"] == 0 and d["note"] == C.CONST_NOTE
+    assert res["configs"]["ridge_0.1|h10|none|H10K10"]["diag"]["nonzero_min"] == len(feats)
+    assert not res["configs"]["ridge_0.1|h10|none|H10K10"]["diag"]["constant_score"]
+    assert res["constant_configs"] == ["lasso_strong"]
+    assert "lasso_strong" not in res["candidates"] and res["best"] != "lasso_strong"
+    assert res["pbo"]["days"] > 0                                     # 仍计入 PBO
+    md = C.to_markdown(res)
+    assert C.CONST_NOTE in md and "非零系数" in md
+
+
+def test_constant_by_zero_std_days():
+    U = np.ones((10, 5), bool)
+    s = np.ones((10, 5))
+    s[0] = np.arange(5)                                              # 10 天里 1 天有截面差异 → 90% 为 0，不到 99%
+    cfg = C.Config("x", "ew", None, 10, "none", 10, 10)
+    assert not C.constant_diag(cfg, s, U, [])["constant_score"]
+    s[0] = 1.0
+    assert C.constant_diag(cfg, s, U, [])["constant_score"]
+
+
+def test_nan_recheck_rule_and_resume(world, tmp_path):
+    base, feats, cats, labels = world
+    strong = C.Config("lasso_strong", "lasso", 10.0, 10, "none", 10, 10)
+    ew = next(c for c in C.grid() if c.cid == "ew|h10|none|H10K10")
+    ridge = next(c for c in C.grid() if c.cid == "ridge_0.1|h10|none|H10K10")
+    p = str(tmp_path / "t.jsonl")
+    prog = tmp_path / "prog.jsonl"
+    C.run_combo(base, feats, cats, trials_path=p, regime_labels=labels, configs=[ew, strong],
+                progress_path=str(prog))                               # 登记 2 个（strong 的 rank IC 是 NaN）
+    with open(p, encoding="utf-8") as fh:
+        recs = [json.loads(x) for x in fh]
+    assert np.isnan(recs[1]["metrics"]["rank_ic_mean"])
+    resume = {json.loads(x)["cid"]: json.loads(x) for x in prog.read_text(encoding="utf-8").splitlines()[:1]}
+    res = C.run_combo(base, feats, cats, trials_path=p, regime_labels=labels, configs=[ew, strong, ridge],
+                      resume=resume)
+    assert res["resumed"] == [ew.cid] and res["rechecked"] == ["lasso_strong"] and res["registered"] == [ridge.cid]
+    with open(p, encoding="utf-8") as fh:
+        marks = [json.loads(x) for x in fh if '"recheck"' in x]
+    assert [m["factor"] for m in marks] == ["lasso_strong"] and "ls_sharpe_ann" in marks[0]["metrics"]["compared"]
+    assert res["configs"][ew.cid]["diag"]["resumed_without_recompute"]
+    # 台账的 Sharpe 被改动 → NaN 规则下对不上 → 停下
+    bad = []
+    with open(p, encoding="utf-8") as fh:
+        for x in fh:
+            r = json.loads(x)
+            if r.get("source", "research") != "research" or r["factor"] == ridge.cid:
+                continue
+            if r["factor"] == "lasso_strong":
+                r["metrics"]["ls_sharpe_ann"] += 1e-6
+            bad.append(r)
+    p2 = tmp_path / "t2.jsonl"
+    p2.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in bad) + "\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="两边都是 NaN"):
+        C.run_combo(base, feats, cats, trials_path=str(p2), regime_labels=labels, configs=[ew, strong, ridge],
+                    resume=resume)
