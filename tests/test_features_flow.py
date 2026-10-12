@@ -59,8 +59,8 @@ def _tiny(T=30):
     one = np.ones((T, 1))
     return {
         "T": T, "N": 1,
-        "margin_rzye_lag": 1000.0 * np.exp(0.01 * t),        # 万元，每天增长 1%
-        "margin_rzmre_lag": 50.0 * one,                      # 万元
+        "margin_rzye_lag": 1e7 * np.exp(0.01 * t),          # 元（1000 万元），每天增长 1%
+        "margin_rzmre_lag": 5e5 * one,                       # 元（50 万元）
         "circ_mv": 1e5 * one,                                # 万元（10 亿元）
         "amount": 2e7 * one,                                 # 元
         "mf_buy_lg_amount": 300.0 * one, "mf_sell_lg_amount": 200.0 * one,     # 万元
@@ -75,8 +75,8 @@ def test_hand_computed_values():
     assert v["margin_bal_chg_5"][10] == pytest.approx(0.05)
     assert v["margin_bal_chg_20"][25] == pytest.approx(0.20)
     assert np.isnan(v["margin_bal_chg_20"][19])               # 不足 20 日
-    assert v["margin_buy_share_20"][25] == pytest.approx(50 * 1e4 / 2e7)      # 万元→元
-    assert v["margin_crowding"][3] == pytest.approx(1000 * np.exp(0.03) / 1e5)
+    assert v["margin_buy_share_20"][25] == pytest.approx(50 * 1e4 / 2e7)      # 50 万元 ÷ 2000 万元
+    assert v["margin_crowding"][3] == pytest.approx(1000 * np.exp(0.03) / 1e5)   # 1000 万元 ÷ 10 亿元（circ_mv 万元）
     net_lg = ((300 - 200) + (150 - 50)) * 1e4                 # 元/日
     assert v["mf_large_net_5"][10] == pytest.approx(net_lg / 2e7)
     assert v["mf_large_net_20"][25] == pytest.approx(net_lg / 2e7)

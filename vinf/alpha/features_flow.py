@@ -5,7 +5,7 @@
 预期方向是**事先假设**，不是检验结论。
 
 用到的网格与单位：
-- margin_rzye_lag / margin_rzmre_lag：融资余额 / 融资买入额，万元；沪市第 t 行是 t-1 日、
+- margin_rzye_lag / margin_rzmre_lag：融资余额 / 融资买入额，元（SCHEMA 2026-10-12 更正）；沪市第 t 行是 t-1 日、
   深市是 t-2 日的数据（PIT 规则 1）。
 - mf_<side>_<size>_amount：资金流分档买卖额，万元，close_t（规则 2）。sm/lg/elg = 小单/大单/特大单。
 - amount：成交额，元；circ_mv：流通市值，万元（close_t）。
@@ -66,7 +66,7 @@ def margin_bal_chg_20(b):
           "20 日融资买入额占成交额比例；杠杆买盘占比高说明交易拥挤，后续收益偏低",
           ("margin_rzmre_lag", "amount"), 22, sign_prior=-1)
 def margin_buy_share_20(b):
-    return _ratio(_rsum(np.asarray(b["margin_rzmre_lag"], float) * WAN, 20),
+    return _ratio(_rsum(b["margin_rzmre_lag"], 20),                     # 两者都是元
                   _rsum(b["amount"], 20))
 
 
@@ -74,7 +74,7 @@ def margin_buy_share_20(b):
           "融资余额占流通市值比例（拥挤度）；杠杆持仓越重，去杠杆时抛压越大",
           ("margin_rzye_lag", "circ_mv"), 2, sign_prior=-1)
 def margin_crowding(b):
-    return _ratio(b["margin_rzye_lag"], b["circ_mv"])        # 两者都是万元
+    return _ratio(b["margin_rzye_lag"], np.asarray(b["circ_mv"], float) * WAN)   # 元 ÷ 元
 
 
 # ---------------- 资金流 ----------------
