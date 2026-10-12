@@ -548,6 +548,16 @@ class PITGrids:
             out["daily_hl__info"] = g["__info"]
         return out
 
+    def daily_vol(self, *, return_info=False):
+        """因子库（SO-20261012-02）：raw_vol = daily.vol（手，未复权）。close_t：trade_date = t 的 daily（与 daily_hl 同源）。
+        设计期快照 v2（D1a v2）起才有这一列；缺列直接报错。"""
+        self._need("daily", ("ts_code", "trade_date", "vol"))
+        g = self._daily_grids("daily", ("vol",), {"SH": 0, "SZ": 0}, return_info)
+        out = {"raw_vol": g["vol"]}
+        if return_info:
+            out["daily_vol__info"] = g["__info"]
+        return out
+
     def pre_close(self, *, return_info=False):
         """R2（D-R2-5 裁定）：daily.pre_close，交易所给的除权后前收盘价（元）。第 t 行是 trade_date = t 的值。
         只在执行日（决策日的下一个交易日）开盘时和 raw_open 一起用（竞价跳过），与 limit_up_open 同属执行时点的
