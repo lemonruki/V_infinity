@@ -23,6 +23,7 @@ from .evaluate import default_universe, norm_dates, conservative_t
 
 SEAL3_TO = "20231229"
 DROP_REASONS = ("unknown_code", "after_window", "sealed", "entry_infeasible", "no_controls")
+SW_NOTE = "行业 = 当前截面"        # sw_l1 不是 PIT（D-C8-5），用到时报告必须标注
 
 
 def align_events(dates, codes, events):
@@ -51,11 +52,15 @@ def _guard(family, seal_to, holdout_family):
 
 
 def event_study(base, events, *, family, name="event", horizons=(1, 5, 10, 20), pre=5,
-                industry=None, size_buckets=5, universe=None, min_controls=5,
+                industry="base", size_buckets=5, universe=None, min_controls=5,
                 seal_to=SEAL3_TO, holdout_family=None, primary_h=10, study="event_study",
                 _trials_path=None):
     """返回结果字典（见 to_markdown）。industry：(T, N) 或 (N,) 的行业标签（整数或字符串；
-    缺失用 None/NaN/-1）；不给时对照组只按市值分档，结果里 control="size_only" 并提示。"""
+    缺失用 None/NaN/-1）。默认 "base"：用 base["sw_l1"]（C8 的申万一级网格，PITGrids.industry），
+    base 里没有时与 None 相同——对照组只按市值分档，结果里 control="size_only" 并提示。
+    本机证实 sw_l1 只有当前截面（out_date 全空，2021 年以前按 2021 版回填），不是 PIT（D-C8-5）：
+    用到 sw_l1 时结果的 industry_note = "行业 = 当前截面"，报告里同样标注。
+    事件股在决策日没有行业标签时剔除（计入 no_controls）。"""
     _guard(family, seal_to, holdout_family)
     dates = norm_dates(base["dates"])
     T, N = base["T"], base["N"]
@@ -69,6 +74,11 @@ def event_study(base, events, *, family, name="event", horizons=(1, 5, 10, 20), 
     P[delist] = np.nan
     seal_idx = len(dates) if seal_to is None else int(np.searchsorted(dates, str(seal_to), "right"))
 
+    if isinstance(industry, str):
+        if industry != "base":
+            raise ValueError('industry 只能是 "base"、None 或行业标签数组')
+        industry = base.get("sw_l1")
+    from_sw = industry is not None and industry is base.get("sw_l1")
     ind = None if industry is None else np.asarray(industry, dtype=object)
     if ind is not None and ind.ndim == 1:
         ind = np.broadcast_to(ind, (T, N))
@@ -120,6 +130,7 @@ def event_study(base, events, *, family, name="event", horizons=(1, 5, 10, 20), 
     df = pd.DataFrame(rows)
     res = {"name": name, "family": family, "n_input": int(len(events)), "n_used": int(len(df)),
            "drops": drops, "control": "industry+size" if ind is not None else "size_only",
+           "industry_note": SW_NOTE if from_sw else None,
            "horizons": list(horizons), "pre": pre, "primary_h": primary_h,
            "curve": {}, "by_year": {}, "seal_to": seal_to, "events": df}
     for k in ks:
@@ -208,7 +219,8 @@ def to_markdown(res):
     def f(v, d=4):
         return "—" if v is None or not np.isfinite(v) else f"{v:.{d}f}"
     L = [f"# 事件研究：{res['name']}（family={res['family']}）", "",
-         f"- 输入事件 {res['n_input']}，可用 {res['n_used']}；对照组口径：{res['control']}",
+         f"- 输入事件 {res['n_input']}，可用 {res['n_used']}；对照组口径：{res['control']}"
+         + (f"（{res['industry_note']}，非 PIT）" if res.get("industry_note") else ""),
          f"- 剔除：" + "，".join(f"{k} {v}" for k, v in res["drops"].items()),
          f"- 封存线：{res['seal_to']}（出场日晚于封存线的收益为缺失）",
          "- t 值：按日期聚类（t_date）与日历序列保守 t（t_cons）中绝对值较小者；**不构成显著性结论**", "",

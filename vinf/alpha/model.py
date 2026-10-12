@@ -266,7 +266,9 @@ def walk_forward_predict(base, feats: dict, model_factory, h=10, universe=None,
                          industry=None, ridge_alphas=None, family=None, _trials_path=None):
     """滚动训练并预测。返回 (score (T,N)，测试段内有值，其余 NaN；meta)。
     train_step：训练样本每隔几天取一行，默认 = h（减少重叠标签的冗余）。
-    neutralize_how / industry：特征中性化选项（见 neutralize）。
+    neutralize_how / industry：特征中性化选项（见 neutralize）。默认不做行业中性化：industry 必须由调用方显式传入，
+    不会自动取 base["sw_l1"]——本机证实 sw_l1 只有当前截面（out_date 全空，2021 年以前按 2021 版回填），
+    不是 PIT（D-C8-5）。neutralize_how 含 industry 却没传 industry 时直接报错。
     ridge_alphas：给了就对每个滚动块做嵌套选择（select_ridge_alpha），model_factory 必须接受 alpha 参数
     （如 Ridge）；选中的 alpha 与各 alpha 的验证 IC 记在 meta。
     family：必填（S10 切分与试验预算的依据），每次调用都登记 trials.register
@@ -278,6 +280,9 @@ def walk_forward_predict(base, feats: dict, model_factory, h=10, universe=None,
     dates = base["dates"]
     blocks = walk_forward_blocks(dates, h, first_test, block_days, last_test)
     _guard_dates(dates, blocks, holdout_family)
+    if neutralize_how and "industry" in neutralize_how and industry is None:
+        raise ValueError("行业中性化需要显式传 industry；base['sw_l1'] 是当前截面、不是 PIT，"
+                         "不会自动使用（D-C8-5）")
     X, names = build_tensor(feats, universe, neutralize_how=neutralize_how,
                             mv=base.get("total_mv"), industry=industry)
     Y = target(base, h, universe, seal_to=None if holdout_family else SEAL3_TO)
