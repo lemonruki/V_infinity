@@ -18,7 +18,13 @@
 - 综合状态 regime：risk_off = 趋势 down 且（涨跌家数 weak 或波动率 high）；risk_on = 趋势 up、涨跌家数不是 weak、
   波动率不是 high；其余 neutral；趋势、涨跌家数、波动率任何一项还在预热（NaN）时为 unknown。
   涨停跌停、成交额只报告，不进综合状态。
-- 仓位（接 R2 的 regime_key）：risk_on 1.0、neutral 0.8、risk_off 0.5、unknown 1.0（预热期不调仓位）。
+- 仓位（接 R2 的 regime_key）：默认 risk_on 1.0、neutral 0.8、risk_off 0.5；R2 网格可以用 regime_map 换映射
+  （计入试验次数，D-R3-3）；unknown 恒为 1.0（预热期不调仓位）。
+
+标签序列（D-R3-4 裁定）：实时的市场状态由生产通道计算（生产通道本来就读全部历史，没有预热空窗），用 live_labels()
+得到**只含状态标签**的序列（LABEL_COLS，不含任何原始数据或指标值），write_labels() 写成 CSV；周报对前推家族只读
+forward_start 及以后的标签（read_labels() 校验列与取值）。研究家族仍然只能在自己的读数区间内从 base 计算，
+交给周报之前同样先去掉指标列（labels_only）。
 
 阈值：calibrate() 只把 base 切到 2020-01-01..2021-12-31 再计算（之后的行一概不读），登记一次试验；
 freeze() 写进 vinf/alpha/regime_thresholds.json 后冻结（只写一次，带 SPEC 的哈希）。2022–2023 年只用
@@ -55,6 +61,7 @@ STATES = {"trend": ("down", "flat", "up"), "breadth": ("weak", "neutral", "stron
           "vol": ("low", "mid", "high"), "regime": ("risk_off", "neutral", "risk_on")}
 UNKNOWN = "unknown"
 IND_OF = {"breadth": "adv_share_5", "limit": "limit_net_5"}          # 需要校准阈值的分项 → 指标列
+LABEL_COLS = (*COMPONENTS, "regime")                                # 标签序列只含这些列
 
 
 def spec_hash(spec=None):
@@ -310,12 +317,70 @@ def to_markdown(rep):
     return "\n".join(L) + "\n"
 
 
+# ---------------- 标签序列（只含状态，不含原始数据） ----------------
+
+def labels_only(labels):
+    """只保留状态标签列（LABEL_COLS），index = 日期。"""
+    return labels.loc[:, list(LABEL_COLS)].copy()
+
+
+def live_labels(base, *, family, thresholds=None, path=None, _forward_path=None):
+    """生产通道用（D-R3-4）：在全部历史上计算状态，只返回标签列。family 必须是已登记 forward_start 的前推家族；
+    研究家族不能走这条路（仍受读数区间约束，见 regime_labels）。"""
+    from .family_registry import forward_start
+    if not family:
+        raise ValueError("live_labels 需要显式传 family（S10）")
+    if not forward_start(family, _forward_path):
+        raise PermissionError(f"family={family} 没有登记 forward_start：实时标签只由生产通道为前推家族计算；"
+                              "研究家族请用 regime_labels（只能读自己的读数区间）")
+    if thresholds is None:
+        thresholds = load_thresholds(path)
+        if thresholds is None:
+            raise ValueError("市场状态阈值尚未冻结")
+    ind = indicators(base)
+    return labels_only(ind.join(classify(ind, thresholds)))
+
+
+def write_labels(labels, path):
+    """标签序列 → CSV（date + LABEL_COLS + spec_hash 列）。"""
+    out = labels_only(labels)
+    out["spec_hash"] = spec_hash()
+    out.to_csv(path, index_label="date", encoding="utf-8")
+    return path
+
+
+def read_labels(src):
+    """读标签序列（CSV 路径或 DataFrame），校验：列只能是 LABEL_COLS（加 spec_hash）、取值合法、SPEC 哈希一致。"""
+    if isinstance(src, pd.DataFrame):
+        df = src.copy()
+    else:
+        df = pd.read_csv(src, dtype=str, encoding="utf-8").set_index("date")
+    df.index = pd.Index([str(x) for x in df.index], name="date")
+    extra = set(df.columns) - set(LABEL_COLS) - {"spec_hash"}
+    if extra:
+        raise ValueError(f"标签序列含状态以外的列 {sorted(extra)}：周报只接收状态标签，不接收原始数据或指标")
+    miss = set(LABEL_COLS) - set(df.columns)
+    if miss:
+        raise ValueError(f"标签序列缺列 {sorted(miss)}")
+    if "spec_hash" in df.columns:
+        h = set(df.pop("spec_hash").astype(str))
+        if h != {spec_hash()}:
+            raise ValueError(f"标签序列的 spec_hash {sorted(h)} 与当前定义 {spec_hash()} 不符")
+    for k in LABEL_COLS:
+        bad = set(df[k].astype(str)) - {*STATES[k], UNKNOWN}
+        if bad:
+            raise ValueError(f"标签列 {k} 含非法取值 {sorted(bad)}")
+    return df.loc[:, list(LABEL_COLS)].sort_index()
+
+
 def weekly_section(labels, asof_row, lookback=20):
-    """周报用：截止日的指标与状态，以及近 lookback 个交易日综合状态的天数。"""
+    """周报用：截止日的各分项状态、综合状态和对应仓位，近 lookback 个交易日综合状态的天数。只读标签列。"""
+    if set(labels.columns) != set(LABEL_COLS):
+        raise ValueError(f"weekly_section 只接收标签列 {LABEL_COLS}，收到 {list(labels.columns)}")
     row = labels.iloc[asof_row]
     tail = labels["regime"].iloc[max(0, asof_row - lookback + 1): asof_row + 1]
     return {"date": labels.index[asof_row],
-            "states": {k: str(row[k]) for k in (*COMPONENTS, "regime")},
-            "values": {k: float(row[k]) for k in ("adv_share_5", "limit_net_5", "amount_pctl", "vol_pctl")},
+            "states": {k: str(row[k]) for k in LABEL_COLS},
             "recent": {str(k): int(v) for k, v in tail.value_counts().items()},
+            "n_recent": int(len(tail)),
             "exposure": float(SPEC["exposure"][str(row["regime"])])}

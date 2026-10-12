@@ -24,7 +24,7 @@ from .portfolio_engine import PortfolioConfig, PortfolioEngine, metrics
 from vinf.bt.engine2 import ExecConfig
 
 PROD = {"H": 30, "K": 10, "weighting": "equal", "buffer": 1.0, "gap_skip": None, "take_profit": None,
-        "stop_loss": None, "avoid_key": None, "avoid_exit": False, "regime_key": None,
+        "stop_loss": None, "avoid_key": None, "avoid_exit": False, "regime_key": None, "regime_map": None,
         "risk_px_min": 2.0, "risk_mv_min_wan": 100_000.0}
 PARAMS = tuple(PROD)
 DESIGN_FROM, DESIGN_TO = "20200101", "20231229"
@@ -62,9 +62,33 @@ def check_spec(spec, family, forward_path=None):
         configs.append(c)
     if not configs:
         raise ValueError("网格为空")
+    for c in configs:
+        _check_regime_map(c)
     if any(_same(c, PROD) for c in configs):
         raise ValueError("网格里包含前推账户的配置本身：它只作为只读对照基线出现，不能作为网格里的候选")
     return configs
+
+
+def _check_regime_map(c):
+    """regime_map（D-R3-3）：R3 综合状态 → 仓位的映射 [risk_on, neutral, risk_off]，每个在 [0, 1]；None = 默认
+    1.0 / 0.8 / 0.5。只在 regime_key = "regime_r3" 时有意义（否则不同取值是同一个配置，白占试验次数），预热期 unknown 恒为 1.0。"""
+    m = c.get("regime_map")
+    if m is None:
+        return
+    if c.get("regime_key") != "regime_r3":
+        raise ValueError("regime_map 只能和 regime_key = \"regime_r3\" 一起用")
+    if not (isinstance(m, list) and len(m) == 3 and all(isinstance(x, (int, float)) and 0 <= x <= 1 for x in m)):
+        raise ValueError(f"regime_map 必须是 [risk_on, neutral, risk_off] 三个 [0, 1] 之间的数：{m!r}")
+
+
+def regime_series(base, c):
+    """配置的 regime_key 对应的仓位序列所在的 base（regime_r3 按 regime_map 从状态序列重算；其余原样）。"""
+    if c.get("regime_key") != "regime_r3" or c.get("regime_map") is None:
+        return base
+    from . import regime as RG
+    on, neu, off = c["regime_map"]
+    m = {"risk_on": on, "neutral": neu, "risk_off": off, "unknown": RG.SPEC["exposure"]["unknown"]}
+    return dict(base, regime_r3=np.array([float(m[x]) for x in base["regime_r3_state"]]))
 
 
 def _same(a, b):
@@ -80,7 +104,7 @@ def run_config(base, score, c, pool="main"):
     pc = PortfolioConfig(weighting=c["weighting"], buffer=c["buffer"], gap_skip=c["gap_skip"],
                          take_profit=c["take_profit"], stop_loss=c["stop_loss"], avoid_key=c["avoid_key"],
                          avoid_exit=c["avoid_exit"], regime_key=c["regime_key"])
-    eng = PortfolioEngine(base, cfg, pc)
+    eng = PortfolioEngine(regime_series(base, c), cfg, pc)
     _, nav, trades = eng.run(score, int(c["H"]), int(c["K"]), pool)
     return nav, eng.rebalances
 
@@ -260,6 +284,8 @@ def add_layers(base, *, family=None, regime_thresholds=None):
         from . import regime as RG
         th = regime_thresholds if regime_thresholds is not None else RG.load_thresholds()
         if th:
-            base["regime_r3"] = RG.exposure(RG.regime_labels(base, family=family, thresholds=th))
+            lab = RG.regime_labels(base, family=family, thresholds=th)
+            base["regime_r3_state"] = lab["regime"].to_numpy(object)       # 状态序列（regime_map 网格用）
+            base["regime_r3"] = RG.exposure(lab)                            # 默认映射 1.0 / 0.8 / 0.5
             added.append("regime_r3")
     return added

@@ -239,7 +239,112 @@ def test_weekly_report_section(world, tmp_path):
     assert "## 市场状态" in md and f"综合状态 **{lab['regime'].iloc[asof]}**" in md
     rep0 = W.weekly_report(base, {}, family=FAMILY, asof=asof, frozen_signs={}, _forward_path=fp,
                            _regime_path=str(tmp_path / "none.json"))
-    assert rep0["regime"] is None and "阈值尚未冻结" in W.to_markdown(rep0)
+    assert rep0["regime"] is None and "本期没有市场状态" in W.to_markdown(rep0)
+
+
+def _spy_section(monkeypatch):
+    seen = []
+    real = RG.weekly_section
+
+    def spy(labels, asof_row, **kw):
+        seen.append(labels.copy())
+        return real(labels, asof_row, **kw)
+    monkeypatch.setattr(RG, "weekly_section", spy)
+    return seen
+
+
+def test_weekly_module_gets_only_label_columns_research_family(world, tmp_path, monkeypatch):
+    """D-R3-4：研究家族在读数区间内从 base 计算，但交给周报的只有状态标签列。"""
+    from vinf.alpha import weekly_report as W
+    base, _, rec, _, _ = world
+    seen = _spy_section(monkeypatch)
+    W.weekly_report(base, {}, family=FAMILY, asof=900, frozen_signs={}, regime_thresholds=rec,
+                    _forward_path=str(tmp_path / "fs.json"))
+    assert len(seen) == 1 and list(seen[0].columns) == list(RG.LABEL_COLS)
+    for c in RG.LABEL_COLS:                                                  # 只有状态取值，没有数值
+        assert set(seen[0][c]) <= {*RG.STATES[c], RG.UNKNOWN}, c
+
+
+def test_weekly_reads_production_labels_from_forward_start(tmp_path, monkeypatch):
+    """D-R3-4：前推家族的周报只读生产通道给的标签序列（forward_start 及以后），不碰任何原始数据、不计算指标；
+    生产通道在全部历史上计算，forward_start 当天起就没有预热空窗。"""
+    from vinf.alpha import family_registry as FR
+    from vinf.alpha import weekly_report as W
+    fam, fs = "fwd_regime_test", "20261009"
+    fp = str(tmp_path / "fs.json")
+    FR.register_forward_start(fam, fs, fp)
+    prod, _ = make_base(T=260, N=80, seed=5, start="2026-01-05", ext=False)        # 生产通道：全部历史
+    calib, _ = make_base(T=400, N=80, seed=5, ext=False)
+    rec = RG.calibrate(calib, family=FAMILY, _trials_path=str(tmp_path / "t.jsonl"))
+    with pytest.raises(PermissionError, match="forward_start"):
+        RG.live_labels(prod, family=FAMILY, thresholds=rec, _forward_path=fp)        # 研究家族不能走这条路
+    live = RG.live_labels(prod, family=fam, thresholds=rec, _forward_path=fp)
+    assert list(live.columns) == list(RG.LABEL_COLS)
+    csv = RG.write_labels(live, str(tmp_path / "labels.csv"))
+    d = list(prod["dates"])
+    i0 = next(i for i, x in enumerate(d) if x >= fs)
+    assert live["regime"].iloc[i0] != RG.UNKNOWN                                  # 没有预热空窗
+    seen = _spy_section(monkeypatch)
+    for name in ("indicators", "regime_labels", "load_thresholds"):            # 周报不准碰原始数据和阈值
+        monkeypatch.setattr(RG, name, lambda *a, **k: (_ for _ in ()).throw(AssertionError("不该调用")))
+    asof = i0 + 3
+    rep = W.weekly_report(prod, {}, family=fam, asof=asof, frozen_signs={}, regime_labels_src=csv,
+                          _forward_path=fp)
+    assert rep["window"][0] == fs and rep["regime"]["date"] == d[asof]
+    assert rep["regime"]["states"]["regime"] == live["regime"].iloc[asof]
+    assert len(seen) == 1 and list(seen[0].columns) == list(RG.LABEL_COLS)
+    assert seen[0].index.min() >= fs and seen[0].index.max() == d[asof]
+    rep_none = W.weekly_report(prod, {}, family=fam, asof=asof, frozen_signs={}, _forward_path=fp)
+    assert rep_none["regime"] is None
+
+
+def test_label_file_rejects_raw_data_columns(world, tmp_path):
+    _, _, _, lab, _ = world
+    with pytest.raises(ValueError, match="状态以外的列"):
+        RG.read_labels(lab)                                                  # 含指标列的整表不行
+    ok = RG.read_labels(RG.labels_only(lab))
+    assert list(ok.columns) == list(RG.LABEL_COLS)
+    bad = RG.labels_only(lab)
+    bad.iloc[5, 0] = "boom"
+    with pytest.raises(ValueError, match="非法取值"):
+        RG.read_labels(bad)
+    p = RG.write_labels(lab, str(tmp_path / "l.csv"))
+    df = pd.read_csv(p, dtype=str)
+    assert list(df.columns) == ["date", *RG.LABEL_COLS, "spec_hash"]
+    df["spec_hash"] = "0" * 16
+    df.to_csv(tmp_path / "l2.csv", index=False)
+    with pytest.raises(ValueError, match="spec_hash"):
+        RG.read_labels(str(tmp_path / "l2.csv"))
+    assert RG.read_labels(p).equals(RG.labels_only(lab))
+
+
+def test_regime_map_is_a_grid_dimension_counted_in_trials(world, tmp_path):
+    """D-R3-3：仓位映射可以作为 R2 参数研究的网格维度，按网格大小计入试验次数；预热期 unknown 恒为 1.0。"""
+    from vinf.alpha import param_study as PS
+    base, s, rec, lab, _ = world
+    b = dict(base)
+    PS.add_layers(b, family=FAMILY, regime_thresholds=rec)
+    spec = {"grid": {"regime_map": [[1.0, 0.8, 0.5], [1.0, 0.5, 0.0], [0.9, 0.6, 0.3]]},
+            "fixed": {"regime_key": "regime_r3", "H": 10, "K": 5}}
+    tp = tmp_path / "t.jsonl"
+    rep = PS.run_study(b, s, spec, family=FAMILY, start_order="REVIEW_999", trials_path=str(tp),
+                       forward_path=str(tmp_path / "fs.json"), n_random=2)
+    with open(tp, encoding="utf-8") as fh:
+        rows = [json.loads(x) for x in fh]
+    assert rep["n_configs"] == 3 and [r["params"]["n_configs"] for r in rows if r["study"] == "param_study"] == [3]
+    navs = [PS.run_config(b, s, dict(PS.PROD, **spec["fixed"], regime_map=m))[0] for m in spec["grid"]["regime_map"]]
+    assert not np.array_equal(navs[0], navs[1])
+    e = PS.regime_series(b, dict(PS.PROD, regime_key="regime_r3", regime_map=[0.9, 0.6, 0.3]))["regime_r3"]
+    st = lab["regime"].to_numpy(object)
+    exp = {"risk_on": 0.9, "neutral": 0.6, "risk_off": 0.3, RG.UNKNOWN: 1.0}
+    np.testing.assert_array_equal(e, [exp[x] for x in st])
+    np.testing.assert_array_equal(PS.regime_series(b, dict(PS.PROD, regime_key="regime_r3"))["regime_r3"],
+                                  RG.exposure(lab))                         # 不给映射 = 默认 1.0 / 0.8 / 0.5
+    for bad in ({"grid": {"regime_map": [[1, 0.8, 0.5], [1, 0.5, 0]]}, "fixed": {"H": 10}},      # 没有 regime_r3
+                {"grid": {"regime_map": [[1, 0.8], [1, 0.5, 0]]}, "fixed": {"regime_key": "regime_r3"}},
+                {"grid": {"regime_map": [[1, 0.8, 1.5], [1, 0.5, 0]]}, "fixed": {"regime_key": "regime_r3"}}):
+        with pytest.raises(ValueError, match="regime_map"):
+            PS.check_spec(bad, FAMILY, str(tmp_path / "fs.json"))
 
 
 def test_cli_calibrate_and_freeze(world, tmp_path):
