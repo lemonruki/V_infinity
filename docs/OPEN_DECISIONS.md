@@ -524,5 +524,20 @@
   （单文件仍 ≤ 90MB），base_grids 每 60 个交易日展开一批；有测试证明导出过程不调用 fetchall / pd.read_sql_query 整表读，
   且分批结果与整批逐表相同。命令行 `--chunk-rows` 可以再调小。base 本身（load_base + augment_base 的 T×N 网格）仍整块
   在内存里，这部分不在本模块控制之内。
-- **裁定**：
+- **裁定**：已认可（用户 2026-10-12）。
+
+### D-D1-9 两类日期列与 2024 年期间标签（全量导出第二次被拦）
+- **问题**：forecast 的 end_date 最大 20240331（65 行）、stk_holdernumber 4 行越线；pledge_stat 约 33 万行没有 ann_date，
+  几乎全部越线。原来所有日期列统一以 20231229 为上限。
+- **裁定**（用户 2026-10-12）：
+  1. 区分两类日期列。观测日期（ann_date、f_ann_date、trade_date、cal_date、float_date、in_date 等）仍 ≤ 20231229；期间标签
+     （报告期 end_date）≤ 20231231。validate_frame 按表显式列出每列的类别（DATE_KINDS），没有归类的日期列按观测日期处理。
+  2. 期间标签在 2024 年的行按表登记剔除规则：forecast、stk_holdernumber、top10_holders，计入 dropped_rows。
+  3. pledge_stat 没有公告日，以 end_date 作为观测日期，只保留 ≤ 20231229 的行，登记剔除规则；MANIFEST 写明保留行数
+     （dropped_rows.pledge_stat.kept）。保留行数过少时，在 cards 里把 E7 的质押过滤项标为“设计期数据不可用”。
+  4. `--check-only`：只连本机库，按同样规则扫描所有表、所有日期列，输出各列最大值、越线行数和剔除行数，不写任何文件。
+- **实现备注**：pledge_stat 的查询下界改为 `CAST(end_date AS TEXT) >= 20200102`、不在 SQL 里设上限，越线的行由登记规则
+  剔除并计数（原来 SQL 里就截掉，计不到数）。manifest_date_max 改为只看观测日期列，另有 manifest_period_max；
+  加载器（D1b）相应检查期间标签上限。
+- **待定**：pledge_stat 保留行数要等 Zcode 跑 `--check-only` 或导出后才知道；“过少”的门槛请审查方给出，届时再改 E7 卡片。
 

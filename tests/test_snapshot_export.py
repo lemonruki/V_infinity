@@ -141,10 +141,10 @@ def test_late_row_in_base_fails_and_leaves_nothing(world, tmp_path):
 def test_late_date_column_in_raw_table_fails(world, tmp_path):
     b = world[0]
     code = str(b["codes"][int(np.flatnonzero((b["board"] == 2) & b["traded"].any(axis=0))[0])]) + ".SZ"
-    extra = [("INSERT INTO forecast (ts_code, ann_date, end_date, type, p_change_min, p_change_max) "
-              "VALUES (?,?,?,?,?,?)", (code, "20201230", "20240331", "预增", 10, 20))]   # 报告期晚于封存线
+    extra = [("INSERT INTO express (ts_code, ann_date, end_date, yoy_net_profit) "
+              "VALUES (?,?,?,?)", (code, "20201230", "20240331", 5.0))]   # 期间标签在 2024 年，且 express 没有登记剔除规则
     out = tmp_path / "bad2"
-    with pytest.raises(X.SnapshotError, match="forecast.end_date"):
+    with pytest.raises(X.SnapshotError, match="express.end_date"):
         _export(world, out, extra=extra)
     assert not out.exists() and not os.path.exists(str(out) + ".partial")
 
@@ -300,10 +300,13 @@ def _table(out, m, name):
 
 
 def test_drop_rules_are_explicit_and_documented():
-    assert set(X.DROP_RULES) == {"top10_holders"}                      # 只有登记过的表才有剔除规则
+    assert set(X.DROP_RULES) == {"top10_holders", "forecast", "stk_holdernumber", "pledge_stat"}   # 只有登记过的表
     for t, r in X.DROP_RULES.items():
         assert t in X.TABLE_SPECS and r["column"] in X.TABLE_SPECS[t][0]
-        assert r["rule"] and r["condition"] and len(r["reason"]) > 20 and r["above"] == X.END
+        assert r["rule"] and r["condition"] and len(r["reason"]) > 20
+        assert r["above"] == X.date_limit(t, r["column"])            # 剔除线就是这一列的封存上限
+    assert X.date_kind("pledge_stat", "end_date") == X.OBS and X.DROP_RULES["pledge_stat"]["above"] == X.END
+    assert X.DROP_RULES["forecast"]["above"] == X.PERIOD_END == "20231231"
 
 
 def test_top10_rows_with_end_date_after_seal_are_dropped_and_counted(world, tmp_path):
@@ -320,8 +323,8 @@ def test_top10_rows_with_end_date_after_seal_are_dropped_and_counted(world, tmp_
     t10 = _table(out, m, "raw/top10_holders")
     assert not (t10["end_date"] > X.END).any() and len(t10)
     d = m["dropped_rows"]
-    assert d == {"top10_holders": {"rule": "end_date_after_seal", "condition": f"end_date > {X.END}",
-                                   "reason": X.DROP_RULES["top10_holders"]["reason"], "rows": 3}}
+    assert d["top10_holders"] == {"rule": "period_after_2023", "condition": f"end_date > {X.PERIOD_END}",
+                                  "reason": X.DROP_RULES["top10_holders"]["reason"], "rows": 3, "kept": len(t10)}
     assert X.manifest_date_max(m) <= X.END
     with pytest.raises(X.SnapshotError, match="top10_holders.end_date"):
         X.validate_frame("raw/top10_holders", pd.DataFrame({"ts_code": [code], "ann_date": ["20231228"],
@@ -331,12 +334,10 @@ def test_top10_rows_with_end_date_after_seal_are_dropped_and_counted(world, tmp_
 
 
 @pytest.mark.parametrize("table,sql,params", [
-    ("forecast", "INSERT INTO forecast (ts_code, ann_date, end_date, type, p_change_min, p_change_max) "
-                 "VALUES (?,?,?,?,?,?)", ("{c}", "20231228", "20240104", "预增", 10, 20)),
     ("express", "INSERT INTO express (ts_code, ann_date, end_date, yoy_net_profit) VALUES (?,?,?,?)",
      ("{c}", "20231228", "20240331", 5.0)),
-    ("stk_holdernumber", "INSERT INTO stk_holdernumber (ts_code, ann_date, end_date, holder_num) VALUES (?,?,?,?)",
-     ("{c}", "20231228", "20240104", 1000)),
+    ("income", "INSERT INTO income (ts_code, ann_date, f_ann_date, end_date, report_type, n_income_attr_p, revenue)"
+               " VALUES (?,?,?,?,?,?,?)", ("{c}", "20231228", "20231228", "20240331", "1", 1.0, 2.0)),
 ])
 def test_unregistered_table_with_late_date_still_fails_whole_export(world, tmp_path, table, sql, params):
     """没有登记剔除规则的表出现越线日期：整体失败，不留任何目录（与 top10 的同一种越线行对照）。"""
@@ -413,3 +414,113 @@ def test_raw_tables_are_never_read_whole(world, tmp_path, monkeypatch):
     sizes = [n for k, n in log if k == "fetchmany"]
     assert sizes and max(sizes) <= 500
     assert not [k for k, _ in log if k == "fetchall"]
+
+
+# ---------- 两类日期列：观测日期 ≤ 20231229，期间标签 ≤ 20231231（用户 2026-10-12 裁定） ----------
+
+def test_every_date_column_is_classified_explicitly():
+    """导出的每张表、每个日期列都在 DATE_KINDS 里显式登记；没登记的日期列按观测日期处理（从严）。"""
+    for t, (cols, _) in X.TABLE_SPECS.items():
+        for c in cols:
+            if X.is_date_col(c):
+                assert c in X.DATE_KINDS.get(t, {}), (t, c)
+    assert X.date_kind("raw/forecast", "some_new_date") == X.OBS
+    periods = {(t, c) for t, d in X.DATE_KINDS.items() for c, k in d.items() if k == X.PERIOD}
+    assert periods == {("top10_holders", "end_date"), ("forecast", "end_date"), ("express", "end_date"),
+                       ("stk_holdernumber", "end_date"), ("income", "end_date")}
+
+
+def test_validate_frame_two_limits():
+    ok = pd.DataFrame({"ts_code": ["000001.SZ"], "ann_date": ["20231228"], "end_date": ["20231231"]})
+    assert X.validate_frame("raw/forecast", ok)["end_date"] == ["20231231", "20231231"]   # 年报期可以
+    for df, msg in ((ok.assign(end_date="20240331"), "期间标签上限 20231231"),           # 2024 年的期间拒绝
+                    (ok.assign(ann_date="20231231"), "观测日期上限 20231229"),           # 观测日期仍到 1229
+                    (ok.assign(new_date="20231231"), "观测日期上限 20231229")):          # 没登记的列从严
+        with pytest.raises(X.SnapshotError, match=msg):
+            X.validate_frame("raw/forecast", df)
+    with pytest.raises(X.SnapshotError, match="观测日期上限"):
+        X.validate_frame("raw/pledge_stat", pd.DataFrame({"ts_code": ["000001.SZ"], "end_date": ["20231231"]}))
+
+
+def test_annual_forecast_kept_2024_periods_dropped_and_counted(world, tmp_path):
+    """2023 年年报期（20231231）的预告保留；2024 年期间标签的预告、户数、十大股东行按登记规则剔除并计入清单；
+    pledge_stat 以 end_date 为观测日期，晚于 20231229 的剔除，保留行数写进清单。"""
+    b = world[0]
+    code = _in_code(b)
+    extra = [
+        ("INSERT INTO forecast (ts_code, ann_date, end_date, type, p_change_min, p_change_max) VALUES (?,?,?,?,?,?)",
+         (code, "20231228", "20231231", "预增", 10, 20)),
+        ("INSERT INTO forecast (ts_code, ann_date, end_date, type, p_change_min, p_change_max) VALUES (?,?,?,?,?,?)",
+         (code, "20231228", "20240331", "预增", 10, 20)),
+        ("INSERT INTO forecast (ts_code, ann_date, end_date, type, p_change_min, p_change_max) VALUES (?,?,?,?,?,?)",
+         (code, "20231225", "20240630", "预减", -20, -10)),
+        ("INSERT INTO stk_holdernumber (ts_code, ann_date, end_date, holder_num) VALUES (?,?,?,?)",
+         (code, "20231228", "20240104", 1000)),
+        ("INSERT INTO pledge_stat (ts_code, end_date, pledge_ratio) VALUES (?,?,?)", (code, "20231229", 1.0)),
+        ("INSERT INTO pledge_stat (ts_code, end_date, pledge_ratio) VALUES (?,?,?)", (code, "20240105", 1.0)),
+        ("INSERT INTO pledge_stat (ts_code, end_date, pledge_ratio) VALUES (?,?,?)", (code, "20240112", 1.0)),
+    ]
+    out = tmp_path / "periods"
+    m = _export(world, out, extra=extra)
+    fc = _table(out, m, "raw/forecast")
+    assert ((fc["ts_code"] == code) & (fc["end_date"] == "20231231")).any()
+    assert not (fc["end_date"] > X.PERIOD_END).any()
+    d = m["dropped_rows"]
+    assert d["forecast"]["rows"] == 2 and d["stk_holdernumber"]["rows"] == 1 and d["pledge_stat"]["rows"] == 2
+    pl = _table(out, m, "raw/pledge_stat")
+    assert d["pledge_stat"]["kept"] == len(pl) and (pl["end_date"] <= X.END).all()
+    assert ((pl["ts_code"] == code) & (pl["end_date"] == "20231229")).any()
+    assert X.manifest_date_max(m) <= X.END and X.manifest_period_max(m) == X.PERIOD_END
+
+
+# ---------- --check-only：只扫描，不写文件 ----------
+
+def _snapshot_dir_state(root):
+    return sorted(str(p) for p in root.rglob("*"))
+
+
+def test_check_only_reports_without_writing(world, tmp_path, monkeypatch):
+    b, tables = world
+    code = _in_code(b)
+    extra = [("INSERT INTO forecast (ts_code, ann_date, end_date, type, p_change_min, p_change_max) "
+              "VALUES (?,?,?,?,?,?)", (code, "20231228", "20240331", "预增", 10, 20)),
+             ("INSERT INTO pledge_stat (ts_code, end_date, pledge_ratio) VALUES (?,?,?)", (code, "20240105", 1.0))]
+    monkeypatch.chdir(tmp_path)
+    before = _snapshot_dir_state(tmp_path)
+    con = _con(tables, extra)
+    con2 = _con(tables, extra + [("INSERT INTO express (ts_code, ann_date, end_date, yoy_net_profit) "
+                                  "VALUES (?,?,?,?)", (code, "20231228", "20240331", 5.0))])
+    try:
+        rep = X.check_only(con, loader=lambda c, f: b)
+        bad = X.check_only(con2, loader=lambda c, f: b)
+    finally:
+        con.close()
+        con2.close()
+    assert _snapshot_dir_state(tmp_path) == before                         # 一个文件都没写
+    assert rep["ok"] and not bad["ok"]
+    fc = rep["tables"]["forecast"]
+    assert fc["dropped"] == 1 and fc["dates_before_drop"]["end_date"]["over"] == 1
+    assert fc["dates_after_drop"]["end_date"]["over"] == 0 and fc["dates_before_drop"]["end_date"]["max"] == "20240331"
+    assert rep["tables"]["pledge_stat"]["dropped"] == 1
+    ex = bad["tables"]["express"]
+    assert ex["dates_after_drop"]["end_date"]["over"] == 1 and any("express.end_date" in e for e in ex["errors"])
+    m = _export(world, tmp_path / "cmp", extra=extra)                     # 扫描的剔除数与真正导出一致
+    for t, x in m["dropped_rows"].items():
+        assert rep["tables"][t]["dropped"] == x["rows"] and rep["tables"][t]["kept"] == x["kept"], t
+    txt = X.format_check(bad)
+    assert "express" in txt and "不能导出" in txt and "不写任何文件" in txt
+
+
+def test_cli_check_only(world, tmp_path, capsys, monkeypatch):
+    import export_research_snapshot as E
+    b, tables = world
+    monkeypatch.chdir(tmp_path)
+    before = _snapshot_dir_state(tmp_path)          # conftest 的 autouse 夹具会先建 ops/status，不算本命令写的
+    con = _con(tables)
+    try:
+        assert E.main(["--check-only"], con=con, loader=lambda c, f: b) == 0
+    finally:
+        con.close()
+    out = capsys.readouterr().out
+    assert "可以导出" in out and "| forecast | end_date | period | 20231231 |" in out
+    assert _snapshot_dir_state(tmp_path) == before

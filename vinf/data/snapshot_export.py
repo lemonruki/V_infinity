@@ -12,15 +12,20 @@
 - MANIFEST.json：每个文件的 sha256、行数、字节数、各日期列的最小值和最大值，导出代码的 commit，
   以及 dropped_rows（按表登记的剔除规则各剔除了多少行）。
 
-剔除规则（DROP_RULES，用户 2026-10-12 裁定）：在查询阶段按表显式登记（表名、条件、理由），目前只有
-top10_holders 的 end_date > 20231229（本机实测 002439.SZ 20231228 公告、end_date=20240104 的 20 行）。
-validate_frame 的封存校验一字不改；没有登记规则的表出现越线日期，导出仍然整体失败。
+剔除规则（DROP_RULES，用户 2026-10-12 裁定）：在查询阶段按表显式登记（表名、条件、理由）：top10_holders、forecast、
+stk_holdernumber 剔除期间标签 end_date > 20231231 的行；pledge_stat（没有公告日，end_date 作为观测日期）剔除
+end_date > 20231229 的行。剔除和保留的行数记进 MANIFEST.dropped_rows。没有登记规则的表出现越线日期，导出整体失败。
+
+--check-only（check_only / format_check）：只连本机库，按同样的读取、过滤、剔除和校验规则扫描所有表、所有日期列，
+输出各列最大值、越线行数（剔除前 / 剔除后）、剔除行数和 validate_frame 会报的错，不写任何文件。
 
 内存（Zcode 本机可用约 8GB）：原始表用游标按 CHUNK_ROWS 行一批读取、分片写出，base_grids 按 BASE_BLOCK_DAYS 个
 交易日一批展开，都不把整张表读进内存；写完的复核也是逐个分片读。
 
 封存硬约束（validate_frame / validate_dir；任何一条不满足就整体失败，临时目录整个删除，不留半成品）：
-1. 所有文件里所有日期列（列名以 date 结尾，或 trade_date / ann_date / end_date 等）的最大值 ≤ 20231229；
+1. 日期列分两类（DATE_KINDS 按表显式登记，没登记的按观测日期从严）：观测日期（ann_date、f_ann_date、trade_date、
+   cal_date、float_date、in_date 等，以及没有公告日的 pledge_stat.end_date）的最大值 ≤ 20231229；期间标签
+   （报告期 end_date）≤ 20231231（不涉及 2024 年的任何期间；用户 2026-10-12 裁定）；
 2. 财报类表最早到 20170101，而且 ann_date、f_ann_date 都 ≤ 20231229（2024 年才公告的 2023 年年报不能进）；
 3. 不导出任何“窗口之后才知道”的静态字段：delist_date、dl_map、list_status、is_new、name（当前名称）等列一律禁止；
    不导出 namechange、stock_basic 这类表；行业成分在窗口之后才退出的，out_date 置空（截至 20231229 的状态）；
@@ -100,16 +105,69 @@ KEY_COLS = {"ts_code", "ann_date", "end_date", "trade_date", "f_ann_date", "in_d
 CHUNK_ROWS = 500_000                 # 原始表每批读取的行数，也是每个分片文件的最大行数（控制内存峰值）
 BASE_BLOCK_DAYS = 60                 # base_grids 每批的交易日数
 
-# 按表登记的剔除规则（查询阶段执行；validate_frame 的封存校验不放宽）。没有登记的表出现越线日期，导出整体失败。
+# ---------------- 日期列的两类上限（用户 2026-10-12 裁定） ----------------
+# 观测日期（公告日、交易日、日历日、解禁日、调入调出日等：那一天才知道的信息）≤ END（20231229）；
+# 期间标签（报告期 end_date 等：说的是哪个期间，不是哪天知道的）≤ PERIOD_END（20231231，不涉及 2024 年的任何期间）。
+# 按表显式列出每个日期列属于哪一类；没有列出的日期列一律按观测日期处理（从严）。
+PERIOD_END = "20231231"
+OBS, PERIOD = "observation", "period"
+DATE_KINDS = {
+    "base_grids": {"trade_date": OBS},
+    "trade_cal": {"cal_date": OBS},
+    "dividends": {"ex_date": OBS},
+    "daily": {"trade_date": OBS}, "stk_limit": {"trade_date": OBS}, "daily_basic": {"trade_date": OBS},
+    "moneyflow": {"trade_date": OBS}, "margin_detail": {"trade_date": OBS}, "limit_list_d": {"trade_date": OBS},
+    "top_inst": {"trade_date": OBS}, "block_trade": {"trade_date": OBS}, "cyq_perf": {"trade_date": OBS},
+    "top10_holders": {"ann_date": OBS, "end_date": PERIOD},
+    "forecast": {"ann_date": OBS, "end_date": PERIOD},
+    "express": {"ann_date": OBS, "end_date": PERIOD},
+    "stk_holdertrade": {"ann_date": OBS},
+    "repurchase": {"ann_date": OBS},
+    "stk_holdernumber": {"ann_date": OBS, "end_date": PERIOD},
+    "income": {"ann_date": OBS, "f_ann_date": OBS, "end_date": PERIOD},
+    "index_member_all": {"in_date": OBS, "out_date": OBS},
+    "share_float": {"ann_date": OBS, "float_date": OBS},
+    "pledge_stat": {"end_date": OBS},          # 没有公告日：以 end_date 作为观测日期
+    "stk_surv": {"surv_date": OBS},
+}
+
+
+def date_kind(table, col):
+    """日期列的类别：显式登记的按登记；没有登记的按观测日期（从严）。"""
+    return DATE_KINDS.get(table.split("/")[-1], {}).get(col, OBS)
+
+
+def date_limit(table, col):
+    return PERIOD_END if date_kind(table, col) == PERIOD else END
+
+
+# 按表登记的剔除规则（查询阶段执行；validate_frame 不放宽）。没有登记的表出现越线日期，导出整体失败。
 # 每条：rule 规则名、column 列、above 剔除该列（非空且）大于此值的行、condition 条件、reason 理由。
-# 剔除的行数逐表记进 MANIFEST.dropped_rows。
+# 剔除的行数和保留的行数逐表记进 MANIFEST.dropped_rows。
+_PERIOD_REASON = ("期间标签（报告期）在 2024 年的行：设计期内不存在这个期间，导出只到期间标签 20231231"
+                  "（用户 2026-10-12 裁定）。validate_frame 不放宽，没有登记规则的表出现越线日期仍整体失败")
 DROP_RULES = {
     "top10_holders": {
-        "rule": "end_date_after_seal", "column": "end_date", "above": END,
+        "rule": "period_after_2023", "column": "end_date", "above": PERIOD_END,
+        "condition": f"end_date > {PERIOD_END}",
+        "reason": _PERIOD_REASON + "。本机实测 002439.SZ 于 20231228 公告、end_date=20240104 的 20 行（报告期晚于公告日，"
+                                   "属数据源异常）",
+    },
+    "forecast": {
+        "rule": "period_after_2023", "column": "end_date", "above": PERIOD_END,
+        "condition": f"end_date > {PERIOD_END}",
+        "reason": _PERIOD_REASON + "。本机实测 65 行（2023 年内公告 2024 年一季报等的预告，end_date 最大 20240331）",
+    },
+    "stk_holdernumber": {
+        "rule": "period_after_2023", "column": "end_date", "above": PERIOD_END,
+        "condition": f"end_date > {PERIOD_END}",
+        "reason": _PERIOD_REASON + "。本机实测 4 行",
+    },
+    "pledge_stat": {
+        "rule": "observation_after_seal", "column": "end_date", "above": END,
         "condition": f"end_date > {END}",
-        "reason": "报告期截止日越过封存线的行（本机实测 002439.SZ 于 20231228 公告、end_date=20240104 的 20 行，"
-                  "报告期晚于公告日，属数据源异常）。这类行在设计期内没有可用的报告期，剔除不影响 PIT 口径；"
-                  "validate_frame 不放宽，其他表出现越线日期仍整体失败（用户 2026-10-12 裁定）",
+        "reason": "pledge_stat 没有公告日，以 end_date 作为观测日期，只保留 ≤ 20231229 的行（用户 2026-10-12 裁定）；"
+                  "保留的行数写进 MANIFEST，行数过少时 E7 的质押过滤项标为“设计期数据不可用”",
     },
 }
 
@@ -153,8 +211,10 @@ def validate_frame(table, df, universe=None):
         v = _dates(df[c])
         if len(v):
             lo, hi = v.min(), v.max()
-            if hi > END:
-                raise SnapshotError(f"{table}.{c} 最大值 {hi} 晚于封存线 {END}")
+            lim = date_limit(table, c)
+            if hi > lim:
+                kind = "期间标签" if lim == PERIOD_END else "观测日期"
+                raise SnapshotError(f"{table}.{c} 最大值 {hi} 晚于封存线（{kind}上限 {lim}）")
             ranges[c] = [lo, hi]
     name = table.split("/")[-1]
     if name in FIN_TABLES:
@@ -243,8 +303,8 @@ def _queries(con, table, cols, rule):
     if rule == "float":
         lo = (pd.Timestamp(START) - pd.Timedelta(days=7)).strftime("%Y%m%d")
         return use, [q("float_date>=? AND float_date<=? AND ann_date<=?", (lo, END, END))]
-    if rule == "end":
-        return use, [q("end_date>=? AND end_date<=?", (START, END))]
+    if rule == "end":                      # 上限由登记的剔除规则执行并计数（pledge_stat）
+        return use, [q("CAST(end_date AS TEXT)>=?", (START,))]
     if rule == "surv":
         return use, [q("surv_date>=? AND surv_date<=?", (START, END))]
     raise ValueError(rule)
@@ -491,11 +551,12 @@ def _write_raw(con, family, tmp, universe, tables, chunk_rows, max_bytes):
             continue
         use, it = r
         w = PartWriter(tmp, f"raw/{t}", universe, columns=use, chunk_rows=chunk_rows, max_bytes=max_bytes)
-        n_drop = 0
+        n_drop = n_kept = 0
         for df in it:
             df = df[df["ts_code"].astype(str).isin(suf)].reset_index(drop=True)
             df, n = apply_drop_rules(t, df)
             n_drop += n
+            n_kept += len(df)
             w.add(df)
         if t == "daily_basic":                               # D-R1b-8：窗口前公告的解禁所需的 float_share
             sf = _select(con, "share_float", *TABLE_SPECS["share_float"], family, chunk_rows) \
@@ -508,7 +569,8 @@ def _write_raw(con, family, tmp, universe, tables, chunk_rows, max_bytes):
         files += w.close()
         if t in DROP_RULES:
             d = DROP_RULES[t]
-            dropped[t] = {"rule": d["rule"], "condition": d["condition"], "reason": d["reason"], "rows": n_drop}
+            dropped[t] = {"rule": d["rule"], "condition": d["condition"], "reason": d["reason"], "rows": n_drop,
+                          "kept": n_kept}
     return files, missing, dropped
 
 
@@ -602,7 +664,125 @@ def _write_small(tmp, name, df, universe, max_bytes):
     return w.close()
 
 
-def manifest_date_max(manifest):
-    """清单里所有文件、所有日期列的最大值。"""
-    return max((r[1] for f in manifest["files"] for r in f["date_ranges"].values()), default=None)
+# ---------------- 只扫描、不写文件（--check-only） ----------------
 
+def _scan_dates(table, df):
+    """每个日期列：合法值的最大值、超过该列上限的行数、非 YYYYMMDD 的行数。"""
+    out = {}
+    for c in df.columns:
+        if not is_date_col(c):
+            continue
+        v = df[c].astype("string").fillna("").str.strip()
+        v = v[v != ""]
+        ok = v.str.fullmatch(r"\d{8}").fillna(False).to_numpy(bool)
+        good = v[ok]
+        lim = date_limit(table, c)
+        out[c] = {"kind": date_kind(table, c), "limit": lim, "max": str(good.max()) if len(good) else None,
+                  "over": int((good > lim).sum()), "malformed": int((~ok).sum())}
+    return out
+
+
+def _merge_scan(acc, new):
+    for c, x in new.items():
+        a = acc.setdefault(c, dict(x, over=0, malformed=0, max=None))
+        a["over"] += x["over"]
+        a["malformed"] += x["malformed"]
+        if x["max"] is not None and (a["max"] is None or x["max"] > a["max"]):
+            a["max"] = x["max"]
+
+
+def check_only(con, *, family=FAMILY, loader=None, tables=None, chunk_rows=CHUNK_ROWS):
+    """按导出时同样的读取、股票范围过滤、剔除规则和封存校验，一次性扫描所有表、所有日期列，**不写任何文件**。
+    返回报告：每张表各日期列的最大值和越线行数（剔除前 / 剔除后）、会被剔除的行数、validate_frame 会报的错。
+    ok = True 表示照现在的规则导出不会被封存校验拦下。"""
+    if not family:
+        raise ValueError("check_only 需要显式传 family（S10）")
+    _guard(family)
+    base = (loader or default_loader)(con, family)
+    dates = [str(d) for d in base["dates"]]
+    rep = {"family": family, "end": END, "period_end": PERIOD_END, "chunk_rows": chunk_rows,
+           "base": {"n_dates": len(dates), "date_min": dates[0] if dates else None,
+                    "date_max": dates[-1] if dates else None, "error": None},
+           "tables": {}, "missing_tables": []}
+    try:
+        _, universe, _ = base_meta(base)
+    except SnapshotError as e:
+        rep["base"]["error"] = str(e)
+        universe = [str(c) for c in np.asarray(base["codes"]).astype(str)[universe_mask(base)]]
+    rep["base"]["n_codes"] = len(universe)
+    suf = set(_suffix(universe))
+    for t in (tables or TABLE_SPECS):
+        cols, rule = TABLE_SPECS[t]
+        r = iter_select(con, t, cols, rule, family, chunk_rows)
+        if r is None:
+            rep["missing_tables"].append(t)
+            continue
+        _, it = r
+        st = {"rows_read": 0, "rows_in_universe": 0, "dropped": 0, "kept": 0, "drop_rule": None,
+              "dates_before_drop": {}, "dates_after_drop": {}, "errors": []}
+        if t in DROP_RULES:
+            st["drop_rule"] = DROP_RULES[t]["condition"]
+
+        def take(df):
+            _merge_scan(st["dates_before_drop"], _scan_dates(t, df))
+            df, n = apply_drop_rules(t, df)
+            st["dropped"] += n
+            st["kept"] += len(df)
+            _merge_scan(st["dates_after_drop"], _scan_dates(t, df))
+            try:
+                validate_frame(f"raw/{t}", df, universe)
+            except SnapshotError as e:
+                if str(e) not in st["errors"] and len(st["errors"]) < 5:
+                    st["errors"].append(str(e))
+        for df in it:
+            st["rows_read"] += len(df)
+            df = df[df["ts_code"].astype(str).isin(suf)].reset_index(drop=True)
+            st["rows_in_universe"] += len(df)
+            take(df)
+        if t == "daily_basic" and "share_float" in (tables or TABLE_SPECS):
+            sf = _select(con, "share_float", *TABLE_SPECS["share_float"], family, chunk_rows)
+            if sf is not None:
+                pre = float_base_pre(con, family, sf[sf["ts_code"].astype(str).isin(suf)])
+                if len(pre):
+                    take(pre.reindex(columns=list(cols)))
+        rep["tables"][t] = st
+    rep["ok"] = rep["base"]["error"] is None and not any(x["errors"] for x in rep["tables"].values())
+    return rep
+
+
+def format_check(rep):
+    """check_only 报告 → 文本。"""
+    L = [f"[check-only] family={rep['family']}；观测日期上限 {rep['end']}，期间标签上限 {rep['period_end']}；"
+         f"不写任何文件",
+         f"base：{rep['base']['n_dates']} 个交易日 {rep['base']['date_min']}..{rep['base']['date_max']}，"
+         f"股票范围 {rep['base'].get('n_codes')} 只" + (f"；错误：{rep['base']['error']}" if rep['base']['error'] else ""),
+         "", "| 表 | 日期列 | 类别 | 上限 | 最大值（剔除前） | 越线行（剔除前） | 最大值（剔除后） | 越线行（剔除后） "
+             "| 非法格式 | 剔除规则 | 剔除行 | 保留行 |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for t, st in rep["tables"].items():
+        cols = st["dates_before_drop"] or {"—": None}
+        for c in cols:
+            b = st["dates_before_drop"].get(c) or {}
+            a = st["dates_after_drop"].get(c) or {}
+            L.append(f"| {t} | {c} | {b.get('kind', '—')} | {b.get('limit', '—')} | {b.get('max')} | {b.get('over', 0)} "
+                     f"| {a.get('max')} | {a.get('over', 0)} | {b.get('malformed', 0)} | {st['drop_rule'] or '—'} "
+                     f"| {st['dropped']} | {st['kept']} |")
+    errs = [(t, e) for t, st in rep["tables"].items() for e in st["errors"]]
+    L += ["", "validate_frame 会报的错（照现在的规则导出会被拦下）：" if errs else "validate_frame 不会报错。"]
+    L += [f"- {t}：{e}" for t, e in errs]
+    if rep["missing_tables"]:
+        L.append(f"缺表：{rep['missing_tables']}")
+    L.append(f"结论：{'可以导出' if rep['ok'] else '不能导出'}")
+    return "\n".join(L) + "\n"
+
+
+def manifest_date_max(manifest):
+    """清单里所有文件、所有**观测日期**列的最大值（期间标签另见 manifest_period_max）。"""
+    return max((r[1] for f in manifest["files"] for c, r in f["date_ranges"].items()
+                if date_kind(f["table"], c) == OBS), default=None)
+
+
+def manifest_period_max(manifest):
+    """清单里所有期间标签列（报告期等）的最大值；上限 PERIOD_END。"""
+    return max((r[1] for f in manifest["files"] for c, r in f["date_ranges"].items()
+                if date_kind(f["table"], c) == PERIOD), default=None)
