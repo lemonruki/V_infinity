@@ -2,6 +2,12 @@
 """A8 试验台账 + 封存强制测试。"""
 import pytest
 
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _checkout import package_path  # noqa: E402
+
 from vinf.research.protocol import (guard_range, ResearchSealedError,
                                     register_experiment, experiment_count,
                                     SEAL_FROM, SEAL2_FROM, SEAL2_TO)
@@ -27,7 +33,7 @@ def test_guard_2016_unseal():
     test_seal_guard_v2.test_5；这里模拟数据层脚本路径验证可读。"""
     import vinf.research.protocol as P
     orig = P._detect_caller
-    P._detect_caller = lambda: "D:/stockdb/vinf_factors/scripts/backfill_batch2.py"
+    P._detect_caller = lambda: package_path("scripts", "backfill_batch2.py")   # 本份代码的数据层脚本（主仓 / worktree 都成立）
     try:
         assert guard_range("20160101", "20191231", unseal=True,
                            purpose="A10_truncation_test") == ("20160101", "20191231")
@@ -69,7 +75,7 @@ def test_guard_exempt_purpose_allowed():
     """R4：豁免项（A10/质检/回补）可以通过（v2：限数据层调用方）。"""
     import vinf.research.protocol as P
     orig = P._detect_caller
-    P._detect_caller = lambda: "D:/stockdb/vinf_factors/scripts/prep_daily.py"
+    P._detect_caller = lambda: package_path("scripts", "prep_daily.py")
     try:
         assert guard_range("20160101", "20191231", unseal=True,
                            purpose="A10_truncation_test") == ("20160101", "20191231")

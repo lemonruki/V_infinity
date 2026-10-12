@@ -14,9 +14,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from vinf.research import protocol as P
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _checkout import package_path  # noqa: E402
+
 TEST_CALLER = os.path.abspath(__file__).replace("\\", "/")  # 研究脚本（非白名单/非数据层）
-PLANFILL_CALLER = "D:/stockdb/vinf_factors/vinf/bt/planfill.py"
-BACKFILL_CALLER = "D:/stockdb/vinf_factors/scripts/backfill_batch2.py"
+# 守卫把白名单模块锚定在本份代码的包根上（按绝对路径比对，守卫不改）。原来写死主仓路径
+# D:/stockdb/vinf_factors/...，在 worktree 里必然对不上；改成从本份代码的包根推出，主仓里与原值相同。
+PLANFILL_CALLER = package_path("vinf", "bt", "planfill.py")
+BACKFILL_CALLER = package_path("scripts", "backfill_batch2.py")
 
 PROD_ENTRY = dict(study="production_planfill", purpose="forward_execution",
                   range=["20260101", "20991231"], status="open", max_uses=-1,
