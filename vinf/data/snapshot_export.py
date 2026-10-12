@@ -18,8 +18,12 @@
    不导出 namechange、stock_basic 这类表；行业成分在窗口之后才退出的，out_date 置空（截至 20231229 的状态）；
    退市只以截至 20231229 的状态网格（base_grids.delist）导出；
 4. 读取一律经过 S10 守卫，family = research_snapshot（load_base 带 family；原始表逐表过 pit_grids.s10_guard）。
-窗口前的读取只有两类，都沿用已裁定的例外：财报类表最早到 20170101（C3c 裁定）；top10_holders 为判断“是否首次公告”
-往前看 3 年，**只导出键和日期列，数值列置空**（C3a 裁定 3：窗口前只读日期，不读数值）。
+窗口前的读取只有三类，都沿用已裁定的例外：财报类表最早到 20170101（C3c 裁定）；top10_holders 为判断“是否首次公告”
+往前看 3 年，**只导出键和日期列，数值列置空**（C3a 裁定 3：窗口前只读日期，不读数值）；daily_basic 的 float_share
+（D-R1b-8：窗口前公告、解禁日在窗口内的限售解禁，只导出公告日之前最近一个交易日的那一行，最早到 20170101，
+**其他数值列置空**）。
+
+可复现（D-D1-6 裁定）：工作区有未提交改动、或取不到 commit 时拒绝导出（清单里的 commit 必须能还原导出代码）。
 """
 import hashlib
 import json
@@ -105,6 +109,12 @@ def _dates(s):
     return v
 
 
+PRE_ALLOWED = {                                    # 窗口前允许的行：表 → (日期列, 最早日期, 可以有值的非键列)
+    "top10_holders": ("ann_date", PRE_KEYS_FROM, ()),
+    "daily_basic": ("trade_date", FIN_FLOOR, ("float_share",)),
+}
+
+
 def validate_frame(table, df, universe=None):
     """单个表的封存检查；返回 {日期列: [min, max]}。"""
     if table in FORBIDDEN_TABLES or table.split("/")[-1] in FORBIDDEN_TABLES:
@@ -128,8 +138,9 @@ def validate_frame(table, df, universe=None):
             if c in ranges and ranges[c][0] < FIN_FLOOR:
                 raise SnapshotError(f"{table}.{c} 最小值 {ranges[c][0]} 早于 {FIN_FLOOR}")
     elif name in TABLE_SPECS or table == "base_grids":
-        # 窗口前的行：只有 top10_holders 允许（[PRE_KEYS_FROM, START)，只能有键和日期列）；
-        # share_float 的公告日可以早于窗口（解禁安排，D-R1b-7），按 float_date 选行
+        # 窗口前的行：只有 PRE_ALLOWED 里的表允许（top10_holders 只能有键和日期列、不早于 PRE_KEYS_FROM；
+        # daily_basic 只能有 float_share、不早于 FIN_FLOOR）；share_float 的公告日可以早于窗口
+        # （解禁安排，D-R1b-7），按 float_date 选行
         checks = ("trade_date",) if name == "share_float" else ("trade_date", "ann_date")
         for c in checks:
             if c not in df.columns:
@@ -138,11 +149,12 @@ def validate_frame(table, df, universe=None):
             pre = (d != "") & (d < START)
             if not pre.any():
                 continue
-            num = [x for x in df.columns if x not in KEY_COLS]
-            if name != "top10_holders" or df.loc[pre, num].notna().any().any() \
-                    or (d[pre] < PRE_KEYS_FROM).any():
-                raise SnapshotError(f"{table}.{c} 有早于窗口 {START} 的行（只有 top10_holders 允许，"
-                                    f"且只能有键和日期列、不早于 {PRE_KEYS_FROM}）")
+            rule = PRE_ALLOWED.get(name)
+            num = [x for x in df.columns if x not in KEY_COLS and (rule is None or x not in rule[2])]
+            if rule is None or rule[0] != c or df.loc[pre, num].notna().any().any() \
+                    or (d[pre] < rule[1]).any():
+                raise SnapshotError(f"{table}.{c} 有早于窗口 {START} 的行（只有 top10_holders 允许键和日期列、"
+                                    f"不早于 {PRE_KEYS_FROM}；daily_basic 只允许 float_share、不早于 {FIN_FLOOR}）")
     if universe is not None and "ts_code" in df.columns:
         out = set(df["ts_code"].astype(str).str[:6]) - set(universe)
         if out:
@@ -210,6 +222,25 @@ def _select(con, table, cols, rule, family):
     raise ValueError(rule)
 
 
+def float_base_pre(con, family, share_float):
+    """D-R1b-8：窗口前公告、解禁日在窗口内的限售解禁，各导出公告日之前最近一个（float_share 有值的）交易日的
+    daily_basic 行，只有 ts_code、trade_date、float_share 三列有值，trade_date ∈ [FIN_FLOOR, START)。
+    PITGrids.float_events 在快照上取到的分母与本机完全相同（它取的就是公告日之前最近的有值行）。"""
+    _guard(family)
+    if share_float is None or not len(share_float):
+        return pd.DataFrame(columns=["ts_code", "trade_date", "float_share"])
+    ann = share_float["ann_date"].astype(str).str.strip()
+    need = share_float.loc[(ann < START) & (ann > FIN_FLOOR), ["ts_code"]].assign(ann=ann)
+    rows = []
+    for code, a in need.drop_duplicates().itertuples(index=False):
+        r = con.execute("SELECT ts_code, trade_date, float_share FROM daily_basic WHERE ts_code=? "
+                        "AND trade_date>=? AND trade_date<? AND float_share IS NOT NULL AND float_share<>'' "
+                        "ORDER BY trade_date DESC LIMIT 1", (code, FIN_FLOOR, a)).fetchone()
+        if r is not None:
+            rows.append(r)
+    return pd.DataFrame(rows, columns=["ts_code", "trade_date", "float_share"]).drop_duplicates()
+
+
 def default_loader(con, family):
     """真实数据：research_engine.load_base（带 family 守卫，截到 END）+ engine2.augment_base。"""
     import sys
@@ -273,6 +304,12 @@ def raw_frames(con, family, universe, tables=None):
             missing.append(t)
             continue
         out[f"raw/{t}"] = df[df["ts_code"].astype(str).isin(suf)].reset_index(drop=True)
+    if "raw/daily_basic" in out and "raw/share_float" in out:
+        pre = float_base_pre(con, family, out["raw/share_float"])
+        if len(pre):
+            db = out["raw/daily_basic"]
+            pre = pre.reindex(columns=db.columns)            # 其他数值列置空
+            out["raw/daily_basic"] = pd.concat([pre, db], ignore_index=True)
     return out, missing
 
 
@@ -344,6 +381,10 @@ def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=M
         raise ValueError("export 需要显式传 family（S10）")
     if os.path.exists(out_dir):
         raise FileExistsError(f"{out_dir} 已存在：快照目录只写一次，不覆盖")
+    commit, dirty = git_commit()
+    if not commit or dirty is not False:
+        raise SnapshotError("工作区有未提交的改动（或取不到 commit）：先提交再导出，保证快照可由清单里的 commit 复现"
+                            "（D-D1-6）")
     tmp = out_dir + ".partial"
     if os.path.exists(tmp):
         shutil.rmtree(tmp)
@@ -373,7 +414,6 @@ def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=M
                 files.append({"path": rel, "table": name, "rows": int(len(part)),
                               "bytes": os.path.getsize(p), "sha256": _sha256(p),
                               "date_ranges": validate_frame(name, part, universe)})
-        commit, dirty = git_commit()
         manifest = {"kind": "V_infinity research snapshot", "family": family, "start": START, "end": END,
                     "fin_floor": FIN_FLOOR, "pilot": bool(pilot), "commit": commit, "dirty": dirty,
                     "created_at": now_cn().strftime("%Y-%m-%d %H:%M:%S"),

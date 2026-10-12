@@ -20,6 +20,19 @@ from synth_tables import load_into, make_synth_tables  # noqa: E402
 from vinf.data import snapshot_export as X  # noqa: E402
 
 
+CLEAN = ("0" * 40, False)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def clean_tree():
+    """D-D1-6：导出要求工作区干净。测试在开发中的工作区里也要能跑，这里把 git 状态固定成“干净”；
+    拒绝导出的行为在 test_dirty_or_unknown_tree_refuses_export 里单独测。"""
+    mp = pytest.MonkeyPatch()
+    mp.setattr(X, "git_commit", lambda: CLEAN)
+    yield
+    mp.undo()
+
+
 @pytest.fixture(scope="module")
 def world():
     base, truth = make_synth_base(T=300, N=60, seed=2)            # 20200102..20210224
@@ -204,6 +217,62 @@ def test_guard_and_no_overwrite(world, tmp_path):
     _export(world, tmp_path / "once", pilot=True, pilot_bytes=50_000)
     with pytest.raises(FileExistsError):
         _export(world, tmp_path / "once", pilot=True, pilot_bytes=50_000)
+
+
+@pytest.mark.parametrize("state", [("abc", True), (None, None), ("abc", None)])
+def test_dirty_or_unknown_tree_refuses_export(world, tmp_path, monkeypatch, state):
+    """D-D1-6：工作区有未提交改动、或取不到 commit / 状态 → 拒绝导出，不留任何目录。"""
+    monkeypatch.setattr(X, "git_commit", lambda: state)
+    out = tmp_path / "d"
+    with pytest.raises(X.SnapshotError, match="未提交"):
+        _export(world, out, pilot=True, pilot_bytes=50_000)
+    assert not out.exists() and not (tmp_path / "d.partial").exists()
+
+
+def test_manifest_records_clean_commit(snap):
+    _, m, _ = snap
+    assert m["commit"] == CLEAN[0] and m["dirty"] is False
+
+
+def test_pre_window_float_share_rows(world, tmp_path):
+    """D-R1b-8：窗口前公告、解禁日在窗口内的解禁，只导出公告日之前最近一个交易日的 daily_basic.float_share
+    （最早 20170101，其他数值列为空）；PITGrids 在快照上算出的解禁比例与原库完全一致。"""
+    from vinf.data import pit_grids as PG
+    b, tables = world
+    sf = tables["share_float"]
+    pre = sf[sf["ann_date"] < X.START].iloc[0]
+    code, ann = pre["ts_code"], pre["ann_date"]
+    extra = [("INSERT INTO daily_basic (ts_code, trade_date, float_share, turnover_rate, pe_ttm) VALUES (?,?,?,?,?)",
+              (code, d, v, 1.5, 20.0)) for d, v in (("20161230", 1.0), ("20170103", 2.0),
+                                                     ("20180102", 3.0), (ann, 9.0))]   # 公告当天那行不能要
+    extra.append(("INSERT INTO daily_basic (ts_code, trade_date, float_share) VALUES (?,?,?)",
+                  (code, "20170105", None)))
+    out = tmp_path / "f"
+    m = _export(world, out, extra=extra)
+    db = pd.read_parquet(out / "raw" / "daily_basic.parquet")
+    p = db[db["trade_date"] < X.START]
+    assert len(p) >= 1 and (p["trade_date"] >= X.FIN_FLOOR).all()
+    assert p.drop(columns=["ts_code", "trade_date", "float_share"]).isna().all().all()
+    mine = p[p["ts_code"] == code]
+    assert mine["trade_date"].tolist() == ["20180102"] and float(mine["float_share"].iloc[0]) == 3.0
+    raw = {f["table"].split("/", 1)[1]: pd.read_parquet(out / f["path"]) for f in m["files"]
+           if f["table"].startswith("raw/")}
+    with pytest.raises(X.SnapshotError, match="daily_basic"):
+        X.validate_frame("raw/daily_basic", p.assign(turnover_rate=1.0))
+    with pytest.raises(X.SnapshotError, match="daily_basic"):
+        X.validate_frame("raw/daily_basic", p.assign(trade_date="20161230"))
+    orig = _con(tables, extra)
+    snapc = load_into(sqlite3.connect(":memory:"), raw)
+    keep = np.flatnonzero(X.universe_mask(b))
+    try:
+        res = [PG.PITGrids(c, b["dates"], np.asarray(b["codes"])[keep], family="synthetic_test",
+                           fin_history_start="20170102").float_events() for c in (orig, snapc)]
+    finally:
+        orig.close()
+        snapc.close()
+    a, s2 = (r.sort_values(["ts_code", "ann_date", "float_date"]).reset_index(drop=True) for r in res)
+    np.testing.assert_array_equal(a["float_ratio"].to_numpy(float), s2["float_ratio"].to_numpy(float))
+    assert (a["base_src"] == "pre_window").any()
 
 
 def test_cli_pilot(world, tmp_path, capsys):
