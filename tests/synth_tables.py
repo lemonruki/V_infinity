@@ -70,7 +70,7 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
     elig = rng.random(N) < margin_frac
     m = traded & elig[None, :]
     tt, jj = np.where(m)
-    rzye = np.exp(rng.normal(10.0, 1.0, N))[jj] * (1 + 0.001 * tt)     # 万元
+    rzye = np.exp(rng.normal(10.0, 1.0, N))[jj] * (1 + 0.001 * tt) * 1e4   # 元（SCHEMA 2026-10-12 更正）
     md = pd.DataFrame({
         "ts_code": np.array(ts)[jj], "trade_date": np.array(dates)[tt],
         "rzye": np.round(rzye * np.exp(rng.normal(0, 0.02, len(tt))), 2),

@@ -195,7 +195,7 @@ class PITGrids:
         return self._rename(g, {c: f"mf_{c}" for c in cols}, "moneyflow")
 
     def margin(self, cols=("rzye",), *, lag=None, return_info=False):
-        """规则 1：第 t 行 = 沪市前 1 个、深市前 2 个交易日的 margin_detail（单位万元，见 SCHEMA）。
+        """规则 1：第 t 行 = 沪市前 1 个、深市前 2 个交易日的 margin_detail（单位元，见 SCHEMA 的 2026-10-12 更正）。
         键名 margin_<列>_lag。lag 默认 MARGIN_LAG（按交易所），任何交易所小于 1 都拒绝。
         rzye 在 SCHEMA 里；rzmre 等其他列按 Tushare 官方字段名，运行时缺列直接 KeyError。"""
         lag = dict(MARGIN_LAG if lag is None else lag)
