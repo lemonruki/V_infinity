@@ -176,3 +176,17 @@ def test_research_run_with_snapshot_source(tmp_path):
     assert rep["window"][1] <= X.END and rep["family"] == FAMILY
     with pytest.raises(SystemExit, match="snapshot"):
         RR.main(["--family", FAMILY, "--start-order", "REVIEW_999", "--data", "s3://x"])
+
+
+def test_period_labels_up_to_20231231_load_and_2024_rejected(world, tmp_path):
+    """D-D1-9：期间标签（报告期）到 20231231 的快照可以加载；清单里期间标签写着 2024 年就拒绝。"""
+    _, _, out = world
+    m = S.verify(str(out))
+    assert X.manifest_period_max(m) <= X.PERIOD_END and X.manifest_date_max(m) <= X.END
+    d = _copy(out, tmp_path / "p1")
+    mm = json.loads((d / "MANIFEST.json").read_text(encoding="utf-8"))
+    f = next(x for x in mm["files"] if x["table"] == "raw/forecast")
+    f["date_ranges"]["end_date"] = ["20200331", "20240331"]
+    (d / "MANIFEST.json").write_text(json.dumps(mm, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(S.SnapshotRejected, match="期间标签上限"):
+        S.verify(str(d))

@@ -540,6 +540,7 @@
   剔除并计数（原来 SQL 里就截掉，计不到数）。manifest_date_max 改为只看观测日期列，另有 manifest_period_max；
   加载器（D1b）相应检查期间标签上限。
 - **待定**：pledge_stat 保留行数要等 Zcode 跑 `--check-only` 或导出后才知道；“过少”的门槛请审查方给出，届时再改 E7 卡片。
+
 ---
 
 ### D-D1-10 财报下限按实际公告日校验（审查方裁定，守卫改动）
@@ -553,6 +554,9 @@
   实际公告日 ≥ 20170101 的全部财报行，所以云端算出的 is_first 与本机一致，不需要补导出键列（合成数据上两种窗口起点都有测试）。
   唯一可能不一致的情形：ann_date 晚于 20231229、实际公告日却在窗口内的行（本机会读，快照按封存线不导出）；
   fin_early_ann 里另记了这类行数（rows_ann_after_end_actual_in_window），不为 0 时请告知。
+
+---
+
 ## D1b 快照加载器（`vinf/data/snapshot.py`、`research_run.py --data snapshot:<路径>`）
 
 ### D-D1b-1 加载时的校验范围

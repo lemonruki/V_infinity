@@ -9,7 +9,8 @@
 
 加载前先按 MANIFEST.json 校验，任何一项不通过就拒绝加载（SnapshotRejected）：
 1. 清单里的每个文件都在，sha256 一致，行数一致；
-2. 清单记录的、以及实际读出来的所有日期列最大值都 ≤ 20231229（重读时复用导出端的 validate_frame，
+2. 清单记录的、以及实际读出来的日期列最大值：观测日期 ≤ 20231229，期间标签（报告期）≤ 20231231
+   （D-D1-9；重读时复用导出端的 validate_frame，
    禁止字段、窗口前规则一并复核）；
 3. 清单的 end 不晚于 S10 设计期终点；试点快照（pilot）默认拒绝用于研究。
 
@@ -57,6 +58,9 @@ def verify(path, *, allow_pilot=False):
     hi = X.manifest_date_max(m)
     if hi is not None and hi > X.END:
         raise SnapshotRejected(f"清单记录的日期上限 {hi} 晚于 {X.END}")
+    pe = X.manifest_period_max(m)
+    if pe is not None and pe > X.PERIOD_END:
+        raise SnapshotRejected(f"清单记录的期间标签上限 {pe} 晚于 {X.PERIOD_END}")
     for f in m["files"]:
         p = os.path.join(path, f["path"])
         if not os.path.exists(p):
