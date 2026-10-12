@@ -113,6 +113,9 @@ def test_run_combo_subset(world, tmp_path):
     assert res["cost_model"]["commission"] > 0 and res["cost_model"]["slippage_each_side"] > 0
     md = C.to_markdown(res)
     assert "交易成本" in md and "持仓市值分位" in md and "市值中性 rank IC" in md
+    assert "## 封存段候选" in md and "e10_seal_ratio" in md
+    for c in res["candidates"]:
+        assert f"| {c} |" in md.split("## 封存段候选")[1]
     assert "不是独立证据" in md and "显著" not in md and "有效" not in md
     C.save(res, str(tmp_path / "o"))
     assert json.loads((tmp_path / "o" / "combo.json").read_text(encoding="utf-8"))["n_configs"] == 11
@@ -121,10 +124,11 @@ def test_run_combo_subset(world, tmp_path):
 def test_cap_and_guards(world, tmp_path):
     base, feats, cats, _ = world
     p = str(tmp_path / "t.jsonl")
-    for _ in range(115):
-        trials.register("combo", "combo_grid_2022_2023", "x", {}, "a", "b", {}, _fallback_path=p)
+    g = C.grid()
+    trials.register("combo", "combo_grid_2022_2023", g[0].cid, {}, "a", "b", {"rank_ic_mean": 0.0},
+                    n_configs=116, _fallback_path=p)                       # 已用 116（台账前缀 = 第 1 个配置）
     with pytest.raises(RuntimeError, match="上限 120"):
-        C.run_combo(base, feats, cats, trials_path=p, configs=C.grid()[:6])
+        C.run_combo(base, feats, cats, trials_path=p, configs=g[:6])        # 新增 5 → 121 > 120
     cfg = C.Config("x", "ridge", 0.1, 10, "split", 10, 10)
     U = C.E.default_universe(base)
     X, _ = C.build_tensor(feats, U)
@@ -166,3 +170,127 @@ def test_cost_model_reports_and_stops_without_costs(monkeypatch):
     monkeypatch.setattr(EG, "FEE", 0.0)
     with pytest.raises(RuntimeError, match="停下报告"):
         C.cost_model()
+
+
+# ---------------- D-SO2-5：交互项按行构建，与旧路径（整张设计张量）逐项等价；复算核对；逐个写出 ----------------
+
+def _eval_all(cfg, base, feats, cats, labels, materialize):
+    U = C.E.default_universe(base)
+    names = list(feats)
+    X, _ = C.build_tensor(feats, U)
+    Y = C.targets(base, U)
+    st = C.state_codes(labels, base["T"])
+    fwd = {h: C.E.forward_returns(base, h, seal_to=C.LAST_TEST) for h in (1, 5, 10, 20)}
+    s = C.score_config(cfg, X, [cats[n] for n in names], Y, U, base["dates"], st, materialize=materialize)
+    r = C.evaluate_config(cfg, s, base, U, fwd, fwd[1], st, C.default_portfolio(base))
+    return s, r
+
+
+def _flat(r):
+    out = {}
+    for k, v in r.items():
+        if k == "config":
+            continue
+        if isinstance(v, dict):
+            for k2, v2 in _flat(v).items():
+                out[f"{k}.{k2}"] = v2
+        elif isinstance(v, np.ndarray):
+            out[k] = v
+        else:
+            out[k] = v
+    return out
+
+
+@pytest.mark.parametrize("cid", ["ridge_0.1|h10|none|H10K10", "ridge_0.1|h10|feature|H10K10",
+                                 "enet_0.001|h10|feature|H10K10", "hier_ridge_0.1|h10|feature|H10K10",
+                                 "lgbm_medium|h10|feature|H10K10"])
+def test_row_design_equals_materialized_tensor(world, cid):
+    if "lgbm" in cid:
+        pytest.importorskip("lightgbm")
+    base, feats, cats, labels = world
+    cfg = next(c for c in C.grid() if c.cid == cid)
+    s_old, r_old = _eval_all(cfg, base, feats, cats, labels, materialize=True)
+    s_new, r_new = _eval_all(cfg, base, feats, cats, labels, materialize=False)
+    assert np.isfinite(s_new).any()
+    np.testing.assert_allclose(s_new, s_old, rtol=0, atol=1e-9, equal_nan=True)
+    fo, fn = _flat(r_old), _flat(r_new)
+    assert fo.keys() == fn.keys()
+    for k in fo:
+        a, b = np.asarray(fo[k], float), np.asarray(fn[k], float)
+        np.testing.assert_allclose(b, a, rtol=0, atol=1e-9, equal_nan=True, err_msg=k)
+
+
+def test_row_design_matches_tensor_slices(world):
+    base, feats, cats, labels = world
+    U = C.E.default_universe(base)
+    X, _ = C.build_tensor(feats, U)
+    st = C.state_codes(labels, base["T"])
+    for method in ("ridge", "lgbm"):
+        cfg = C.Config("x", method, 0.1 if method == "ridge" else "medium", 10, "feature", 10, 10)
+        full = C._design(X, cfg, st)
+        for t in (100, 500, 900):
+            m = U[t]
+            np.testing.assert_array_equal(C._row_design(X[t, m], cfg, int(st[t])), full[t, m])
+
+
+def test_recheck_logged_configs_and_progress_file(world, tmp_path):
+    base, feats, cats, labels = world
+    cfgs = [c for c in C.grid() if c.cid in {"ew|h10|none|H10K10", "icw|h5|none|H5K10", "ridge_0.1|h10|feature|H10K10"}]
+    cfgs = [c for c in C.grid() if c in cfgs]
+    p = str(tmp_path / "t.jsonl")
+    C.run_combo(base, feats, cats, trials_path=p, regime_labels=labels, configs=cfgs[:2])      # 中断前登记了前 2 个
+    n_before = trials.family_total(p, "combo_grid_2022_2023")
+    prog = tmp_path / "prog.jsonl"
+    res = C.run_combo(base, feats, cats, trials_path=p, regime_labels=labels, configs=cfgs, progress_path=str(prog))
+    assert res["rechecked"] == [c.cid for c in cfgs[:2]] and res["registered"] == [cfgs[2].cid]
+    assert trials.family_total(p, "combo_grid_2022_2023") == n_before + 1           # 复算不另计
+    with open(p, encoding="utf-8") as fh:
+        recs = [json.loads(x) for x in fh]
+    marks = [r for r in recs if r.get("source") == "recheck"]
+    assert [m["factor"] for m in marks] == [c.cid for c in cfgs[:2]]
+    assert all(m["note"].startswith("已复算、结果一致") and m["metrics"]["abs_diff"] < 1e-9 for m in marks)
+    lines = prog.read_text(encoding="utf-8").splitlines()
+    assert [json.loads(x)["cid"] for x in lines] == [c.cid for c in cfgs]
+    # 台账值被改动 → 复算对不上，报错停下
+    bad = [dict(r) for r in recs]
+    for r in bad:
+        if r.get("source", "research") == "research" and r["factor"] == cfgs[0].cid:
+            r["metrics"] = dict(r["metrics"], rank_ic_mean=r["metrics"]["rank_ic_mean"] + 1e-6)
+    p2 = tmp_path / "t2.jsonl"
+    p2.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in bad
+                            if r.get("source", "research") == "research" and r["factor"] != cfgs[2].cid) + "\n",
+                  encoding="utf-8")
+    with pytest.raises(RuntimeError, match="复算不一致"):
+        C.run_combo(base, feats, cats, trials_path=str(p2), regime_labels=labels, configs=cfgs)
+
+
+def test_logged_configs_must_be_grid_prefix(world, tmp_path):
+    base, feats, cats, labels = world
+    g = C.grid()
+    p = str(tmp_path / "t.jsonl")
+    trials.register("combo", "combo_grid_2022_2023", g[1].cid, {}, "a", "b", {"rank_ic_mean": 0.1}, _fallback_path=p)
+    with pytest.raises(RuntimeError, match="前缀"):
+        C.run_combo(base, feats, cats, trials_path=p, regime_labels=labels, configs=g[:3])
+
+
+def test_memprobe_reports_only_peak_memory(world, tmp_path, capsys):
+    """D-SO2-5 的内存探测：只训练第一个窗口，只输出峰值内存，不登记试验、不写结果。"""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+    import combo_memprobe
+    base, _, _, labels = world
+    import vinf.alpha.features_basic  # noqa: F401
+    from vinf.alpha import regime
+    w3j = {"features": {"mom_20": {"verdict": "存活", "direction": -1}, "vol_20": {"verdict": "存活", "direction": -1}}}
+    lj = {"features": {}}
+    for k, v in (("w3", w3j), ("lib", lj)):
+        (tmp_path / f"{k}.json").write_text(json.dumps(v, ensure_ascii=False), encoding="utf-8")
+    orig = regime.regime_labels
+    import pandas as pd
+    regime.regime_labels = lambda b, family: pd.DataFrame({"regime": labels})
+    try:
+        rc = combo_memprobe.main(["--data", "snapshot:/x", "--w3", str(tmp_path / "w3.json"),
+                                  "--lib-w3", str(tmp_path / "lib.json")], loader=lambda s, f: base)
+    finally:
+        regime.regime_labels = orig
+    out = capsys.readouterr().out
+    assert rc == 0 and "峰值内存" in out and "IC" not in out and "收益" not in out

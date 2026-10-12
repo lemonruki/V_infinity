@@ -223,7 +223,8 @@ def _hier(X, cats):
 
 
 def _design(Xm, cfg, st):
-    """状态作为输入：线性 / 分层 Ridge → 特征 × 状态交互；LightGBM → 状态哑变量。st：(T,) 状态码。"""
+    """（旧路径，只留作等价性测试的参照，D-SO2-5）整张 (T, N, K') 的设计张量：状态作为输入时，线性 / 分层 Ridge →
+    特征 × 状态交互；LightGBM → 状态哑变量。99 个特征 × 3 个状态时约 3.8GB，拼接时峰值翻倍，在真实数据上内存不足。"""
     if cfg.regime != "feature":
         return Xm
     T, N, K = Xm.shape
@@ -236,8 +237,35 @@ def _design(Xm, cfg, st):
     return np.concatenate(inter, axis=2)
 
 
-def _fit_predict(cfg, Xm, Y, U, rows, test_rows):
-    """在 rows 上训练，给 test_rows 打分。返回 {t: (股票掩码, 分数)}。"""
+def _row_design(x, cfg, s):
+    """一个交易日的设计矩阵（D-SO2-5：交互项只为当前训练、打分的行构建）。x：(n, K) float32；s：当天的状态码。
+    与 _design 逐元素相同：哑变量是 float32 的 0 / 1，交互项 = x × 哑变量，列的顺序 = [状态 0 块, 状态 1 块, 状态 2 块]；
+    LightGBM = [x, 哑变量]。"""
+    n = x.shape[0]
+    D = np.zeros((n, len(STATES)), np.float32)
+    D[:, s] = 1.0
+    if cfg.method == "lgbm":
+        return np.concatenate([x, D], axis=1)
+    return np.concatenate([x * D[:, k:k + 1] for k in range(len(STATES))], axis=1)
+
+
+def _stack_design(Xm, Y, U, rows, design):
+    """与 model._stack_rows 相同的取行规则（股票池内、标签有值、当天 ≥ 50 只），每行先过 design 再堆叠。"""
+    xs, ys = [], []
+    for t in rows:
+        m = U[t] & np.isfinite(Y[t])
+        if m.sum() < 50:
+            continue
+        xs.append(design(Xm[t, m], t))
+        ys.append(Y[t, m])
+    if not xs:
+        return np.zeros((0, Xm.shape[2])), np.zeros(0)
+    return np.vstack(xs), np.concatenate(ys)
+
+
+def _fit_predict(cfg, Xm, Y, U, rows, test_rows, st=None):
+    """在 rows 上训练，给 test_rows 打分。返回 {t: (股票掩码, 分数)}。st 给了（状态作为输入）就按行构建交互项。"""
+    design = (lambda x, t: _row_design(x, cfg, int(st[t]))) if st is not None else (lambda x, t: x)
     out = {}
     if cfg.method in ("ew", "hier_ew"):
         for t in test_rows:
@@ -252,7 +280,7 @@ def _fit_predict(cfg, Xm, Y, U, rows, test_rows):
             if m.any():
                 out[t] = (m, Xm[t, m] @ w)
         return out
-    Xt, yt = _stack_rows(Xm, Y, U, rows)
+    Xt, yt = _stack_design(Xm, Y, U, rows, design)
     if len(yt) < MIN_TRAIN_ROWS:
         return out
     if cfg.method == "lgbm":
@@ -263,18 +291,23 @@ def _fit_predict(cfg, Xm, Y, U, rows, test_rows):
     for t in test_rows:
         m = U[t]
         if m.any():
-            out[t] = (m, mdl.predict(Xm[t, m]))
+            out[t] = (m, mdl.predict(design(Xm[t, m], t)))
     return out
 
 
-def score_config(cfg, X, cats, Y, U, dates, st=None):
-    """一个配置在测试段的分数网格 (T, N)。"""
+def score_config(cfg, X, cats, Y, U, dates, st=None, materialize=False):
+    """一个配置在测试段的分数网格 (T, N)。materialize=True 走旧路径（先建整张设计张量，只用于等价性测试）。"""
     d = E.norm_dates(dates)
     T, N, _ = X.shape
     Xm = _hier(X, cats)[0] if cfg.method.startswith("hier") else X
     if cfg.regime != "none" and st is None:
         raise ValueError("状态处理需要 R3 状态序列")
-    Xm = _design(Xm, cfg, st) if cfg.regime == "feature" else Xm
+    row_st = None
+    if cfg.regime == "feature":
+        if materialize:
+            Xm = _design(Xm, cfg, st)
+        else:
+            row_st = st
     Yh = Y[cfg.horizon]
     hl = cfg.label_h()
     step = max(hl, 5)
@@ -293,7 +326,7 @@ def score_config(cfg, X, cats, Y, U, dates, st=None):
                     pooled[t] = part.get(t, pooled.get(t))
             res = pooled
         else:
-            res = _fit_predict(cfg, Xm, Yh, U, rows, test_rows)
+            res = _fit_predict(cfg, Xm, Yh, U, rows, test_rows, st=row_st)
         for t, v in res.items():
             if v is not None:
                 score[t, v[0]] = v[1]
@@ -430,19 +463,57 @@ def default_portfolio(base):
     return run
 
 
+RECHECK_TOL = 1e-9
+
+
+def ledger_rank_ic(path, fam):
+    """台账里本阶段已登记（source = research）的配置 → 登记的 rank IC 均值（按登记顺序）。"""
+    out = {}
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8") as fh:
+        for ln in fh:
+            if not ln.strip():
+                continue
+            r = json.loads(ln)
+            if r.get("params", {}).get("family") == fam and r.get("source", "research") == "research":
+                out[r["factor"]] = r["metrics"].get("rank_ic_mean")
+    return out
+
+
+def _mark_recheck(path, fam, cid, logged, got):
+    """D-SO2-5：复算核对通过后，在台账末尾追加一条标记行（source = recheck，n_configs = 0，不计试验；原记录不改）。"""
+    from vinf.timeutil import now_cn
+    rec = {"ts": now_cn().strftime("%F %T"), "study": "combo_recheck", "factor": cid,
+           "params": {"family": fam, "n_configs": 0}, "range": [FIRST_TEST, LAST_TEST],
+           "metrics": {"rank_ic_mean_logged": logged, "rank_ic_mean_recomputed": got, "abs_diff": abs(got - logged)},
+           "note": "已复算、结果一致（D-SO2-5）", "source": "recheck", "for_tuning": False}
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
 def run_combo(base, feats, cats, *, trials_path, regime_labels=None, configs=None, run_portfolio="default",
-              prereg=None, start_order=longrun.START_ORDER):
+              prereg=None, start_order=longrun.START_ORDER, progress_path=None, release_feats=False):
     """feats：{名字: 带方向的特征网格（方向已乘好）}；cats：{名字: 类别}。configs 默认 = grid()。
-    先核对本阶段上限，再逐个配置训练、打分、评估，各登记 1 次试验；最后 PBO（CSCV）与 DSR。"""
+    先核对本阶段上限，再逐个配置训练、打分、评估，各登记 1 次试验；最后 PBO（CSCV）与 DSR。
+    D-SO2-5：台账里已登记过的配置（中断前算完的）复算、核对 rank IC 与登记值差异 < RECHECK_TOL，不另计试验，通过后追加
+    “已复算、结果一致”标记行；对不上直接报错停下。progress_path：每个配置算完立即追加一行结果（中断也不丢已完成的配置）。
+    release_feats=True：建好张量后清空 feats（省内存；调用方不能再用这个 dict）。"""
     configs = grid() if configs is None else configs
     fam = longrun.family("combo")
-    used_before = longrun.check_stage(trials_path, "combo", len(configs))
+    logged = ledger_rank_ic(trials_path, fam)
+    done = [c.cid for c in configs if c.cid in logged]
+    if done != [c.cid for c in configs[:len(done)]] or set(logged) - set(done):
+        raise RuntimeError("台账里已登记的组合配置不是网格的前缀（顺序或内容不一致）：停下报告")
+    used_before = longrun.check_stage(trials_path, "combo", len(configs) - len(done))
     d = E.norm_dates(base["dates"])
     if d[-1] > LAST_TEST:
         raise PermissionError(f"base 的日期越过 {LAST_TEST}（S10）")
     U = E.default_universe(base)
     names = list(feats)
     X, _ = build_tensor(feats, U)
+    if release_feats:
+        feats.clear()
     cat_list = [cats[n] for n in names]
     Y = targets(base, U)
     fwd = {h: E.forward_returns(base, h, seal_to=LAST_TEST) for h in (1, 5, 10, 20)}
@@ -452,15 +523,28 @@ def run_combo(base, feats, cats, *, trials_path, regime_labels=None, configs=Non
     rp = default_portfolio(base) if run_portfolio == "default" else run_portfolio
     res = {"family": fam, "start_order": start_order, "auth": longrun.AUTH, "prereg": prereg,
            "used_before": used_before, "features": names, "n_configs": len(configs), "configs": {},
-           "cost_model": costs}
+           "cost_model": costs, "rechecked": [], "registered": []}
     for cfg in configs:
         score = score_config(cfg, X, cat_list, Y, U, base["dates"], st)
         r = evaluate_config(cfg, score, base, U, fwd, fwd1, st, rp)
         r["config"] = cfg.as_dict()
-        trials.register("combo", fam, cfg.cid, {**cfg.as_dict(), "prereg": prereg}, FIRST_TEST, LAST_TEST,
-                        {k: r[k] for k in ("rank_ic_mean", "rank_ic_t", "ls_sharpe_ann")}, note="combo",
-                        _fallback_path=trials_path)
+        if cfg.cid in logged:
+            lv, got = logged[cfg.cid], r["rank_ic_mean"]
+            if lv is None or got is None or not np.isfinite(got) or abs(got - lv) >= RECHECK_TOL:
+                raise RuntimeError(f"复算不一致：{cfg.cid} 台账 rank IC = {lv}，复算 = {got}（D-SO2-5：停下报告）")
+            _mark_recheck(trials_path, fam, cfg.cid, lv, got)
+            res["rechecked"].append(cfg.cid)
+        else:
+            trials.register("combo", fam, cfg.cid, {**cfg.as_dict(), "prereg": prereg}, FIRST_TEST, LAST_TEST,
+                            {k: r[k] for k in ("rank_ic_mean", "rank_ic_t", "ls_sharpe_ann")}, note="combo",
+                            _fallback_path=trials_path)
+            res["registered"].append(cfg.cid)
         res["configs"][cfg.cid] = r
+        if progress_path:
+            from .research_pipeline import _clean
+            with open(progress_path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(_clean({"cid": cfg.cid, **{k: v for k, v in r.items() if k != "_ls"},
+                                            "_ls": r["_ls"].tolist()}), ensure_ascii=False, allow_nan=False) + "\n")
     finalize(res, trials_path)
     return res
 
@@ -528,6 +612,8 @@ def to_markdown(res):
          "**最优配置在 2022–2023 的表现是挑选用的，不是独立证据。**",
          f"- 封存段候选（最多 3 个，每个方法族至多 1 个）：{', '.join(res['candidates']) or '无'}",
          "- 只报原始统计量；结论由审查方裁定。",
+         "- 组合输入没有 e10_seal_ratio：它是按事件研究口径检验的稀疏事件特征（只在涨停股上有值），没有逐日全截面的连续分数，"
+         "按 COMBO_PREREG 第 2 节不进组合网格，只在总表里报告（D-SO2-5 第 6 条）。",
          "- 交易成本（Top-K 组合，Engine2 默认口径，D-SO2-3）：" + "，".join(f"{k} = {v}" for k, v in res.get("cost_model", {}).items())
          + "。逐日多空（前后各 10%）是不计成本的毛收益。",
          "- 市值暴露（描述性）：持仓平均市值分位 = 测试段每天持仓股票 log 总市值的池内百分位的平均（0.5 = 中性）；"
@@ -542,6 +628,18 @@ def to_markdown(res):
                  f"{f(r['ls_sharpe_ann'], 2)} | {f(p.get('ann_return'), 3)} | {f(p.get('max_dd'), 3)} | "
                  f"{f(p.get('turnover'), 2)} | {f(p.get('size_pctl_mean'), 3)} | "
                  f"{f(cap / 1e4 if cap is not None and np.isfinite(cap) else np.nan, 0)} |")
+    if res.get("candidates"):
+        L += ["", "## 封存段候选（D-SO2-5 第 7 条：市值暴露、扣费后收益、换手；2022–2023 的数字用于挑选，不是独立证据）", "",
+              "| 候选 | 方法族 | Top-K 年化（扣费） | Top-K 年化 Sharpe | 最大回撤 | 换手 | 持仓市值分位 | rank IC | 市值中性 rank IC |",
+              "|---|---|---|---|---|---|---|---|---|"]
+        for c in res["candidates"]:
+            r = res["configs"][c]
+            p = r.get("portfolio") or {}
+            m = r["config"]["method"]
+            famname = "LightGBM" if m == "lgbm" else "分层" if m.startswith("hier") else "线性"
+            L.append(f"| {c} | {famname} | {f(p.get('ann_return'), 3)} | {f(p.get('sharpe'), 2)} | {f(p.get('max_dd'), 3)} | "
+                     f"{f(p.get('turnover'), 2)} | {f(p.get('size_pctl_mean'), 3)} | {f(r['rank_ic_mean'])} | "
+                     f"{f(r.get('rank_ic_size_neutral'))} |")
     if res["configs"] and next(iter(res["configs"].values())).get("by_regime"):
         L += ["", "## 按 R3 状态（rank IC 均值 / 逐日多空均值，描述性）", "",
               "| 配置 | " + " | ".join(STATES) + " |", "|---|" + "---|" * len(STATES)]

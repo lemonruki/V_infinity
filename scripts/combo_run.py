@@ -58,8 +58,11 @@ def main(argv=None, loader=None):
     if len(feats) < 2:
         raise ValueError(f"存活特征只有 {len(feats)} 个，组合网格没有意义：停止，报告审查方")
     labels = regime.regime_labels(base, family=fam)["regime"].to_numpy(object)
-    res = combo.run_combo(base, feats, cats, trials_path=a.trials, regime_labels=labels, prereg=a.prereg)
     od = a.out or os.path.join(ROOT, "out", "combo_" + time.strftime("%Y%m%d_%H%M%S"))
+    os.makedirs(od, exist_ok=True)
+    # D-SO2-5：每个配置算完立即追加写入 combo_progress.jsonl；建好张量后释放特征网格
+    res = combo.run_combo(base, feats, cats, trials_path=a.trials, regime_labels=labels, prereg=a.prereg,
+                          progress_path=os.path.join(od, "combo_progress.jsonl"), release_feats=True)
     combo.save(res, od)
     print(f"[combo] {res['n_configs']} 个配置；PBO {res['pbo']['pbo']}；最优 {res['best']}；候选 {res['candidates']}；"
           f"{time.time() - t0:.0f}s → {od}", flush=True)
