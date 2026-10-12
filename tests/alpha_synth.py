@@ -2,10 +2,16 @@
 """合成数据：带一个可观测的“真信号”，用来检验框架能否找回它、能否抓住未来函数。
 
 C2 起底层改用 synth_base.make_synth_base：键、单位、旗标口径与真实 base 一致，并含停牌、
-涨跌停、ST、退市、新股、S 前缀、除权等情形。前 10 只股票（clean_head）不植入事件。"""
+涨跌停、ST、退市、新股、S 前缀、除权等情形。前 10 只股票（clean_head）不植入事件。
+C3b 起默认再用真实的 vinf.data.pit_grids.PITGrids，从合成原始表（synth_tables）构造
+PIT 扩展网格并入 base，使登记表里的全部特征都能在合成 base 上计算。"""
+import sqlite3
+from unittest import mock
+
 import numpy as np
 
 from synth_base import make_synth_base
+from synth_tables import make_synth_tables, load_into
 
 
 def make_signal(T, N, rho=0.95, seed=7):
@@ -18,8 +24,29 @@ def make_signal(T, N, rho=0.95, seed=7):
     return s
 
 
-def make_base(T=1100, N=300, beta=0.004, rho=0.95, seed=7, start="2020-01-02"):
-    """返回 (base, s)。第 t 天收盘到收盘的对数收益含 beta × s[t-1]（信号在 t-1 收盘可观测）。"""
+def add_ext_grids(base, seed=7):
+    """用 PITGrids 从合成原始表构造扩展网格并入 base（就地修改并返回 base）。
+    合成日期可能越过 SEAL3_TO：这里只对合成数据临时屏蔽 holdout 注册表读取（不读真实注册表、
+    不改守卫逻辑）；guard_range 照常执行。"""
+    from vinf.data.pit_grids import PITGrids
+    con = load_into(sqlite3.connect(":memory:"), make_synth_tables(base, seed=seed))
+    try:
+        with mock.patch("vinf.research.protocol.check_holdout_access", lambda family: True):
+            g = PITGrids(con, base["dates"], base["codes"], family="synthetic_test")
+        base.update(g.daily_basic())
+        base.update(g.moneyflow())
+        base.update(g.margin(("rzye", "rzmre")))
+        base.update(g.top10())
+    finally:
+        con.close()
+    return base
+
+
+def make_base(T=1100, N=300, beta=0.004, rho=0.95, seed=7, start="2020-01-02", ext=True):
+    """返回 (base, s)。第 t 天收盘到收盘的对数收益含 beta × s[t-1]（信号在 t-1 收盘可观测）。
+    ext=True（默认）时并入 PIT 扩展网格。"""
     s = make_signal(T, N, rho=rho, seed=seed)
     base, _ = make_synth_base(T=T, N=N, seed=seed, start=start, signal=s, beta=beta)
+    if ext:
+        add_ext_grids(base, seed=seed)
     return base, s
