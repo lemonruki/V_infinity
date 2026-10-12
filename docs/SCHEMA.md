@@ -70,3 +70,12 @@ T=交易日数（升序 YYYYMMDD），N=股票数（6 位裸码升序）。除 `
 - t+1 停牌或开盘涨停 → 标签缺失；持有期内退市 → −1；出场日停牌 → 持有期内最后有效开盘价。
 - 池：主板（board==2）、st_kind==0、非 S 前缀、traded、未退市、raw_close ≥ 2 元、total_mv ≥ 10 亿（万元口径 1e5）。
 - S10 封存：设计段 ≤20231229；2024–2025 须 `check_holdout_access`（一次性）；2026 年 1–9 月已暴露不用于研究。
+
+## 六、PIT 扩展网格（C3a：`vinf/data/pit_grids.py` 的 `PITGrids` 构造，T×N）
+决策 t 日收盘后（约 21:35 出计划）。第 t 行只含该时刻已发布的信息；每类的规则写在代码里，并有按时点重放测试。
+| 键 | 来源表.列 | 单位 | PIT 规则（第 t 行用到的数据） |
+|---|---|---|---|
+| turnover_rate / volume_ratio / pe_ttm / pb / circ_mv | daily_basic | % / 倍 / 倍 / 倍 / 万元 | close_t：trade_date = t（假设收盘后入库早于 21:35，待 Zcode 核对） |
+| margin_rzye_lag | margin_detail.rzye | 元 | 沪市 trade_date = t 的前 1 个交易日，深市前 2 个交易日（t 日数据 t+1 起发布，深市更晚） |
+| top10_ratio / top10_ratio_chg | top10_holders.hold_ratio | % / 百分点 | 报告期首次公告日 ann_date < t（公告日的下一个交易日起）；chg 只和公告时已公告的上一期比 |
+| fin_<字段>、fin_end_date（未进白名单，C3c 用） | income 等 | 原表单位 | 公告日（f_ann_date 优先）< t 的最新一次公告；更正从更正公告的下一个交易日起替换，之前保留首次值，严禁回填；晚到的旧报告期不覆盖新报告期 |

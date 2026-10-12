@@ -28,6 +28,10 @@ ALLOWED_INPUTS = frozenset({
     "one_word_up", "one_word_dn", "limit_up_open", "open_le_dn",
     "close_lu", "close_ld",                                # 涨跌停状态
     "st", "s_prefix", "st_kind",                           # 当日历史名称判定的 ST / S 前缀
+    # C3a：vinf/data/pit_grids.py 按 PIT 规则构造的扩展网格（口径见 docs/SCHEMA.md 第六节）
+    "turnover_rate", "volume_ratio", "pe_ttm", "pb", "circ_mv",   # daily_basic，close_t
+    "margin_rzye_lag",                                     # 融资余额，沪滞后 1 / 深滞后 2 个交易日
+    "top10_ratio", "top10_ratio_chg",                      # 十大股东，公告日下一交易日起
 })
 
 # 明确禁止的键及理由（报错时给出）。不在白名单里的键同样拒绝，这里只是给常见陷阱写清原因。
