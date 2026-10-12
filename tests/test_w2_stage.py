@@ -168,3 +168,23 @@ def test_cli_stage_w2(world, tmp_path):
                  trials_path=str(tp))
     assert rc == 0 and (tmp_path / "o" / "W2_REPORT.md").exists()
     assert len([r for r in _records(tp) if r["study"] == "W2"]) == 2
+
+
+def test_snapshot_without_pre_close_still_loads(world, tmp_path, capsys):
+    """导出代码 65ddaff 的快照 daily 没有 pre_close 列：研究加载照常（不补 pre_close 网格），并提示；有这一列时照常补。"""
+    import sqlite3
+    import research_run as RR
+    from synth_base import make_synth_base
+    from synth_tables import load_into, make_synth_tables
+    b, truth = make_synth_base(T=260, N=40, seed=3)
+    t = make_synth_tables(b, seed=3, truth=truth)
+    for drop in (True, False):
+        tables = dict(t, daily=t["daily"].drop(columns=["pre_close"])) if drop else t
+        con = load_into(sqlite3.connect(":memory:"), tables)
+        try:
+            base = RR.add_pit_grids(dict(b), con, "synthetic_test")
+        finally:
+            con.close()
+        assert ("pre_close" in base) is (not drop)
+        assert "raw_high" in base
+    assert "gap_skip 不可用" in capsys.readouterr().out

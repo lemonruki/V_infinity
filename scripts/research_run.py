@@ -40,8 +40,7 @@ def add_pit_grids(base, con, family, skip_tables=()):
              (("share_float", "daily_basic"), g.unlock_ahead),
              (("daily",), g.daily_hl), (("stk_holdernumber",), g.holder_number), (("top_inst",), g.lhb),  # R1c
              (("stk_surv",), g.survey), (("repurchase",), g.repurchase),
-             (("block_trade", "daily"), g.block_trade), (("cyq_perf",), g.cyq),         # R1c2（E11–E14）
-             (("daily",), g.pre_close))                                                # R2 竞价跳过（D-R2-5）
+             (("block_trade", "daily"), g.block_trade), (("cyq_perf",), g.cyq))         # R1c2（E11–E14）
     skipped = []
     for tables, fn in parts:
         miss = set(tables) & set(skip_tables)
@@ -51,6 +50,13 @@ def add_pit_grids(base, con, family, skip_tables=()):
         base.update({k: np.asarray(v, float) for k, v in fn().items()})
     if skipped:
         print(f"[data] 数据源缺表，跳过相关网格：{sorted(set(skipped))}", flush=True)
+    # R2 竞价跳过（D-R2-5）的 daily.pre_close 只有 R2 用（PortfolioConfig.gap_skip）。较早的快照（导出代码 65ddaff）
+    # 没有这一列：不补 pre_close 网格并提示；之后若设了 gap_skip，PortfolioEngine 会因缺 pre_close 直接报错。
+    if "daily" not in skip_tables:
+        if "pre_close" in {r[1] for r in con.execute("PRAGMA table_info([daily])")}:
+            base.update({k: np.asarray(v, float) for k, v in g.pre_close().items()})
+        else:
+            print("[data] daily 没有 pre_close 列（较早的快照）：不补 pre_close 网格，R2 的 gap_skip 不可用", flush=True)
     return base
 
 
