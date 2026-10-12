@@ -850,6 +850,7 @@ def job_factor_store_update(rec, target_date=None):
     import time as _t
     from vinf.factors.store import build_month
     from vinf.data.integrity import integrity_check_standalone
+    from vinf.data.core import connect_ro   # P0 修复 2026-10-12：原缺失导致 NameError
     target = target_date
     if target is None:
         target = os.environ.get("VINF_FSU_DATE") or None
