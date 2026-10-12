@@ -57,7 +57,7 @@
     打标签 `snapshot-export-<7 位短哈希>` 并推送到 GitHub，在任何 rebase / 强制推送之前完成，确保清单记录的提交永久可查。
     云端推不了标签时，先用 `claude/snapshot-export-<短哈希>` 分支保留这个提交，再由本机补推标签。
     已有：`snapshot-export-1e7746d`（云端已推保留分支 `claude/snapshot-export-1e7746d`，标签待 Zcode 在本机补推）。
-- [ ] **D1b 云端加载器 `vinf/data/snapshot.py`**：按 MANIFEST 校验后加载，接口与 load_base / PITGrids 一致；
+- [x] **D1b 云端加载器 `vinf/data/snapshot.py`**：按 MANIFEST 校验后加载，接口与 load_base / PITGrids 一致；
   `research_run.py --data snapshot:<路径>`；CLAUDE.md 写明快照只用于设计期研究。
 
 ## R2：组合与执行层参数研究工具（D1 之后）
