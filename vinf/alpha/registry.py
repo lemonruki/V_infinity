@@ -130,8 +130,12 @@ def export_markdown() -> str:
     """生成 FEATURE_REGISTRY.md 的表格部分。"""
     rows = ["| 名称 | 类别 | 事先理由 | 预期方向 | 数据 | 预热 | 版本 |",
             "| --- | --- | --- | --- | --- | --- | --- |"]
+    from .sign_freeze import load_frozen_signs
+    frozen = load_frozen_signs()
     for f in REGISTRY.values():
         sp = {1: "+", -1: "−", 0: "未知"}[f.sign_prior]
+        if f.sign_prior == 0 and f.name in frozen:    # D-C7-2：淘汰窗口算一次、冻结的监控方向
+            sp += "（冻结 " + ("+" if frozen[f.name]["sign"] > 0 else "−") + "）"
         rationale = f.rationale.replace("|", "\\|")      # 防止理由里的 | 拆坏表格
         rows.append(f"| {f.name} | {f.category} | {rationale} | {sp} | "
                     f"{', '.join(f.sources)} | {f.lookback} | {f.version} |")
