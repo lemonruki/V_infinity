@@ -269,33 +269,52 @@ def exposure(labels, mapping=None):
 
 # ---------------- 报告（2022–2023 只报告） ----------------
 
-def report(labels, *, family):
-    """各时段（校准段 2020–2021、报告段 2022–2023）各状态的天数与次日等权指数收益（t 日收盘状态 → t+1 日收盘收益）。
-    次日收益只取不晚于 REPORT_TO 的日子；描述性统计，不构成显著性结论，也不用来改阈值。"""
+def report(labels, *, family, thresholds=None, with_returns=False):
+    """各时段（校准段 2020–2021、报告段 2022–2023）各分项和综合状态的天数、占比与切换次数；thresholds 给了就一并
+    列出 5 个指标的阈值。with_returns=True 时另附各状态的次日等权指数收益（t 日收盘状态 → t+1 日收盘收益，只取不晚于
+    REPORT_TO 的日子）。默认不附：研究家族只拿标签，不拿阈值的回测表现（SO-20261012-01）。描述性统计，不改阈值。"""
     if not family:
         raise ValueError("report 需要显式传 family（S10）")
     d = labels.index.to_numpy(object)
     nxt = np.full(len(d), np.nan)
-    nxt[:-1] = labels["idx_ret"].to_numpy(float)[1:]
-    nd = np.full(len(d), "99999999", dtype=object)
-    nd[:-1] = d[1:]
-    nxt[nd > REPORT_TO] = np.nan
-    out = {"family": family, "spec_version": SPEC["version"], "spec_hash": spec_hash(), "periods": {}}
+    if with_returns:
+        nxt[:-1] = labels["idx_ret"].to_numpy(float)[1:]
+        nd = np.full(len(d), "99999999", dtype=object)
+        nd[:-1] = d[1:]
+        nxt[nd > REPORT_TO] = np.nan
+    out = {"family": family, "spec_version": SPEC["version"], "spec_hash": spec_hash(), "periods": {},
+           "with_returns": bool(with_returns)}
+    if thresholds is not None:
+        th = thresholds.get("thresholds", thresholds)
+        sp = SPEC["trend"]
+        out["thresholds"] = {
+            "trend": f"up：指数 > MA{sp['ma_long']} 且 MA{sp['ma_short']} 高于 {sp['slope_lag']} 日前；"
+                     f"down：指数 < MA{sp['ma_long']} 且 MA{sp['ma_short']} 低于 {sp['slope_lag']} 日前（规则，无数值阈值）",
+            "breadth": {"weak_below": th["breadth"][0], "strong_above": th["breadth"][1],
+                        "source": f"校准段 {CALIB_FROM}..{CALIB_TO} 的 1/3、2/3 分位"},
+            "limit": {"cold_below": th["limit"][0], "hot_above": th["limit"][1],
+                      "source": f"校准段 {CALIB_FROM}..{CALIB_TO} 的 1/3、2/3 分位"},
+            "amount": {"low_at_or_below": SPEC["amount"]["cut"][0], "high_at_or_above": SPEC["amount"]["cut"][1],
+                       "source": f"过去 {SPEC['amount']['pctl_window']} 日分位（事先写定，不校准）"},
+            "vol": {"low_at_or_below": SPEC["vol"]["cut"][0], "high_at_or_above": SPEC["vol"]["cut"][1],
+                    "source": f"过去 {SPEC['vol']['pctl_window']} 日分位（事先写定，不校准）"}}
     for name, lo, hi in (("calibration", CALIB_FROM, CALIB_TO), ("report", REPORT_FROM, REPORT_TO)):
         m = (d >= lo) & (d <= hi)
-        per = {"window": [lo, hi], "n_days": int(m.sum()), "components": {}}
+        per = {"window": [lo, hi], "n_days": int(m.sum()), "components": {}, "switches_by": {}}
         for k in (*COMPONENTS, "regime"):
             s = labels[k].to_numpy(object)
             rows = {}
             for st in (*STATES[k], UNKNOWN):
                 mm = m & (s == st)
-                r = nxt[mm]
-                r = r[np.isfinite(r)]
-                rows[st] = {"days": int(mm.sum()), "next_ret_mean": float(r.mean()) if len(r) else np.nan,
-                            "n_ret": int(len(r))}
+                rows[st] = {"days": int(mm.sum()), "share": float(mm.sum() / m.sum()) if m.sum() else np.nan}
+                if with_returns:
+                    r = nxt[mm]
+                    r = r[np.isfinite(r)]
+                    rows[st].update({"next_ret_mean": float(r.mean()) if len(r) else np.nan, "n_ret": int(len(r))})
             per["components"][k] = rows
-        sw = labels["regime"].to_numpy(object)[m]
-        per["switches"] = int((sw[1:] != sw[:-1]).sum()) if len(sw) > 1 else 0
+            sk = s[m]
+            per["switches_by"][k] = int((sk[1:] != sk[:-1]).sum()) if len(sk) > 1 else 0
+        per["switches"] = per["switches_by"]["regime"]
         out["periods"][name] = per
     return out
 
@@ -303,16 +322,41 @@ def report(labels, *, family):
 def to_markdown(rep):
     def f(v, n=5):
         return "—" if v is None or not np.isfinite(v) else f"{v:.{n}f}"
+    wr = rep.get("with_returns", True)
     L = [f"# 市场状态报告（定义 v{rep['spec_version']}，spec_hash={rep['spec_hash']}，family={rep['family']}）", "",
          "- 阈值只用 2020–2021 年设定；2022–2023 年只报告，不回头改阈值",
-         "- 次日收益 = t 日收盘状态之后 t+1 日的等权指数收益；描述性统计，**不构成显著性结论**", ""]
+         "- 描述性统计，**不构成显著性结论**" + ("；次日收益 = t 日收盘状态之后 t+1 日的等权指数收益" if wr else
+                                       "；不附各状态的收益（研究家族只拿标签）"), ""]
+    if rep.get("thresholds"):
+        t = rep["thresholds"]
+        L += ["## 5 个指标的阈值", "", "| 指标 | 阈值 | 来源 |", "|---|---|---|",
+              f"| 趋势 trend | {t['trend']} | 事先写定的规则 |",
+              f"| 涨跌家数 breadth（上涨占比 5 日均值） | weak < {f(t['breadth']['weak_below'], 4)}，"
+              f"strong > {f(t['breadth']['strong_above'], 4)} | {t['breadth']['source']} |",
+              f"| 涨停跌停 limit（(涨停 − 跌停) ÷ 池内家数，5 日均值） | cold < {f(t['limit']['cold_below'], 5)}，"
+              f"hot > {f(t['limit']['hot_above'], 5)} | {t['limit']['source']} |",
+              f"| 成交额 amount（分位） | low ≤ {t['amount']['low_at_or_below']}，high ≥ {t['amount']['high_at_or_above']} "
+              f"| {t['amount']['source']} |",
+              f"| 波动率 vol（分位） | low ≤ {t['vol']['low_at_or_below']}，high ≥ {t['vol']['high_at_or_above']} "
+              f"| {t['vol']['source']} |", ""]
     for name, per in rep["periods"].items():
         title = "校准段" if name == "calibration" else "报告段"
+        sw = per.get("switches_by", {})
         L += [f"## {title} {per['window'][0]}..{per['window'][1]}（{per['n_days']} 个交易日，"
               f"综合状态切换 {per['switches']} 次）", ""]
+        if sw:
+            L += ["切换次数：" + "；".join(f"{k} {v}" for k, v in sw.items()), ""]
         for k, rows in per["components"].items():
-            L += [f"### {k}", "", "| 状态 | 天数 | 次日收益均值 |", "|---|---|---|"]
-            L += [f"| {st} | {r['days']} | {f(r['next_ret_mean'])} |" for st, r in rows.items() if r["days"]]
+            head = "| 状态 | 天数 | 占比 |" + (" 次日收益均值 |" if wr else "")
+            L += [f"### {k}", "", head, "|---|---|---|" + ("---|" if wr else "")]
+            for st, r in rows.items():
+                if not r["days"]:
+                    continue
+                share = r.get("share")
+                line = f"| {st} | {r['days']} | {'—' if share is None or not np.isfinite(share) else f'{share:.1%}'} |"
+                if wr:
+                    line += f" {f(r.get('next_ret_mean'))} |"
+                L.append(line)
             L.append("")
     return "\n".join(L) + "\n"
 

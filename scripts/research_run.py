@@ -12,6 +12,7 @@ integrity → W2 淘汰 → W3 滚动组合 → PBO → DSR，输出 REPORT.md �
 - 只核对事先固定的门槛，不构成显著性结论。
 """
 import argparse
+import json
 import os
 import sys
 import time
@@ -89,6 +90,14 @@ def parse(argv=None):
     ap.add_argument("--data", default="local",
                     help="数据源：local（本机库，默认）或 snapshot:<快照目录>（设计期快照，只到 20231229）")
     ap.add_argument("--out", default=None, help=f"输出目录，默认 {OUT_ROOT}\\<时间戳>_<family>")
+    ap.add_argument("--stage", choices=["full", "w2"], default="full",
+                    help="full：integrity→W2→W3→PBO→DSR；w2：只做 integrity 和 W2 淘汰（PBO、DSR 也只在 W2 窗口）")
+    ap.add_argument("--trials", default=None, help="试验登记文件（默认本机正式登记表；云端必须显式给）")
+    ap.add_argument("--budget", type=int, default=None, help="本周试验预算（不是默认值时必须同时给 --budget-auth）")
+    ap.add_argument("--budget-auth", default=None, help="用户签发的预算授权号，例如 AUTH:W2-BUDGET-58")
+    ap.add_argument("--prereg", default=None, help="预登记文件所在的提交（--stage w2 必填）")
+    ap.add_argument("--dsr-n", type=int, default=None, help="DSR 的试验次数 N（--stage w2，默认 = 特征数）")
+    ap.add_argument("--freeze-skip", default="", help="sign_prior=0 但不在云端写 frozen_signs 的特征（逗号分隔）")
     return ap.parse_args(argv)
 
 
@@ -117,10 +126,29 @@ def main(argv=None, loader=None, trials_path=None):
     base = loader(a.family)
     print(f"[load] T={base['T']} N={base['N']} {base['dates'][0]}..{base['dates'][-1]} "
           f"{time.time() - t0:.0f}s", flush=True)
+    trials_path = trials_path or a.trials
+    out = a.out or os.path.join(OUT_ROOT, time.strftime("%Y%m%d_%H%M%S") + "_" + a.family)
+    if a.stage == "w2":
+        if not a.prereg:
+            sys.exit("--stage w2 需要 --prereg（预登记文件所在的提交）")
+        if a.neutralize != "none":
+            sys.exit("--stage w2 不做中性化")
+        res = P.run_w2(base, {n: R.REGISTRY[n] for n in names}, family=a.family, start_order=a.start_order,
+                       trials_path=trials_path, budget=a.budget, budget_auth=a.budget_auth, prereg=a.prereg,
+                       dsr_n=a.dsr_n, freeze_skip=tuple(s.strip() for s in a.freeze_skip.split(",") if s.strip()))
+        os.makedirs(out, exist_ok=True)
+        md = os.path.join(out, "W2_REPORT.md")
+        with open(md, "w", encoding="utf-8") as fh:
+            fh.write(P.w2_markdown(res, {n: R.REGISTRY[n].category for n in names}))
+        with open(os.path.join(out, "result.json"), "w", encoding="utf-8") as fh:
+            json.dump(P._clean(res), fh, ensure_ascii=False, indent=1, allow_nan=False)
+        print(f"[{res['status']}] {time.time() - t0:.0f}s → {md}", flush=True)
+        return 0 if res["status"] == "w2_complete" else 1
+    if a.budget is not None:
+        sys.exit("--budget 只用于 --stage w2")
     res = P.run(base, {n: R.REGISTRY[n] for n in names}, family=a.family, start_order=a.start_order,
                 trials_path=trials_path,
                 neutralize_how=None if a.neutralize == "none" else a.neutralize)
-    out = a.out or os.path.join(OUT_ROOT, time.strftime("%Y%m%d_%H%M%S") + "_" + a.family)
     md, js = P.write_outputs(res, out)
     print(f"[{res['status']}] {time.time() - t0:.0f}s → {md}", flush=True)
     return 0 if res["status"] == "complete" else 1

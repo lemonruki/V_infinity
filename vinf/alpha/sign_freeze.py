@@ -49,8 +49,10 @@ def elim_window_ic(base, feat, *, h=PRIMARY_HORIZON, universe=None):
 
 
 def freeze_sign(name, base, feat, *, family, h=PRIMARY_HORIZON, universe=None, path=None,
-                _trials_path=None):
-    """计算并冻结一个 sign_prior=0 特征的方向。已冻结的不会重算（直接返回原记录）。"""
+                _trials_path=None, register=True, trial_note=None):
+    """计算并冻结一个 sign_prior=0 特征的方向。已冻结的不会重算（直接返回原记录）。
+    register=False：不另记试验——只在这次计算已经包含在别的登记试验里时使用（例如 W2 每个特征的试验，
+    SO-20261012-01），trial_note 写明归属的试验，记在冻结记录里。"""
     if not family:
         raise ValueError("freeze_sign 需要显式传 family（S10、试验登记）")
     from . import registry
@@ -69,11 +71,16 @@ def freeze_sign(name, base, feat, *, family, h=PRIMARY_HORIZON, universe=None, p
         raise ValueError(f"{name} 在淘汰窗口里的平均 IC 恰好为 0，无法定方向")
     from vinf.timeutil import now_cn
     from . import trials
-    trials.register("sign_freeze", family, name, {"h": h}, d0, d1,
-                    {"ic_mean": m, "n_days": int(ok.sum())}, _fallback_path=_trials_path)
+    if register:
+        trials.register("sign_freeze", family, name, {"h": h}, d0, d1,
+                        {"ic_mean": m, "n_days": int(ok.sum())}, _fallback_path=_trials_path)
+    elif not trial_note:
+        raise ValueError("register=False 时必须用 trial_note 写明这次计算归属哪条已登记的试验")
     rec = {"sign": 1 if m > 0 else -1, "ic_mean": round(m, 6), "n_days": int(ok.sum()),
            "window": [d0, d1], "family": family, "h": h,
            "frozen_at": now_cn().strftime("%F %T")}
+    if not register:
+        rec["trial"] = trial_note
     cur[name] = rec
     with open(path, "w", encoding="utf-8") as f:
         json.dump(dict(sorted(cur.items())), f, ensure_ascii=False, indent=2)

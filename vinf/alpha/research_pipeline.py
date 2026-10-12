@@ -37,7 +37,7 @@ PBO_BLOCKS = 10
 PBO_MAX, DSR_MIN = 0.2, 0.95
 LS_Q = 0.1
 DEGENERATE_CORR = 0.99                          # 候选配置两两相关都高于它 → PBO 标记为无信息
-START_ORDER_RE = re.compile(r"^REVIEW_\d{3,}$")
+START_ORDER_RE = re.compile(r"^(REVIEW_\d{3,}|SO-\d{8}-\d{2})$")   # 审查意见编号或开工令编号（SO-YYYYMMDD-NN）
 INTEGRITY_POINTS = 6
 
 
@@ -49,7 +49,8 @@ def planned_configs(n_features, alphas=M.RIDGE_ALPHAS):
 
 def check_start_order(start_order):
     if not start_order or not START_ORDER_RE.match(str(start_order)):
-        raise ValueError(f"开工令必填，格式为 REVIEW_<编号>（例如 REVIEW_106）：{start_order!r}")
+        raise ValueError(f"开工令必填，格式为 REVIEW_<编号>（例如 REVIEW_106）或 SO-YYYYMMDD-NN"
+                         f"（例如 SO-20261012-01）：{start_order!r}")
     return str(start_order)
 
 
@@ -224,6 +225,198 @@ def run(base, features, *, family, start_order, trials_path=None, neutralize_how
                     "dsr_ok": bool(np.isfinite(dsr) and dsr >= DSR_MIN)}
     res["status"] = "complete"
     return res
+
+
+# ---------------- 只做 W2（SO-20261012-01） ----------------
+
+def run_w2(base, features, *, family, start_order, trials_path, budget=None, budget_auth=None,
+           prereg=None, dsr_n=None, frozen_path=None, freeze_skip=(), n_points=INTEGRITY_POINTS):
+    """只做 integrity → W2 淘汰（决策日 ≤ SCREEN_END，标签也不越过），并在同一窗口上报告 PBO 和 DSR；不做 W3。
+
+    口径（docs/W2_PREREG.md 事先登记）：
+    - 预算：本周全部家族合计（不分家族）的已用数 + 特征数 ≤ budget；budget 不是默认值时必须给 budget_auth（用户签发的授权号）。
+    - 试验登记：integrity 通过后、计算任何收益之前，**每个特征登记一条**（study = W2，n_configs = 1），按登记顺序；
+      之后任何特征出错就停，不重跑、不另记。
+    - 淘汰：E.evaluate_feature + E.elimination（|保守 t| < 1.5 → weak；事先方向相反 → sign_flip；与更早未淘汰特征
+      |相关| > 0.9 → redundant），主周期 h = 10。
+    - sign_prior = 0 的特征：方向 = W2 窗口内 h = 10 平均 IC 的符号，用 sign_freeze.freeze_sign 写进 frozen_signs
+      （不另记试验，随该特征的 W2 试验）；freeze_skip 里的特征不写（以本机冻结结果为准），只在报告里给出云端算出的方向。
+    - 逐日多空：分数 × 方向（sign_prior，或上面的方向）的前 10% 减后 10%，1 日收益（t+1 开盘到 t+2 开盘），只取 W2 窗口。
+    - PBO：上述 len(features) 条逐日多空收益做 CSCV（PBO_BLOCKS 段），缺失日按缺失处理。
+    - DSR：每个特征的逐日多空，试验次数 N = dsr_n（默认特征数），试验 Sharpe 方差 = 各特征逐期 Sharpe 的方差。"""
+    import traceback
+    if not family:
+        raise ValueError("run_w2 需要显式传 family（S10、试验登记）")
+    if not trials_path:
+        raise ValueError("run_w2 需要显式给试验登记文件 trials_path")
+    start_order = check_start_order(start_order)
+    d = check_window(base)
+    if not features:
+        raise ValueError("没有要检验的特征")
+    names = list(features)
+    if budget is not None and budget != trials.WEEKLY_BUDGET and not budget_auth:
+        raise PermissionError(f"预算 {budget} 不是默认的 {trials.WEEKLY_BUDGET}：需要用户签发的授权号（budget_auth）")
+    budget = trials.WEEKLY_BUDGET if budget is None else int(budget)
+    used_before = trials.check_budget(trials_path, len(names), None, budget=budget)
+    dsr_n = int(dsr_n or len(names))
+    res = {"stage": "w2", "family": family, "start_order": start_order, "commit": _git_commit(),
+           "prereg": prereg, "window": [d[0], d[-1]], "screen_end": SCREEN_END, "h": E.PRIMARY_HORIZON,
+           "features": names, "neutralize": None,
+           "budget": {"weekly": budget, "auth": budget_auth, "used_before": used_before, "planned": len(names)},
+           "dsr_n": dsr_n}
+
+    # ---- 1 integrity（不计算任何收益）----
+    try:
+        integ = truncation.check_all(features, base, n_points=n_points)
+    except Exception as e:                                         # noqa: BLE001  出错原文照报，不重跑
+        res["status"] = "error"
+        res["stopped_at"] = "integrity 计算出错（未登记任何试验）"
+        res["error"] = "".join(traceback.format_exception(e))
+        return res
+    res["integrity"] = {n: {"ok": ok, "failures": det["failures"]} for n, (ok, det) in integ.items()}
+    bad = [n for n, (ok, _) in integ.items() if not ok]
+    if bad:
+        res["status"] = "integrity_failed"
+        res["stopped_at"] = f"integrity：{bad} 没有通过截断一致性测试，未登记试验、未计算任何收益"
+        return res
+
+    # ---- 2 先登记（每个特征一条），再计算 ----
+    for i, n in enumerate(names):
+        trials.register("W2", family, n,
+                        {"order": i + 1, "of": len(names), "start_order": start_order, "prereg": prereg,
+                         "budget_auth": budget_auth, "sign_prior": int(features[n].sign_prior)},
+                        d[0], SCREEN_END, {"stage": "preregistered"}, n_configs=1, _fallback_path=trials_path)
+    res["trials_registered"] = len(names)
+
+    U = E.default_universe(base)
+    dd = np.array(d)
+    scr = dd <= SCREEN_END
+    fwd1 = E.forward_returns(base, 1, seal_to=SCREEN_END)
+    feats, reps = {}, []
+    for n in names:
+        try:
+            feats[n] = features[n].compute(base).astype(np.float32)
+            reps.append(E.evaluate_feature(n, feats[n], base, U, sign_prior=features[n].sign_prior,
+                                           end=SCREEN_END))
+        except Exception as e:                                     # noqa: BLE001
+            res["status"] = "error"
+            res["stopped_at"] = f"W2：特征 {n} 运行出错，停止（不重跑、不另记试验）"
+            res["error"] = "".join(traceback.format_exception(e))
+            res["w2"] = {"reports": reps}
+            return res
+    corr = E.feature_corr(feats, U & scr[:, None])
+    status = E.elimination(reps, corr)
+    res["w2"] = {"reports": reps, "status": status, "corr": corr.round(4).to_dict()}
+
+    # ---- 3 方向：sign_prior，或 W2 窗口内 IC 的符号（sign_prior = 0 的写进 frozen_signs） ----
+    from . import sign_freeze
+    direction, frozen = {}, {}
+    for r in reps:
+        n, sp = r["name"], int(features[r["name"]].sign_prior)
+        if sp:
+            direction[n] = sp
+            continue
+        ic_sign = int(np.sign(r["decay"][E.PRIMARY_HORIZON]["ic_mean"])) or 1
+        direction[n] = ic_sign
+        if n in freeze_skip:
+            frozen[n] = {"cloud_sign": ic_sign, "written": False, "note": "以本机冻结结果为准，云端不写"}
+            continue
+        rec = sign_freeze.freeze_sign(n, base, feats[n], family=family, path=frozen_path, register=False,
+                                      trial_note=f"W2 试验（{start_order}）")
+        frozen[n] = {"cloud_sign": ic_sign, "written": True, "frozen_sign": rec["sign"],
+                     "ic_mean": rec["ic_mean"], "n_days": rec["n_days"]}
+    res["w2"]["direction"] = direction
+    res["w2"]["frozen_signs"] = frozen
+
+    # ---- 4 逐日多空、PBO、DSR（都只在 W2 窗口） ----
+    ls = {}
+    for n in names:
+        x = ls_daily(direction[n] * feats[n].astype(float), fwd1, U)
+        x[~scr] = np.nan
+        ls[n] = x
+    srs = {n: _sr(x) for n, x in ls.items()}
+    fin = np.array([v for v in srs.values() if np.isfinite(v)])
+    var_sr = float(np.var(fin, ddof=1)) if len(fin) > 1 else np.nan
+    dsr = {}
+    for n, x in ls.items():
+        if np.isfinite(var_sr):
+            v, det = O.deflated_sharpe(x, max(dsr_n, 2), var_sr)
+        else:
+            v, det = np.nan, {"reason": "试验 Sharpe 少于 2 个，无法估计方差"}
+        dsr[n] = {"dsr": v, "detail": det}
+    Mx = np.column_stack([ls[n] for n in names])[scr]
+    Mx = Mx[np.isfinite(Mx).any(axis=1)]
+    try:
+        pbo, pdet = O.pbo_cscv(Mx, n_blocks=PBO_BLOCKS)
+    except ValueError as e:
+        pbo, pdet = np.nan, {"reason": str(e)}
+    best = max((n for n in names if np.isfinite(srs[n])), key=lambda n: srs[n], default=None)
+    res["w2"]["ls"] = {n: {"sharpe_ann": O.sharpe(ls[n]), "sr_per_period": srs[n],
+                           "n_days": int(np.isfinite(ls[n]).sum()), "dsr": dsr[n]["dsr"]} for n in names}
+    res["pbo"] = {"pbo": pbo, "detail": pdet, "n_periods": int(len(Mx)), "n_configs": len(names)}
+    res["dsr"] = {"n_trials": dsr_n, "var_sr_trials": var_sr, "best": best,
+                  "best_dsr": dsr[best]["dsr"] if best else np.nan,
+                  "best_detail": dsr[best]["detail"] if best else {}}
+    res["w2"]["survivors"] = [n for n in names if status[n] in ("keep", "sign_flip")]
+    res["w2"]["eliminated"] = {n: status[n] for n in names if status[n] in ("weak", "redundant")}
+    res["status"] = "w2_complete"
+    return res
+
+
+def w2_markdown(res, categories=None):
+    """W2 报告（只放汇总统计，不放逐股数据）。"""
+    def f(v, n=4):
+        return "—" if v is None or (isinstance(v, float) and not np.isfinite(v)) else f"{v:.{n}f}"
+    categories = categories or {}
+    L = [f"# W2 淘汰报告（family={res['family']}，开工令 {res['start_order']}）", "",
+         f"- 状态：**{res.get('status')}**" + (f"（{res['stopped_at']}）" if res.get("stopped_at") else ""),
+         f"- 预登记：{res.get('prereg') or '—'}；代码版本：{res.get('commit') or '—'}",
+         f"- 数据窗口 {res['window'][0]}..{res['window'][1]}；**只用决策日 ≤ {res['screen_end']}**（标签也不越过）；"
+         f"主周期 h = {res['h']}；中性化：无（sw_l1 未使用）",
+         f"- 试验预算：本周已用 {res['budget']['used_before']}，本次 {res['budget']['planned']}，上限 "
+         f"{res['budget']['weekly']}（授权 {res['budget']['auth'] or '—'}）",
+         "- 只报告“淘汰 / 存活”和原始统计量；结论由审查方裁定。", ""]
+    if res.get("error"):
+        L += ["## 出错原文", "", "```", res["error"].rstrip(), "```", ""]
+    if "integrity" in res:
+        bad = [n for n, r in res["integrity"].items() if not r["ok"]]
+        L += ["## 1 integrity（截断一致性）", "",
+              f"- {len(res['integrity'])} 个特征，未通过：{', '.join(bad) or '无'}", ""]
+    if "status" in res.get("w2", {}):
+        w = res["w2"]
+        st = w["status"]
+        cnt = {k: sum(1 for v in st.values() if v == k) for k in ("keep", "sign_flip", "weak", "redundant")}
+        L += [f"## 2 淘汰结果：存活 {cnt['keep'] + cnt['sign_flip']}（keep {cnt['keep']}，sign_flip {cnt['sign_flip']}），"
+              f"淘汰 {cnt['weak'] + cnt['redundant']}（weak {cnt['weak']}，redundant {cnt['redundant']}）", "",
+              "| # | 特征 | 类别 | sign_prior | 方向 | IC(10) 均值 | 保守 t | t(NW 2h) | t(不重叠) | IC 天数 | "
+              "逐日多空年化 Sharpe | DSR | 结果 |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        for i, r in enumerate(w["reports"]):
+            n = r["name"]
+            p = r["decay"][E.PRIMARY_HORIZON]
+            lsr = w["ls"][n]
+            out = {"keep": "存活", "sign_flip": "存活（sign_flip，待复核）", "weak": "淘汰（weak）",
+                   "redundant": "淘汰（redundant）"}[st[n]]
+            L.append(f"| {i + 1} | {n} | {categories.get(n, '')} | {r['sign_prior']:+d} | {w['direction'][n]:+d} | "
+                     f"{f(p['ic_mean'])} | {f(p['t_nw'], 2)} | {f(p['t_nw_lag2h'], 2)} | {f(p['t_nonoverlap'], 2)} | "
+                     f"{p['n_days']} | {f(lsr['sharpe_ann'], 2)} | {f(lsr['dsr'], 3)} | {out} |")
+        if w.get("frozen_signs"):
+            L += ["", "### sign_prior = 0 的方向（W2 窗口 h = 10 平均 IC 的符号）", "",
+                  "| 特征 | 云端方向 | 写进 frozen_signs | 说明 |", "|---|---|---|---|"]
+            for n, x in w["frozen_signs"].items():
+                L.append(f"| {n} | {x['cloud_sign']:+d} | {'是' if x['written'] else '否'} | "
+                         f"{x.get('note') or ('IC 均值 ' + f(x.get('ic_mean')) + '，' + str(x.get('n_days')) + ' 天')} |")
+    if "pbo" in res:
+        p = res["pbo"]
+        L += ["", f"## 3 PBO（CSCV，{PBO_BLOCKS} 段；{p['n_configs']} 个特征的逐日多空；{p['n_periods']} 个交易日）", "",
+              f"- PBO = {f(p['pbo'], 3)}" + (f"（未能计算：{p['detail']['reason']}）" if "reason" in p["detail"] else
+                                           f"（划分 {p['detail'].get('n_splits')}，λ 中位数 {f(p['detail'].get('lambda_median'), 3)}）")]
+    if "dsr" in res:
+        q = res["dsr"]
+        L += ["", "## 4 DSR", "",
+              f"- 试验次数 N = {q['n_trials']}（事先固定），试验 Sharpe 方差 {f(q['var_sr_trials'], 6)}",
+              f"- 逐日多空 Sharpe 最高的特征：{q['best'] or '—'}，DSR = {f(q['best_dsr'], 3)}；各特征的 DSR 见上表"]
+    return "\n".join(L) + "\n"
 
 
 def to_markdown(res):
