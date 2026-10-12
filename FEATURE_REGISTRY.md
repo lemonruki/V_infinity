@@ -80,6 +80,8 @@
 | E1 | 冲高回落 | registered | 持仓的止盈和回避 | − | e1_spike_fade | E1_spike_fade（−，h=10） | 2 | daily, daily_basic |
 | E2 | 低位吸筹 | registered | 提前布局 | + | e2_quiet_accum, e2_holder_drop | E2_quiet_accum（+，h=20） | 3 | moneyflow, stk_holdernumber |
 | E3 | 龙虎榜席位 | registered | 独立信号 | + | e3_inst_net_5, e3_hot_net_5 | E3_inst_buy（+，h=5）；E3_hot_buy（−，h=5） | 4 | top_inst |
+| E4 | 盘中资金反应 | definition_only | 买卖点，以及对 E1、E2 的确认 | 0 | e4_price_impact, e4_tail_strength, e4_vwap_dev, e4_close_auction | — | —（未登记） | 5 分钟线（R2 回补） |
+| E5 | 试探性拉升 | definition_only | 检验“试盘”说法是否有统计意义 | 0 | e5_probe_flag | — | —（未登记） | 5 分钟线（R2 回补）, daily |
 | E6 | 业绩超预期漂移 | registered | 独立信号 | + | e6_fcst_upgrade_60, e6_yoy_ann_60 | E6_fcst_upgrade（+，h=20）；E6_yoy_beat_50（+，h=20）；E6_yoy_beat_100（+，h=20） | 5 | forecast, express |
 | E7 | 重要股东增减持 | registered | 独立信号；减持计划用于回避 | + | e7_insider_net_60 | E7_increase_any（+，h=20）；E7_increase_exec（+，h=20）；E7_decrease_any（−，h=20） | 4 | stk_holdertrade, pledge_stat |
 | E8 | 限售股解禁 | registered | 持仓回避 | − | e8_unlock_ahead | E8_unlock_5pct（−，h=25） | 2 | share_float, daily_basic |
@@ -89,3 +91,4 @@
 | E12 | 回购 | registered | 独立信号 | + | e12_repurchase_60 | E12_plan（+，h=20） | 2 | repurchase |
 | E13 | 大宗交易 | registered | 持仓回避 | − | e13_block_deep_20 | E13_deep_multi（−，h=10） | 2 | block_trade, daily |
 | E14 | 筹码与成本线 | registered | 止盈和低吸 | 0 | e14_winner_rate, e14_cost_dev, e14_dense_dist | — | 3 | cyq_perf |
+| E15 | 公告和新闻事件 | deferred | 负面事件回避；正面事件待定 | − | — | — | —（未登记） | news.db / cninfo |
