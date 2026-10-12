@@ -46,7 +46,7 @@
 - [x] **R1a `scripts/research_run.py`**：一条命令完成 integrity、W2 淘汰、W3 滚动组合、PBO、DSR，输出标准化 markdown 报告和 JSON；必须带 `--start-order`，family 必填，自动登记试验、检查预算。
 - [x] **R1b E6–E9**（高优先级）：按 `docs/ALPHA_CANDIDATES.md` 写成特征或事件定义，sign_prior、理由、PIT 规则事先写定。
 - [x] **R1c1 E1–E3**（资金行为类）。
-- [ ] **R1c2 E10–E14**。
+- [x] **R1c2 E10–E14**。
 - [ ] **R1d E4、E5**：5 分钟线类，只写定义、不登记（等 R2 回补和质检）。
 - E15 暂缓（要先做事件分类）。
 

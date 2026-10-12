@@ -8,7 +8,7 @@
 - 数据：特征声明的输入网格，必须都在 `registry.ALLOWED_INPUTS`（point-in-time 的 T×N 网格）里。
 - 预热：需要的历史交易日数（lookback）。
 
-共 50 个特征（price_volume 19，event 11，flow_chips 14，fundamental 6）；来源模块：features_basic, features_behavior, features_daily, features_fin, features_flow, features_info。
+共 58 个特征（price_volume 19，event 16，flow_chips 14，fundamental 9）；来源模块：features_basic, features_behavior, features_daily, features_fin, features_flow, features_info, features_market。
 
 | 名称 | 类别 | 事先理由 | 预期方向 | 数据 | 预热 | 版本 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -62,6 +62,14 @@
 | e8_unlock_ahead | event | E8：已公告、在今天前 7 天到后 30 天（自然日）内解禁的比例合计（占公告前一交易日流通盘 %）；解禁带来潜在供给，解禁前后承压 | − | unlock_ahead_ratio | 0 | 2 |
 | e9_crowd_chg_10 | flow_chips | E9：融资余额占流通市值比例的 10 日变化（短期急升）；杠杆资金快速拥挤，之后反转 | − | margin_rzye_lag, circ_mv | 12 | 1 |
 | e9_crowd_pctl_250 | flow_chips | E9：融资余额占流通市值比例在本股过去 250 日中的分位（历史高位）；拥挤处于高位，之后反转 | − | margin_rzye_lag, circ_mv | 250 | 1 |
+| e10_seal_ratio | event | E10：涨停当天封单金额占流通市值的比例（非涨停为 NaN）；封单越强说明买盘越坚决，次日溢价越高 | + | ll_fd_amount, circ_mv | 0 | 1 |
+| e10_high_break | event | E10：高位板（此前连续涨停 ≥ 3 天）当天炸板；接力资金撤退，之后风险集中释放 | − | close_lu, touch_lu, traded | 5 | 1 |
+| e11_surv_jump | event | E11：近 20 日调研机构数减去此前 120 日的 20 日平均；机构关注突然增加往往先于基本面信息被市场认识 | + | surv_inst_n | 140 | 1 |
+| e12_repurchase_60 | event | E12：60 日内公告的回购预案计划金额占总市值比例；回购是管理层认为低估的信号，也是实际的买盘 | + | ev_repurchase_amt, total_mv | 60 | 1 |
+| e13_block_deep_20 | event | E13：20 日内深度折价（≥ 5%）大宗交易金额占流通市值比例；大股东折价出货，二级市场承接压力大 | − | ev_block_deep_amt, circ_mv | 20 | 1 |
+| e14_winner_rate | fundamental | E14：获利盘比例（cyq_perf.winner_rate，前一交易日）；获利盘多可能是抛压，也可能是趋势，事先不设方向 | 未知 | cyq_winner_rate_lag | 1 | 1 |
+| e14_cost_dev | fundamental | E14：收盘价相对平均成本（weight_avg，前一交易日）的偏离；成本线可能是支撑或压力，事先不设方向 | 未知 | raw_close, cyq_weight_avg_lag | 1 | 1 |
+| e14_dense_dist | fundamental | E14：收盘价离成本密集区中心（cost_50pct）的距离，按 15%–85% 成本区间宽度标准化；接近密集区时支撑或压力最强，事先不设方向 | 未知 | raw_close, cyq_cost_15pct_lag, cyq_cost_50pct_lag, cyq_cost_85pct_lag | 1 | 1 |
 
 ## 候选卡（`vinf/alpha/cards.py`，定义见 `docs/ALPHA_CANDIDATES.md`）
 
@@ -76,3 +84,8 @@
 | E7 | 重要股东增减持 | registered | 独立信号；减持计划用于回避 | + | e7_insider_net_60 | E7_increase_any（+，h=20）；E7_increase_exec（+，h=20）；E7_decrease_any（−，h=20） | 4 | stk_holdertrade, pledge_stat |
 | E8 | 限售股解禁 | registered | 持仓回避 | − | e8_unlock_ahead | E8_unlock_5pct（−，h=25） | 2 | share_float, daily_basic |
 | E9 | 融资拥挤 | registered | 止盈与回避 | − | e9_crowd_chg_10, e9_crowd_pctl_250 | — | 2 | margin_detail, daily_basic |
+| E10 | 涨停生态 | registered | 次日溢价；高位炸板用于回避 | + | e10_seal_ratio, e10_high_break | E10_high_break（−，h=5） | 3 | limit_list_d, daily, stk_limit |
+| E11 | 机构调研 | registered | 独立信号 | + | e11_surv_jump | E11_surv_spike（+，h=20） | 2 | stk_surv |
+| E12 | 回购 | registered | 独立信号 | + | e12_repurchase_60 | E12_plan（+，h=20） | 2 | repurchase |
+| E13 | 大宗交易 | registered | 持仓回避 | − | e13_block_deep_20 | E13_deep_multi（−，h=10） | 2 | block_trade, daily |
+| E14 | 筹码与成本线 | registered | 止盈和低吸 | 0 | e14_winner_rate, e14_cost_dev, e14_dense_dist | — | 3 | cyq_perf |

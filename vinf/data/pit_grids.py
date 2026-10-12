@@ -16,6 +16,10 @@
 | daily 的 high / low（R1c：E1） | close_t，与 limit_touch 同源 | trade_date = t |
 | stk_holdernumber（R1c：E2 股东户数） | 按 ann_date 的下一个交易日起可用，向后延续；变化只和公告时已公告的上一期比 | ann_date < t |
 | top_inst（R1c：E3 龙虎榜席位） | 上榜日 trade_date 晚间才完整发布：按 trade_date 的下一个交易日落在事件行上 | trade_date < t |
+| stk_surv（R1c2：E11 机构调研） | 没有发布日期：调研日 surv_date 的下一个交易日再往后 SURV_LAG（5）个交易日落在事件行上 | surv_date 的下一交易日 + 5 = t |
+| repurchase（R1c2：E12 回购） | 按 ann_date 的下一个交易日落在事件行上；只取每个回购的预案公告 | ann_date < t |
+| block_trade（R1c2：E13 大宗交易） | 交易日晚间发布：按 trade_date 的下一个交易日落在事件行上；折价用当天收盘价（daily.close）算 | trade_date < t |
+| cyq_perf（R1c2：E14 筹码） | Tushare 盘后计算、次日才可得：trade_date 的数据从下一个交易日起用（滞后 1 个交易日） | trade_date = t 的前 1 个交易日 |
 | income 等财报 | 按实际公告日（f_ann_date 优先，空则 ann_date）的下一个交易日起可用；更正从更正公告的下一个交易日起替换数值，之前的历史保留首次公告的值，**严禁回填** | 公告日 < t 的最新一次公告 |
 
 close_t 假设（daily_basic、moneyflow）：这两张表在 t 日收盘后入库、早于 21:35 的计划生成。
@@ -74,6 +78,16 @@ UNLOCK_BEFORE_DAYS, UNLOCK_AFTER_DAYS = 30, 7   # 自然日：解禁前约 20 �
 HOLDERNUM_COLS = ("ts_code", "ann_date", "end_date", "holder_num")
 TOP_INST_COLS = ("ts_code", "trade_date", "exalter", "buy", "sell", "net_buy")
 INST_SEAT = "机构专用"                            # 龙虎榜机构席位的营业部名称
+# R1c2（E10–E14）
+SURV_COLS = ("ts_code", "surv_date", "rece_org")
+SURV_LAG = 5                                    # 交易日：调研记录没有发布日期，保守滞后
+REPURCHASE_COLS = ("ts_code", "ann_date", "proc", "amount", "vol", "high_limit")
+REPURCHASE_PLAN = "预案"                         # proc 含“预案”的公告视为回购计划的首次公告
+BLOCK_COLS = ("ts_code", "trade_date", "price", "amount")
+BLOCK_DEEP = -0.05                              # 折价 ≥ 5%
+CYQ_LAG = 1                                     # 交易日：Tushare 盘后计算，次日才可得
+BLOCK_LAG = 1                                   # 交易日：大宗交易在交易日晚间发布
+CYQ_COLS = ("winner_rate", "weight_avg", "cost_15pct", "cost_50pct", "cost_85pct")
 SW_TABLE = "index_member_all"                  # 申万行业成分（Tushare 官方表名与字段名；SCHEMA 尚未收录）
 SW_LEVELS = ("l1",)                            # C8 只做一级行业
 
@@ -470,6 +484,60 @@ class PITGrids:
         if return_info:
             res[f"sw_{level}__info"] = info
         return res
+
+    # ---------- R1c2：E10–E14 ----------
+    def survey(self):
+        """E11：surv_inst_n = 一次调研（股票、调研日）的来访机构条数，落在调研日的下一个交易日再往后
+        SURV_LAG 个交易日的行上（同一行多次相加）；其余 NaN。"""
+        self._need("stk_surv", SURV_COLS)
+        df = self._read("stk_surv", SURV_COLS, "surv_date>=? AND surv_date<=?",
+                        (self.history_start, self.dates[-1]))
+        eff = next_trade_idx(self.dates, df["surv_date"].astype(str).to_numpy(object)) + SURV_LAG
+        return {"surv_inst_n": self._on_event_rows(df["j"].to_numpy(), eff, np.ones(len(df)))}
+
+    def repurchase_events(self):
+        """E12：回购预案公告（proc 含“预案”），同一股票同一天只算一次；planned_amt = amount（元），
+        缺失时用 high_limit × vol（回购价上限 × 数量上限）。"""
+        self._need("repurchase", REPURCHASE_COLS)
+        df = self._read("repurchase", REPURCHASE_COLS, "ann_date>=? AND ann_date<=?",
+                        (self.history_start, self.dates[-1]))
+        df = df[df["proc"].astype(str).str.contains(REPURCHASE_PLAN, regex=False)].copy()
+        df["ann"] = df["ann_date"].astype(str).str.strip()
+        amt = _num(df["amount"])
+        df["planned_amt"] = amt.where(amt > 0, _num(df["high_limit"]) * _num(df["vol"]))
+        df = df.drop_duplicates(["j", "ann"], keep="first")
+        df["eff"] = next_trade_idx(self.dates, df["ann"].to_numpy(object))
+        return df.reset_index(drop=True)
+
+    def repurchase(self):
+        """E12：ev_repurchase_amt = 预案计划回购金额（元），落在公告日的下一个交易日的行上。"""
+        ev = self.repurchase_events()
+        return {"ev_repurchase_amt": self._on_event_rows(ev["j"].to_numpy(), ev["eff"].to_numpy(),
+                                                         ev["planned_amt"].to_numpy(float))}
+
+    def block_trade(self):
+        """E13：折价 = 成交价 / 当天收盘价（daily.close，原价）− 1；折价 ≤ BLOCK_DEEP 的为深度折价。
+        ev_block_deep_amt（元）、ev_block_deep_n（笔数）落在交易日的下一个交易日的行上；其余 NaN。"""
+        self._need("block_trade", BLOCK_COLS)
+        df = self._read("block_trade", BLOCK_COLS, "trade_date>=? AND trade_date<=?",
+                        (self.dates[0], self.dates[-1]))
+        close = self._daily_grids("daily", ("close",), {"SH": 0, "SZ": 0}, False)["close"]
+        t = df["trade_date"].astype(str).map(self._di)
+        df = df[t.notna()].assign(t=t[t.notna()].astype(int))
+        px = close[df["t"].to_numpy(), df["j"].to_numpy()]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            disc = _num(df["price"]).to_numpy(float) / px - 1
+        deep = np.isfinite(disc) & (disc <= BLOCK_DEEP)
+        d = df[deep]
+        eff = d["t"].to_numpy() + BLOCK_LAG
+        j = d["j"].to_numpy()
+        return {"ev_block_deep_amt": self._on_event_rows(j, eff, _num(d["amount"]).to_numpy(float)),
+                "ev_block_deep_n": self._on_event_rows(j, eff, np.ones(len(d)))}
+
+    def cyq(self, *, return_info=False):
+        """E14：cyq_perf 的筹码指标，滞后 1 个交易日（Tushare 盘后计算，次日才可得）。键名 cyq_<列>_lag。"""
+        g = self._daily_grids("cyq_perf", CYQ_COLS, {"SH": CYQ_LAG, "SZ": CYQ_LAG}, return_info)
+        return self._rename(g, {c: f"cyq_{c}_lag" for c in CYQ_COLS}, "cyq")
 
     # ---------- R1c：资金行为（E1–E3） ----------
     def daily_hl(self, *, return_info=False):
