@@ -120,6 +120,7 @@ def export_markdown() -> str:
             "| --- | --- | --- | --- | --- | --- | --- |"]
     for f in REGISTRY.values():
         sp = {1: "+", -1: "−", 0: "未知"}[f.sign_prior]
-        rows.append(f"| {f.name} | {f.category} | {f.rationale} | {sp} | "
+        rationale = f.rationale.replace("|", "\\|")      # 防止理由里的 | 拆坏表格
+        rows.append(f"| {f.name} | {f.category} | {rationale} | {sp} | "
                     f"{', '.join(f.sources)} | {f.lookback} | {f.version} |")
     return "\n".join(rows)
