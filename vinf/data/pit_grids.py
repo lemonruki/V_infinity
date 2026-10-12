@@ -19,6 +19,10 @@ S10：构造 PITGrids 时必须显式给 family，并在这里统一过一次封
 - 非 A1016 家族的窗口晚于 SEAL3_TO（20231229）→ protocol.check_holdout_access（一次性）；
 - 公告类表要读窗口开始以前的历史（history_start 早于窗口）同样要过 guard_range；
   默认 history_start = 窗口第一天，不读窗口前的数据（窗口初期这些网格是 NaN，属预热）。
+- 例外（审查方 2026-10-12 裁定）：**财报类表**（income / balancesheet / cashflow 及其公告日期）
+  允许为特征输入回看窗口前的历史，用 fin_history_start 指定，最早到窗口起点前 3 年且不早于
+  FIN_HISTORY_FLOOR（20170101）。这是特征输入的历史回看（SUE、同比的预热），**不是在封存段上
+  做检验**：不读 2020 年以前的任何价格、收益、标签类数据，窗口前读取逐条记在 pre_window_reads。
 
 每个网格都可以附带一个“信息日期”网格（return_info=True，键名后缀 __info，值为 YYYYMMDD 浮点），
 记录该格用到的数据的日期（行情日或公告日）。audit_info_dates 用它核对 PIT 规则，
@@ -31,6 +35,12 @@ from .core import to_suffix
 
 DECISION_CUTOFF_HHMM = "2135"                 # 计划生成时刻（核对入库时间用）
 MARGIN_LAG = {"SH": 1, "SZ": 2}               # 交易日；规则 1（2026-10-12 裁定）：沪市 1 日、深市 2 日
+# C3c 财报派生指标：字段 → 简称（网格键 fin_<简称>_yoy / fin_<简称>_sue）
+FIN_METRIC_FIELDS = {"n_income_attr_p": "ni", "revenue": "rev"}
+SUE_LOOKBACK = 8                              # SUE 分母：此前最多 8 个季度的同比差
+SUE_MIN_QUARTERS = 4                          # 至少 4 个才计算
+FIN_HISTORY_FLOOR = "20170101"                # 财报回看的最早日期（裁定，见模块说明）
+FIN_HISTORY_MAX_YEARS = 3                     # 财报回看最多到窗口起点前几年
 PRE_WINDOW_YEARS = 3                          # 判断“是否首次公告”时最多往窗口前看几年（只看日期）
 
 DAILY_BASIC_COLS = ("turnover_rate", "volume_ratio", "pe_ttm", "pb", "circ_mv")
@@ -88,16 +98,24 @@ def audit_info_dates(info, dates, *, strict):
 class PITGrids:
     """按 PIT 规则从只读连接构造 T×N 网格。dates 是升序交易日（base["dates"]），codes 是 6 位裸码。"""
 
-    def __init__(self, con, dates, codes, *, family, history_start=None):
+    def __init__(self, con, dates, codes, *, family, history_start=None, fin_history_start=None):
         self.con = con
         self.dates = [str(d) for d in dates]
         self.codes = [str(c) for c in codes]
         self.T, self.N = len(self.dates), len(self.codes)
         self.family = family
         self.history_start = str(history_start) if history_start else self.dates[0]
-        hs = pd.Timestamp(self.history_start)
-        self._pre_window_lo = (hs - pd.DateOffset(years=PRE_WINDOW_YEARS)).strftime("%Y%m%d")
         s10_guard(family, self.dates[0], self.dates[-1], self.history_start)
+        self.pre_window_reads = []                       # (表, 起点)：窗口前读取的审计记录
+        self.fin_start = self.history_start
+        if fin_history_start is not None:
+            fs = str(fin_history_start)
+            lo = (pd.Timestamp(self.dates[0])
+                  - pd.DateOffset(years=FIN_HISTORY_MAX_YEARS)).strftime("%Y%m%d")
+            if fs < FIN_HISTORY_FLOOR or fs < lo:
+                raise ValueError(f"fin_history_start={fs} 早于允许的最早日期 "
+                                 f"max({FIN_HISTORY_FLOOR}, 窗口起点前 {FIN_HISTORY_MAX_YEARS} 年={lo})")
+            self.fin_start = min(fs, self.history_start)
         self._di = {d: t for t, d in enumerate(self.dates)}
         self._ci = {c: j for j, c in enumerate(self.codes)}
         self._suf = [to_suffix(c) for c in self.codes]
@@ -125,13 +143,18 @@ class PITGrids:
         df["j"] = df["ts_code"].astype(str).str[:6].map(self._ci)
         return df[df["j"].notna()].assign(j=lambda x: x["j"].astype(int))
 
-    def _prior_keys(self, table, has_f_ann, keys):
-        """裁定 3：[history_start − PRE_WINDOW_YEARS 年, history_start) 之间公告过的
-        (股票, 报告期[, 报告类型]) 集合。只选键列、只按日期列过滤，不读任何数值列
-        （_prior_keys_sql 有 sqlite 授权回调测试）。"""
+    def _prior_keys(self, table, has_f_ann, keys, start=None):
+        """裁定 3：[start − PRE_WINDOW_YEARS 年, start) 之间公告过的 (股票, 报告期[, 报告类型]) 集合。
+        只选键列、只按日期列过滤，不读任何数值列（_prior_keys_sql 有 sqlite 授权回调测试）。
+        财报表的下界另受 FIN_HISTORY_FLOOR 约束（2017 年以前一律不读，日期也不读）。"""
+        start = start or self.history_start
+        lo = (pd.Timestamp(start) - pd.DateOffset(years=PRE_WINDOW_YEARS)).strftime("%Y%m%d")
+        if table in FIN_TABLES:
+            lo = max(lo, FIN_HISTORY_FLOOR)
+        if lo >= start:
+            return set()
         sql_cols, where = _prior_keys_sql(has_f_ann, keys)
-        df = self._read(table, sql_cols, where, (self._pre_window_lo, self.history_start),
-                        distinct=True)
+        df = self._read(table, sql_cols, where, (lo, start), distinct=True)
         return set(zip(*(df[c].astype(str) for c in ("ts_code", *keys))))
 
     def _daily_grids(self, table, cols, lag_by_exch, return_info):
@@ -254,9 +277,11 @@ class PITGrids:
             cols.insert(2, "f_ann_date")
         self._need(table, cols)
         ann_sql = _ann_sql(has_f)
+        if self.fin_start < self.dates[0]:
+            self.pre_window_reads.append((table, self.fin_start))
         df = self._read(table, cols, f"report_type=? AND {ann_sql}>=? AND {ann_sql}<=?",
-                        (str(report_type), self.history_start, self.dates[-1]))
-        prior = self._prior_keys(table, has_f, ("end_date", "report_type"))
+                        (str(report_type), self.fin_start, self.dates[-1]))
+        prior = self._prior_keys(table, has_f, ("end_date", "report_type"), start=self.fin_start)
         df["_prior"] = np.array([k in prior for k in zip(df["ts_code"].astype(str),
                                                          df["end_date"].astype(str),
                                                          df["report_type"].astype(str))],
@@ -290,6 +315,45 @@ class PITGrids:
             g["fin__info"] = info
         return g
 
+    def fin_metrics(self, table="income", fields=FIN_METRIC_FIELDS, *, report_type="1",
+                    return_info=False):
+        """C3c：按公告日对齐的增速与 SUE（规则 4、5）。
+        对每只股票按公告日先后处理全部公告（首次 + 更正）：每个公告日先把当天公告的数值写进
+        “截至当日已知的各报告期数值”，再只用这份状态计算最新已知报告期 L 的指标，
+        从公告日的下一个交易日起生效。更正因此从自己的公告日起进入计算，不回填。
+        - fin_<简称>_yoy：累计口径同比 = (YTD(L) − YTD(L−4)) / |YTD(L−4)|；
+        - fin_<简称>_sue：季节性随机游走 SUE。单季值 sq（一季度 = YTD，其余 = YTD − 上一季 YTD），
+          d(q) = sq(q) − sq(q−4)；SUE = d(L) / std(d(L−1..L−SUE_LOOKBACK))（ddof=1），
+          分母只用公告时已知的历史季度，至少 SUE_MIN_QUARTERS 个。
+        默认只有窗口内的公告进入状态，窗口初期需要 1–2 年预热；构造时给 fin_history_start
+        （最早 20170101、且不早于窗口前 3 年）则窗口前的财报公告也进入状态（只读财报表）。"""
+        ev = self.fin_events(table, tuple(fields), report_type=report_type)
+        ev = ev[ev["end_date"].astype(str).str[4:].isin(("0331", "0630", "0930", "1231"))]
+        keys = [(f"fin_{s}_yoy", f"fin_{s}_sue") for s in fields.values()]
+        out_j, out_ann, out = [], [], {k: [] for pair in keys for k in pair}
+        for j, g in ev.sort_values(["j", "ann"], kind="stable").groupby("j", sort=False):
+            state = {}                                   # 季度序号 → {字段: 截至当日已知的 YTD}
+            final = _final_state(g, fields)              # 只给泄漏测试的变体用
+            for day, rows in g.groupby("ann", sort=True):
+                for _, r in rows.iterrows():
+                    state[_qidx(r["end_date"])] = {f: r[f] for f in fields}
+                st = _state_for_metrics(state, final)
+                L = max(state)
+                out_j.append(j)
+                out_ann.append(day)
+                for f, (k_yoy, k_sue) in zip(fields, keys):
+                    out[k_yoy].append(_yoy(st, L, f))
+                    out[k_sue].append(_sue(st, L, f))
+        vals = {k: np.asarray(v, float) for k, v in out.items()}
+        ann = np.asarray(out_ann, dtype=object)
+        vals["__info"] = ann.astype(float) if len(ann) else np.array([], float)
+        g = self._events_to_grid(np.asarray(out_j, int), ann, vals,
+                                 order=vals["__info"])
+        info = g.pop("__info")
+        if return_info:
+            g["fin_metrics__info"] = info
+        return g
+
     @staticmethod
     def _rename(g, mapping, prefix):
         out = {mapping[k]: v for k, v in g.items() if k != "__info"}
@@ -314,6 +378,56 @@ def _change_vs_known_previous(rep):
                 b = np.flatnonzero(known)[np.argmax(end[known])]
                 out[pos[i]] = ratio[a] - ratio[b]
     return out
+
+
+def _qidx(end_date):
+    """报告期 YYYYMMDD（季末）→ 连续季度序号。"""
+    s = str(end_date)
+    return int(s[:4]) * 4 + int(s[4:6]) // 3 - 1
+
+
+def _final_state(g, fields):
+    """窗口内全部公告处理完以后的状态（含之后才公告的数值）。正常计算不用它。"""
+    st = {}
+    for _, r in g.sort_values("ann", kind="stable").iterrows():
+        st[_qidx(r["end_date"])] = {f: r[f] for f in fields}
+    return st
+
+
+def _state_for_metrics(state, final):
+    """计算指标时用哪份状态：截至公告日已知的 state（正确做法）。
+    测试会把它换成 final（用到之后才公告的数值）来证明这种泄漏会被抓到。"""
+    return state
+
+
+def _ytd(st, q, f):
+    v = st.get(q, {}).get(f, np.nan)
+    return float(v) if v is not None and np.isfinite(v) else np.nan
+
+
+def _sq(st, q, f):
+    """单季值：一季度 = YTD；其余 = YTD − 上一季 YTD。"""
+    if q % 4 == 0:
+        return _ytd(st, q, f)
+    return _ytd(st, q, f) - _ytd(st, q - 1, f)
+
+
+def _yoy(st, L, f):
+    cur, prev = _ytd(st, L, f), _ytd(st, L - 4, f)
+    if not (np.isfinite(cur) and np.isfinite(prev)) or prev == 0:
+        return np.nan
+    return (cur - prev) / abs(prev)
+
+
+def _sue(st, L, f):
+    d = lambda q: _sq(st, q, f) - _sq(st, q - 4, f)      # noqa: E731
+    cur = d(L)
+    hist = np.array([d(L - k) for k in range(1, SUE_LOOKBACK + 1)], float)
+    hist = hist[np.isfinite(hist)]
+    if not np.isfinite(cur) or len(hist) < SUE_MIN_QUARTERS:
+        return np.nan
+    sd = hist.std(ddof=1)
+    return cur / sd if sd > 0 else np.nan
 
 
 def _ann_sql(has_f_ann, alias=""):

@@ -5,7 +5,6 @@
 import os
 import sqlite3
 import sys
-from unittest import mock
 
 import numpy as np
 import pytest
@@ -104,8 +103,7 @@ def test_truncation(synth, name):
 # ---------- 端到端按时点重放 ----------
 
 def _ext(con, dates, codes, margin_lag=None):
-    with mock.patch("vinf.research.protocol.check_holdout_access", lambda family: True):
-        g = PG.PITGrids(con, dates, codes, family="synthetic_test")
+    g = PG.PITGrids(con, dates, codes, family="synthetic_test")      # 窗口在 SEAL3_TO 之内
     out = {}
     out.update(g.daily_basic())
     out.update(g.moneyflow())

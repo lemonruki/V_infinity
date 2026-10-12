@@ -30,8 +30,9 @@ def _quarter_ends(first_year, last_year):
 
 
 def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
-                      correction_frac=0.15):
-    """返回 {表名: DataFrame}。base 来自 synth_base.make_synth_base。"""
+                      correction_frac=0.15, fin_years_before=1):
+    """返回 {表名: DataFrame}。base 来自 synth_base.make_synth_base。
+    fin_years_before：公告类表（十大股东、财报）从窗口第一年往前几年开始生成报告期。"""
     rng = np.random.default_rng(seed)
     dates, codes = list(base["dates"]), [str(c) for c in base["codes"]]
     T, N = base["T"], base["N"]
@@ -85,14 +86,15 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
     md = md[md["_pub"].notna() & ~md["_pub"].astype(str).str.startswith("nan")]
 
     # ---- top10_holders / income（公告类）----
-    y0, y1 = int(dates[0][:4]) - 1, int(dates[-1][:4])
+    y0, y1 = int(dates[0][:4]) - fin_years_before, int(dates[-1][:4])
     qends = _quarter_ends(y0, y1)
     rows_t10, rows_inc = [], []
     for j, code in enumerate(codes):
         if base["delist"][0, j]:
             continue
         ni_level = np.exp(rng.normal(8.0, 1.0))
-        ytd = 0.0
+        rev_level = ni_level * np.exp(rng.normal(2.0, 0.3))
+        ytd = rev_ytd = 0.0
         for q in qends:
             ann_day = (pd.Timestamp(q) + pd.Timedelta(days=int(rng.integers(15, 115)))).strftime("%Y%m%d")
             if ann_day > dates[-1]:
@@ -105,18 +107,20 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
                                  round(float(ratios[k]), 4), "公司", f"{ann_day} {tm}"))
             # 财报：累计口径（一季度清零）
             if q.endswith("0331"):
-                ytd = 0.0
+                ytd = rev_ytd = 0.0
             ytd += ni_level * (1 + rng.normal(0.02, 0.2))
-            v = round(ytd, 2)
+            rev_ytd += rev_level * (1 + rng.normal(0.02, 0.08))
+            v, rv = round(ytd, 2), round(rev_ytd, 2)
             ann_early = (pd.Timestamp(ann_day) - pd.Timedelta(days=int(rng.integers(0, 6)))).strftime("%Y%m%d")
             f_ann = "" if rng.random() < 0.1 else ann_day
             rows_inc.append((ts[j], ann_early if f_ann else ann_day, f_ann, q, "1",
-                             v, round(v * 8, 2), f"{ann_day} {tm}"))
+                             v, rv, f"{ann_day} {tm}"))
             if rng.random() < correction_frac:      # 之后更正：同报告期，更晚公告，数值不同
                 c_day = (pd.Timestamp(ann_day) + pd.Timedelta(days=int(rng.integers(20, 200)))).strftime("%Y%m%d")
                 if c_day <= dates[-1]:
                     cv = round(v * (1 + rng.normal(0, 0.3)), 2)
-                    rows_inc.append((ts[j], c_day, c_day, q, "1", cv, round(cv * 8, 2),
+                    crv = round(rv * (1 + rng.normal(0, 0.05)), 2)
+                    rows_inc.append((ts[j], c_day, c_day, q, "1", cv, crv,
                                      f"{c_day} {TIMES_ANN[int(rng.integers(4))]}"))
     t10 = pd.DataFrame(rows_t10, columns=["ts_code", "ann_date", "end_date", "holder_name",
                                           "hold_amount", "hold_ratio", "holder_type", "_pub"])

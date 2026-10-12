@@ -6,7 +6,6 @@ C2 起底层改用 synth_base.make_synth_base：键、单位、旗标口径与�
 C3b 起默认再用真实的 vinf.data.pit_grids.PITGrids，从合成原始表（synth_tables）构造
 PIT 扩展网格并入 base，使登记表里的全部特征都能在合成 base 上计算。"""
 import sqlite3
-from unittest import mock
 
 import numpy as np
 
@@ -26,19 +25,27 @@ def make_signal(T, N, rho=0.95, seed=7):
 
 def add_ext_grids(base, seed=7):
     """用 PITGrids 从合成原始表构造扩展网格并入 base（就地修改并返回 base）。
-    合成日期可能越过 SEAL3_TO：这里只对合成数据临时屏蔽 holdout 注册表读取（不读真实注册表、
-    不改守卫逻辑）；guard_range 照常执行。"""
+    PITGrids 的窗口只取 ≤ SEAL3_TO（20231229）的交易日，所以不触发 holdout 检查、
+    不需要任何屏蔽；之后的行（合成 base 为了测 holdout 守卫会越过封存线）填 NaN。"""
     from vinf.data.pit_grids import PITGrids
+    from vinf.research.protocol import SEAL3_TO
+    T, N = base["T"], base["N"]
+    k = sum(1 for d in base["dates"] if d <= SEAL3_TO)
     con = load_into(sqlite3.connect(":memory:"), make_synth_tables(base, seed=seed))
     try:
-        with mock.patch("vinf.research.protocol.check_holdout_access", lambda family: True):
-            g = PITGrids(con, base["dates"], base["codes"], family="synthetic_test")
-        base.update(g.daily_basic())
-        base.update(g.moneyflow())
-        base.update(g.margin(("rzye", "rzmre")))
-        base.update(g.top10())
+        g = PITGrids(con, base["dates"][:k], base["codes"], family="synthetic_test")
+        grids = {}
+        grids.update(g.daily_basic())
+        grids.update(g.moneyflow())
+        grids.update(g.margin(("rzye", "rzmre")))
+        grids.update(g.top10())
+        grids.update(g.fin_metrics())
     finally:
         con.close()
+    for key, v in grids.items():
+        full = np.full((T, N), np.nan)
+        full[:k] = v
+        base[key] = full
     return base
 
 
