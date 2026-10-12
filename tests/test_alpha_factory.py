@@ -117,13 +117,14 @@ def test_walk_forward_blocks_purge_and_seal(synth):
         assert base["dates"][e - 1] <= M.SEAL3_TO
 
 
-def test_walk_forward_recovers_signal(synth):
+def test_walk_forward_recovers_signal(synth, tmp_path):
     base, s = synth
     rng = np.random.default_rng(3)
     feats = {"planted": s, "noise1": rng.standard_normal(s.shape),
              "noise2": rng.standard_normal(s.shape)}
     for factory in (lambda: M.EqualWeight(), lambda: M.Ridge()):
-        score, meta = M.walk_forward_predict(base, feats, factory, h=10)
+        score, meta = M.walk_forward_predict(base, feats, factory, h=10, family="synthetic_test",
+                                             _trials_path=str(tmp_path / "trials.jsonl"))
         ic = M.oos_ic(base, score, 10)
         assert np.nanmean(ic) > 0.03, meta["blocks"][:1]
         assert np.isnan(score[: M.walk_forward_blocks(base["dates"], 10)[0][1]]).all()
@@ -132,12 +133,13 @@ def test_walk_forward_recovers_signal(synth):
     assert int(np.argmax(np.abs(w))) == 0
 
 
-def test_holdout_guard(synth):
+def test_holdout_guard(synth, tmp_path):
     base, s = synth
     assert base["dates"][-1] > M.SEAL3_TO
     with pytest.raises(PermissionError):
         M.walk_forward_predict(base, {"planted": s}, lambda: M.Ridge(), h=10,
-                               last_test="20991231")
+                               last_test="20991231", family="synthetic_test",
+                               _trials_path=str(tmp_path / "trials.jsonl"))
 
 
 def test_upgrade_rule():
