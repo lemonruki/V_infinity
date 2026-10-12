@@ -414,7 +414,12 @@ class PITGrids:
         out_date ≥ dates[t−1] 的记录（第 0 行用 out_date ≥ dates[0]）；同一股票有多条同时有效时取 in_date
         最晚的一条（调整日的新旧重叠由新记录覆盖）。只读窗口内有效过的记录（in_date 早于窗口末日、
         out_date 不早于窗口首日），这些记录的 in_date 可以早于窗口——那是行业归属的起始日，不是行情或标签。
-        行业代码转成数字而不是按出现顺序编号，截断窗口后同一行业的值不变（截断一致）。"""
+        行业代码转成数字而不是按出现顺序编号，截断窗口后同一行业的值不变（截断一致）。
+
+        **已知限制（D-C8-5，2026-10-12 本机证实）**：本机 index_member_all 只有当前截面——out_date 全空，
+        2021 年以前按 2021 版回填。上面的规则在这份数据上等于“用当前分类回填全部历史”，sw_l1 **不是 PIT**。
+        因此 walk_forward_predict 默认不做行业中性化（要用必须显式传 industry），事件研究用到 sw_l1 时
+        报告标注“行业 = 当前截面”。sw_l1 不进 ALLOWED_INPUTS。"""
         if level not in SW_LEVELS:
             raise ValueError(f"industry 只支持 {SW_LEVELS}")
         col = f"{level}_code"

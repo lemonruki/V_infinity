@@ -254,6 +254,12 @@ def test_event_study_uses_pit_industry_from_base(ind_base, tmp_path):
     pd.testing.assert_frame_equal(auto["events"], explicit["events"])
     size_only = ES.event_study(base, ev, industry=None, **kw)
     assert size_only["control"] == "size_only"
+    # sw_l1 是当前截面、不是 PIT（D-C8-5）：用到时结果和报告都要标注
+    assert auto["industry_note"] == explicit["industry_note"] == "行业 = 当前截面"
+    assert "行业 = 当前截面" in ES.to_markdown(auto)
+    assert size_only["industry_note"] is None and "行业 = 当前截面" not in ES.to_markdown(size_only)
+    other = ES.event_study(base, ev, industry=np.asarray(base["sw_l1"]).copy(), **kw)
+    assert other["industry_note"] is None                      # 调用方给的其他行业标签不加这条标注
     # 对照股都和事件股同一个 PIT 行业（按决策日 td 那一行）
     U = default_universe(base)
     sw = base["sw_l1"]
@@ -278,7 +284,7 @@ def test_event_with_missing_industry_is_dropped(ind_base, tmp_path):
     assert res["n_used"] == 0 and res["drops"]["no_controls"] == 1
 
 
-def test_neutralization_uses_pit_industry_from_base(ind_base, tmp_path):
+def test_walk_forward_does_not_default_to_sw_l1(ind_base, tmp_path):
     base, s = ind_base
     U = default_universe(base)
     sw = base["sw_l1"]
@@ -290,12 +296,15 @@ def test_neutralization_uses_pit_industry_from_base(ind_base, tmp_path):
     assert np.isnan(r[t, U[t] & np.isnan(sw[t])]).all()       # 没有行业的股票不参与
     feats = {"planted": s, "noise": np.random.default_rng(5).standard_normal(s.shape)}
     p = str(tmp_path / "t.jsonl")
-    a, _ = M.walk_forward_predict(base, feats, lambda: M.Ridge(), h=10, neutralize_how="industry+size",
-                                  family=FAMILY, _trials_path=p)
+    # D-C8-5：sw_l1 不是 PIT。base 里有 sw_l1 也不会自动拿来做行业中性化，要用必须显式传 industry
+    with pytest.raises(ValueError, match="industry"):
+        M.walk_forward_predict(base, feats, lambda: M.Ridge(), h=10, neutralize_how="industry+size",
+                               family=FAMILY, _trials_path=p)
     b, _ = M.walk_forward_predict(base, feats, lambda: M.Ridge(), h=10, neutralize_how="industry+size",
                                   industry=sw, family=FAMILY, _trials_path=p)
-    np.testing.assert_array_equal(np.nan_to_num(a, nan=9.0), np.nan_to_num(b, nan=9.0))
+    assert np.isfinite(b).any()
+    # 默认（不中性化）的结果与 base 里有没有 sw_l1 无关
     nob = {k: v for k, v in base.items() if k != "sw_l1"}
-    with pytest.raises(ValueError, match="industry"):
-        M.walk_forward_predict(nob, feats, lambda: M.Ridge(), h=10, neutralize_how="industry",
-                               family=FAMILY, _trials_path=p)
+    c, _ = M.walk_forward_predict(base, feats, lambda: M.Ridge(), h=10, family=FAMILY, _trials_path=p)
+    d, _ = M.walk_forward_predict(nob, feats, lambda: M.Ridge(), h=10, family=FAMILY, _trials_path=p)
+    np.testing.assert_array_equal(np.nan_to_num(c, nan=9.0), np.nan_to_num(d, nan=9.0))
