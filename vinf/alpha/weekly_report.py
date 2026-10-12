@@ -12,6 +12,10 @@
 - S10（D-C7-1）：family 必填，读数区间由 family_registry.read_window 决定——登记了 forward_start 的家族
   只读 [forward_start, asof]（数据由生产通道提供）；没有登记的只能在 [20200101, asof ≤ 20231229] 内回放；
   2024-01-01..2026-09-30 一律不读。base 先切到这个区间再计算，区间外的行一概不碰。
+- 市场状态（R3，D-R3-4）：周报只接收状态标签列，不接收原始数据或指标值。
+  前推家族：读生产通道给的标签序列（regime_labels_src，regime.write_labels 的 CSV 或 DataFrame）中
+  forward_start..截止日的行——生产通道读全部历史，没有预热空窗；没有给标签序列就不报告。
+  研究家族：阈值已冻结（或调用方给了阈值）时，在读数区间内从 base 计算，先去掉指标列再交给周报。
 报告不构成显著性结论。
 """
 import numpy as np
@@ -109,9 +113,10 @@ def _slice_base(base, a, b):
 
 def weekly_report(base, feats, *, family, asof=None, sign_priors=None, frozen_signs=None,
                   h=PRIMARY_HORIZON, accounts=None, account_kw=None, universe=None,
-                  _forward_path=None):
+                  regime_thresholds=None, regime_labels_src=None, _forward_path=None, _regime_path=None):
     """生成一期周报（dict）。feats：{名称: (T, N) 网格}；accounts：{账户名: 净值序列}；
-    frozen_signs：{名称: ±1}，默认读 sign_freeze 登记表。"""
+    frozen_signs：{名称: ±1}，默认读 sign_freeze 登记表；regime_thresholds：市场状态阈值，默认读冻结登记表，
+    没有冻结时不报市场状态。"""
     dates = norm_dates(base["dates"])
     asof = base["T"] - 1 if asof is None else int(asof)
     lo, _ = read_window(family, dates[asof], _forward_path)
@@ -131,8 +136,30 @@ def weekly_report(base, feats, *, family, asof=None, sign_priors=None, frozen_si
     acc_out = {n: account_vs_random(sub, np.asarray(nav, float)[a: asof + 1], asof=k,
                                     **(account_kw or {}))
                for n, nav in (accounts or {}).items()}
+    reg = _regime_section(sub, family, dates[asof], k, U, regime_thresholds, regime_labels_src,
+                          _forward_path, _regime_path)
     return {"family": family, "asof": dates[asof], "window": [dates[a], dates[asof]], "h": h,
-            "features": feats_out, "alerts": alerts, "accounts": acc_out}
+            "features": feats_out, "alerts": alerts, "accounts": acc_out, "regime": reg}
+
+
+def _regime_section(sub, family, asof_date, k, U, thresholds, labels_src, forward_path, regime_path):
+    from . import regime as RG
+    from .family_registry import forward_start
+    fs = forward_start(family, forward_path)
+    if fs:                                               # 前推家族：只读生产通道的标签序列
+        if labels_src is None:
+            return None
+        lab = RG.read_labels(labels_src)
+        lab = lab[(lab.index >= fs) & (lab.index <= asof_date)]
+        if asof_date not in lab.index:
+            return None
+        return RG.weekly_section(lab, lab.index.get_loc(asof_date))
+    th = thresholds if thresholds is not None else RG.load_thresholds(regime_path)
+    if not th:
+        return None
+    lab = RG.labels_only(RG.regime_labels(sub, family=family, thresholds=th, universe=U,
+                                          _forward_path=forward_path))
+    return RG.weekly_section(lab, k)
 
 
 def weekly_batch(base, feats, *, family, start=None, end=None, **kw):
@@ -180,4 +207,14 @@ def to_markdown(rep):
             L.append(f"| {n} | {a['n_days']} | {f(a['account_return'])} | {f(a['random_median'])} | "
                      f"{f(a['random_p05'])} | {f(a['random_p95'])} | {f(a['percentile'], 2)} | "
                      f"{a['n_random']} |")
+    L += ["", "## 市场状态（R3，定义与阈值事先冻结）", ""]
+    rg = rep.get("regime")
+    if not rg:
+        L.append("- 本期没有市场状态（研究家族：阈值尚未冻结；前推家族：生产通道的标签序列未提供或不含截止日）")
+    else:
+        s = rg["states"]
+        L += [f"- 截止 {rg['date']}：综合状态 **{s['regime']}**（默认目标仓位 {rg['exposure']:.1f}）",
+              f"- 趋势 {s['trend']}；涨跌家数 {s['breadth']}；涨停跌停 {s['limit']}；成交额 {s['amount']}；"
+              f"波动率 {s['vol']}",
+              f"- 近 {rg['n_recent']} 个交易日综合状态：" + "，".join(f"{k} {n} 天" for k, n in rg["recent"].items())]
     return "\n".join(L) + "\n"
