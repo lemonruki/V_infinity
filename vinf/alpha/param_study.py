@@ -243,8 +243,9 @@ def _rsum(x, w):
     return pd.DataFrame(np.nan_to_num(np.asarray(x, float))).rolling(w, min_periods=1).sum().to_numpy()
 
 
-def add_layers(base):
-    """按 base 里已有的网格补上回避层（布尔 (T, N)）和市场状态序列（长度 T）。缺输入的层跳过。"""
+def add_layers(base, *, family=None, regime_thresholds=None):
+    """按 base 里已有的网格补上回避层（布尔 (T, N)）和市场状态序列（长度 T）。缺输入的层跳过。
+    R3：给了 family，且市场状态阈值已冻结（或传了 regime_thresholds）时，另补 regime_r3（R3 综合状态对应的仓位）。"""
     from .portfolio_engine import regime_exposure
     added = []
     for k, fn in AVOID_LAYERS.items():
@@ -255,4 +256,10 @@ def add_layers(base):
             continue
     base["regime_ma60"] = regime_exposure(base, ma=60, low=0.5)
     added.append("regime_ma60")
+    if family:
+        from . import regime as RG
+        th = regime_thresholds if regime_thresholds is not None else RG.load_thresholds()
+        if th:
+            base["regime_r3"] = RG.exposure(RG.regime_labels(base, family=family, thresholds=th))
+            added.append("regime_r3")
     return added

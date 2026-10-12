@@ -12,6 +12,8 @@
 - S10（D-C7-1）：family 必填，读数区间由 family_registry.read_window 决定——登记了 forward_start 的家族
   只读 [forward_start, asof]（数据由生产通道提供）；没有登记的只能在 [20200101, asof ≤ 20231229] 内回放；
   2024-01-01..2026-09-30 一律不读。base 先切到这个区间再计算，区间外的行一概不碰。
+- 市场状态（R3）：阈值已冻结（vinf/alpha/regime_thresholds.json）或调用方给了阈值时，报告截止日的各分项状态、
+  综合状态、对应仓位与近 20 日综合状态天数；也只用读数区间内的行（区间开头的预热期为 unknown）。
 报告不构成显著性结论。
 """
 import numpy as np
@@ -109,9 +111,10 @@ def _slice_base(base, a, b):
 
 def weekly_report(base, feats, *, family, asof=None, sign_priors=None, frozen_signs=None,
                   h=PRIMARY_HORIZON, accounts=None, account_kw=None, universe=None,
-                  _forward_path=None):
+                  regime_thresholds=None, _forward_path=None, _regime_path=None):
     """生成一期周报（dict）。feats：{名称: (T, N) 网格}；accounts：{账户名: 净值序列}；
-    frozen_signs：{名称: ±1}，默认读 sign_freeze 登记表。"""
+    frozen_signs：{名称: ±1}，默认读 sign_freeze 登记表；regime_thresholds：市场状态阈值，默认读冻结登记表，
+    没有冻结时不报市场状态。"""
     dates = norm_dates(base["dates"])
     asof = base["T"] - 1 if asof is None else int(asof)
     lo, _ = read_window(family, dates[asof], _forward_path)
@@ -131,8 +134,14 @@ def weekly_report(base, feats, *, family, asof=None, sign_priors=None, frozen_si
     acc_out = {n: account_vs_random(sub, np.asarray(nav, float)[a: asof + 1], asof=k,
                                     **(account_kw or {}))
                for n, nav in (accounts or {}).items()}
+    from . import regime as RG
+    th = regime_thresholds if regime_thresholds is not None else RG.load_thresholds(_regime_path)
+    reg = None
+    if th:
+        lab = RG.regime_labels(sub, family=family, thresholds=th, universe=U, _forward_path=_forward_path)
+        reg = RG.weekly_section(lab, k)
     return {"family": family, "asof": dates[asof], "window": [dates[a], dates[asof]], "h": h,
-            "features": feats_out, "alerts": alerts, "accounts": acc_out}
+            "features": feats_out, "alerts": alerts, "accounts": acc_out, "regime": reg}
 
 
 def weekly_batch(base, feats, *, family, start=None, end=None, **kw):
@@ -180,4 +189,15 @@ def to_markdown(rep):
             L.append(f"| {n} | {a['n_days']} | {f(a['account_return'])} | {f(a['random_median'])} | "
                      f"{f(a['random_p05'])} | {f(a['random_p95'])} | {f(a['percentile'], 2)} | "
                      f"{a['n_random']} |")
+    L += ["", "## 市场状态（R3，定义与阈值事先冻结）", ""]
+    rg = rep.get("regime")
+    if not rg:
+        L.append("- 阈值尚未冻结，本期不报告市场状态")
+    else:
+        s, v = rg["states"], rg["values"]
+        L += [f"- 截止 {rg['date']}：综合状态 **{s['regime']}**（目标仓位 {rg['exposure']:.1f}）",
+              f"- 趋势 {s['trend']}；涨跌家数 {s['breadth']}（{f(v['adv_share_5'], 3)}）；涨停跌停 {s['limit']}"
+              f"（{f(v['limit_net_5'], 4)}）；成交额 {s['amount']}（分位 {f(v['amount_pctl'], 2)}）；"
+              f"波动率 {s['vol']}（分位 {f(v['vol_pctl'], 2)}）",
+              "- 近 20 个交易日综合状态：" + "，".join(f"{k} {n} 天" for k, n in rg["recent"].items())]
     return "\n".join(L) + "\n"

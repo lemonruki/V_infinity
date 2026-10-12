@@ -63,7 +63,7 @@ def main(argv=None, loader=None, trials_path=None, forward_path=None):
         loader = (lambda fam: RR.load_snapshot(snap, fam)) if snap else RR.load_real
     t0 = time.time()
     base = loader(a.family)
-    PS.add_layers(base)
+    PS.add_layers(base, family=a.family)
     score = score_from(a.score, base)
     rep = PS.run_study(base, score, spec, family=a.family, start_order=a.start_order,
                        trials_path=trials_path, forward_path=forward_path, n_random=a.n_random)
