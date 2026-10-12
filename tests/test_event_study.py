@@ -169,3 +169,105 @@ def test_trials_registered_and_report(world, tmp_path):
     assert rec[-1]["params"]["family"] == FAMILY and rec[-1]["factor"] == "E_test"
     md = ES.to_markdown(res)
     assert "CAR 曲线" in md and "按年份" in md and "不构成显著性结论" in md
+
+
+# ---------- SO-20261012-02 第一阶段：市值 + 动量匹配、双向聚类稳健 t、开工令口径入口 ----------
+
+def test_controls_same_size_and_momentum_bucket(world, tmp_path):
+    base, ind = world
+    U = default_universe(base)
+    t = 300
+    js = np.flatnonzero(U[t])
+    j0, j1 = int(js[2]), int(js[5])
+    ev = pd.DataFrame({"code": [base["codes"][j0], base["codes"][j1]], "ann_date": [base["dates"][t - 1]] * 2})
+    res = ES.event_study(base, ev, family=FAMILY, industry=ind, min_controls=1, size_buckets=3, mom_buckets=3,
+                         mom_window=20, _trials_path=str(tmp_path / "t.jsonl"))
+    c = base["chfq"]
+    mom = c[t] / c[t - 20] - 1                                     # 只用 td 及以前
+    sb, mb = ES._size_bucket(base["total_mv"][t], U[t], 3), ES._size_bucket(mom, U[t], 3)
+    tr, lu, dl = base["traded"][t + 1], base["limit_up_open"][t + 1], base["delist"][t + 1]
+    assert res["control"] == "industry+size+momentum"
+    for j in (j0, j1):
+        if not (tr[j] and not lu[j] and not dl[j]):
+            continue
+        exp = U[t] & (ind == ind[j]) & (sb == sb[j]) & (mb == mb[j]) & tr & ~lu & ~dl
+        exp[[j0, j1]] = False
+        assert res["events"].set_index("j").loc[j, "n_controls"] == exp.sum()
+
+
+def test_momentum_matching_removes_spurious_car(tmp_path):
+    """事件股都是近期强势股、收益有动量延续：只按市值对照会测出假的 CAR，加动量匹配后接近 0。"""
+    base, _ = make_base(T=700, N=300, seed=21, ext=False)
+    b = dict(base)
+    o = b["ohfq"].copy()
+    c = b["chfq"]
+    T = b["T"]
+    mom = np.full_like(c, np.nan)
+    mom[20:] = c[20:] / c[:-20] - 1
+    U = default_universe(b)
+    for t in range(21, T - 1):                                     # 动量延续：强势股次日起开盘价多涨
+        r = np.where(np.isfinite(mom[t]), np.clip(mom[t], -0.5, 0.5), 0.0)
+        o[t + 1:] *= (1 + 0.004 * r)[None, :] ** (1.0 / 20)
+    b["ohfq"] = o
+    rows, rng = [], np.random.default_rng(21)
+    for t in range(60, 600, 3):
+        ok = U[t] & np.isfinite(mom[t])
+        if ok.sum() < 50:
+            continue
+        top = np.flatnonzero(ok & (ES._size_bucket(mom[t], U[t], 5) == 4))     # 动量最高一档里随机取
+        rows += [(b["codes"][j], b["dates"][t - 1]) for j in rng.choice(top, 2, replace=False)]
+    ev = pd.DataFrame(rows, columns=["code", "ann_date"])
+    plain = ES.event_study(b, ev, family=FAMILY, industry=None, size_buckets=3, _trials_path=str(tmp_path / "a"))
+    matched = ES.event_study(b, ev, family=FAMILY, industry=None, size_buckets=3, mom_buckets=5,
+                             _trials_path=str(tmp_path / "b"))
+    assert abs(matched["curve"][20]["mean"]) < abs(plain["curve"][20]["mean"]) / 2
+
+
+def test_cluster_t2_reduces_to_one_way_and_widens_with_date_shocks():
+    rng = np.random.default_rng(3)
+    n = 400
+    g_date = rng.integers(0, 40, n)
+    x = 0.01 + rng.normal(0, 0.05, n)
+    # 每个事件一只股票：双向聚类 = 按日期单向聚类（股票维与交集维的贡献正好抵消）
+    t2 = ES.cluster_t2(x, g_date, np.arange(n))
+    e = x - x.mean()
+    s = pd.Series(e).groupby(g_date).sum().to_numpy()
+    G = len(s)
+    va = G / (G - 1) * (s ** 2).sum() / n ** 2
+    assert t2 == pytest.approx(x.mean() / np.sqrt(va))
+    # 同日共同冲击：聚类 t 明显小于独立同分布的 t
+    y = 0.01 + rng.normal(0, 0.02, n) + rng.normal(0, 0.05, 40)[g_date]
+    t_iid = y.mean() / (y.std(ddof=1) / np.sqrt(n))
+    assert abs(ES.cluster_t2(y, g_date, rng.integers(0, 100, n))) < abs(t_iid) / 1.5
+    assert np.isnan(ES.cluster_t2([0.1], [1], [1]))
+
+
+def test_event_ar_study_defaults_report_and_trials(world, tmp_path):
+    base, ind = world
+    ev = _events(base, 160, seed=7)
+    b = _plant(base, ev)
+    p = tmp_path / "t.jsonl"
+    res = ES.event_ar_study(b, ev, family=FAMILY, name="E_ar", industry=ind, _trials_path=str(p))
+    assert res["horizons"] == [1, 5, 10, 20] and res["cluster_t"] and res["mom_buckets"] == 3
+    c10 = res["curve"][10]
+    assert np.isfinite(c10["t_cluster"]) and abs(c10["t"]) <= abs(c10["t_cluster"]) + 1e-12
+    assert c10["mean"] == pytest.approx(0.03, abs=0.012) and c10["t"] > 2
+    rec = json.loads(p.read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["params"]["mom_buckets"] == 3 and rec["params"]["cluster_t"] is True
+    md = ES.to_markdown(res)
+    assert "t_cluster" in md and "双向聚类" in md and "不构成显著性结论" in md
+    # 默认行业 = base["sw_l1"]（当前截面）→ 报告标注
+    b2 = dict(b, sw_l1=np.broadcast_to(ind.astype(float), (b["T"], b["N"])).copy())
+    r2 = ES.event_ar_study(b2, ev, family=FAMILY, _trials_path=str(p))
+    assert r2["industry_note"] == ES.SW_NOTE and ES.SW_NOTE in ES.to_markdown(r2)
+
+
+def test_events_from_grid_aligns_to_decision_row(world):
+    base, _ = world
+    g = np.full((base["T"], base["N"]), np.nan)
+    g[0, 1] = 1.0                                                  # 第 0 行无法表示 → 丢弃
+    g[50, 3], g[80, 7], g[90, 9] = 2.0, -1.5, 0.0                  # 0 不是事件
+    ev = ES.events_from_grid(base, g)
+    assert len(ev) == 2
+    j, td = ES.align_events(base["dates"], base["codes"], ev)
+    assert sorted(zip(td.tolist(), j.tolist())) == [(50, 3), (80, 7)]
