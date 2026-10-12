@@ -27,8 +27,8 @@
 | turn_shock | price_volume | 5 日成交额相对 60 日均值，放量后偏反转 | − | amount | 60 | 1 |
 | log_mv | price_volume | 对数总市值，小市值效应 | − | total_mv | 0 | 1 |
 | overnight_20 | price_volume | 20 日平均隔夜收益（开盘/前收），A 股隔夜与日内收益常反向 | − | chfq, ohfq | 21 | 1 |
-| intraday_20 | price_volume | 20 日平均日内收益（收盘/开盘） | 未知 | chfq, ohfq | 20 | 1 |
-| price_pos_60 | price_volume | 收盘价在 60 日高低区间里的位置 | 未知 | chfq | 60 | 1 |
+| intraday_20 | price_volume | 20 日平均日内收益（收盘/开盘） | 未知（冻结 −） | chfq, ohfq | 20 | 1 |
+| price_pos_60 | price_volume | 收盘价在 60 日高低区间里的位置 | 未知（冻结 −） | chfq | 60 | 1 |
 | e1_spike_fade | event | E1：10 日涨幅全市场前 2%、量比 ≥ 3，当天长上影线或高开低走（冲高回落）；短期过热叠加抛压显现，之后 5–20 天超额为负 | − | chfq, traded, volume_ratio, raw_high, raw_low, raw_open, raw_close | 11 | 1 |
 | e2_quiet_accum | event | E2：低波动、价格横盘、温和放量、大单连续净流入、股东户数减少同时出现（低位吸筹）；知情资金在不推高价格的情况下收集筹码，之后 20–60 天超额为正 | + | chfq, traded, amount, mf_buy_lg_amount, mf_sell_lg_amount, mf_buy_elg_amount, mf_sell_elg_amount, holder_num_chg | 61 | 1 |
 | e2_holder_drop | event | E2：最新已知股东户数相对上一期的减少幅度（−户数变化率）；户数减少说明筹码向少数人集中 | + | holder_num_chg | 0 | 1 |
@@ -67,9 +67,9 @@
 | e11_surv_jump | event | E11：近 20 日调研机构数减去此前 120 日的 20 日平均；机构关注突然增加往往先于基本面信息被市场认识 | + | surv_inst_n | 140 | 1 |
 | e12_repurchase_60 | event | E12：60 日内公告的回购预案计划金额占总市值比例；回购是管理层认为低估的信号，也是实际的买盘 | + | ev_repurchase_amt, total_mv | 60 | 1 |
 | e13_block_deep_20 | event | E13：20 日内深度折价（≥ 5%）大宗交易金额占流通市值比例；大股东折价出货，二级市场承接压力大 | − | ev_block_deep_amt, circ_mv | 20 | 1 |
-| e14_winner_rate | fundamental | E14：获利盘比例（cyq_perf.winner_rate，前一交易日）；获利盘多可能是抛压，也可能是趋势，事先不设方向 | 未知 | cyq_winner_rate_lag | 1 | 1 |
-| e14_cost_dev | fundamental | E14：收盘价相对平均成本（weight_avg，前一交易日）的偏离；成本线可能是支撑或压力，事先不设方向 | 未知 | raw_close, cyq_weight_avg_lag | 1 | 1 |
-| e14_dense_dist | fundamental | E14：收盘价离成本密集区中心（cost_50pct）的距离，按 15%–85% 成本区间宽度标准化；接近密集区时支撑或压力最强，事先不设方向 | 未知 | raw_close, cyq_cost_15pct_lag, cyq_cost_50pct_lag, cyq_cost_85pct_lag | 1 | 1 |
+| e14_winner_rate | fundamental | E14：获利盘比例（cyq_perf.winner_rate，前一交易日）；获利盘多可能是抛压，也可能是趋势，事先不设方向 | 未知（冻结 −） | cyq_winner_rate_lag | 1 | 1 |
+| e14_cost_dev | fundamental | E14：收盘价相对平均成本（weight_avg，前一交易日）的偏离；成本线可能是支撑或压力，事先不设方向 | 未知（冻结 +） | raw_close, cyq_weight_avg_lag | 1 | 1 |
+| e14_dense_dist | fundamental | E14：收盘价离成本密集区中心（cost_50pct）的距离，按 15%–85% 成本区间宽度标准化；接近密集区时支撑或压力最强，事先不设方向 | 未知（冻结 +） | raw_close, cyq_cost_15pct_lag, cyq_cost_50pct_lag, cyq_cost_85pct_lag | 1 | 1 |
 
 ## 候选卡（`vinf/alpha/cards.py`，定义见 `docs/ALPHA_CANDIDATES.md`）
 
