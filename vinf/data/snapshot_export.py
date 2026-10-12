@@ -145,25 +145,25 @@ def date_limit(table, col):
 
 # 按表登记的剔除规则（查询阶段执行；validate_frame 不放宽）。没有登记的表出现越线日期，导出整体失败。
 # 每条：rule 规则名、column 列、above 剔除该列（非空且）大于此值的行、condition 条件、reason 理由。
-# 剔除的行数和保留的行数逐表记进 MANIFEST.dropped_rows。
+# 剔除的行数和保留的行数逐表记进 MANIFEST.dropped_rows（rows、kept）；reason 只写理由，不写行数——
+# 实际数字只以 rows、kept 为准（旧版 reason 里写死的估计数与实际导出不符，已删除）。
 _PERIOD_REASON = ("期间标签（报告期）在 2024 年的行：设计期内不存在这个期间，导出只到期间标签 20231231"
                   "（用户 2026-10-12 裁定）。validate_frame 不放宽，没有登记规则的表出现越线日期仍整体失败")
 DROP_RULES = {
     "top10_holders": {
         "rule": "period_after_2023", "column": "end_date", "above": PERIOD_END,
         "condition": f"end_date > {PERIOD_END}",
-        "reason": _PERIOD_REASON + "。本机实测 002439.SZ 于 20231228 公告、end_date=20240104 的 20 行（报告期晚于公告日，"
-                                   "属数据源异常）",
+        "reason": _PERIOD_REASON + "。例：报告期晚于公告日的数据源异常行（如 2023 年底公告、end_date 在 2024 年）",
     },
     "forecast": {
         "rule": "period_after_2023", "column": "end_date", "above": PERIOD_END,
         "condition": f"end_date > {PERIOD_END}",
-        "reason": _PERIOD_REASON + "。本机实测 65 行（2023 年内公告 2024 年一季报等的预告，end_date 最大 20240331）",
+        "reason": _PERIOD_REASON + "。例：2023 年内公告的 2024 年期间（一季报等）预告",
     },
     "stk_holdernumber": {
         "rule": "period_after_2023", "column": "end_date", "above": PERIOD_END,
         "condition": f"end_date > {PERIOD_END}",
-        "reason": _PERIOD_REASON + "。本机实测 4 行",
+        "reason": _PERIOD_REASON,
     },
     "pledge_stat": {
         "rule": "observation_after_seal", "column": "end_date", "above": END,
