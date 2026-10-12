@@ -262,7 +262,15 @@ def test_frozen_sign_uses_only_elimination_window(tmp_path):
                            _trials_path=str(tp))
     assert again == rec and SF.frozen_sign("my_feat", p) == 1
     assert len(tp.read_text(encoding="utf-8").splitlines()) == 1   # 只算过一次、登记一次
-    assert SF.load_frozen_signs() == {}                              # 仓库里的登记表目前为空
+    # 仓库里的登记表（SO-20261012-01 写入 5 条）：方向都是 ±1，窗口都在淘汰窗口内，都是 sign_prior = 0 的特征
+    import importlib, pkgutil  # noqa: E401
+    import vinf.alpha as A
+    from vinf.alpha import registry as R
+    for m in sorted(m.name for m in pkgutil.iter_modules(A.__path__) if m.name.startswith("features_")):
+        importlib.import_module(f"vinf.alpha.{m}")      # 按模块名排序登记（与 export_registry 一致）
+    for n, r in SF.load_frozen_signs().items():
+        assert r["sign"] in (1, -1) and SF.ELIM_FROM <= r["window"][0] and r["window"][1] <= SF.ELIM_TO, n
+        assert n not in R.REGISTRY or R.get(n).sign_prior == 0, n
 
 
 def test_freeze_refuses_features_with_a_prior(tmp_path):

@@ -201,7 +201,8 @@ def test_report_splits_periods_and_stays_descriptive(world):
         for k, rows in per["components"].items():
             assert sum(r["days"] for r in rows.values()) == per["n_days"], k
     md = RG.to_markdown(rep)
-    assert "不构成显著性结论" in md and "报告段 20220101..20231229" in md and "显著。" not in md
+    assert "结论由审查方裁定" in md and "报告段 20220101..20231229" in md
+    assert "显著" not in md and "有效" not in md                       # 措辞规则（SO-20261012-01）
 
 
 def test_exposure_feeds_portfolio_engine(world):

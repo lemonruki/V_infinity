@@ -28,6 +28,9 @@ def main(argv=None, loader=None, trials_path=None, thresholds_path=None):
     ap.add_argument("--data", default="local")
     ap.add_argument("--freeze", action="store_true")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--trials", default=None, help="试验登记文件（默认本机正式登记表；云端必须显式给）")
+    ap.add_argument("--with-returns", action="store_true",
+                    help="报告里附各状态的次日等权指数收益（默认不附：研究家族只拿标签，不拿阈值的回测表现）")
     a = ap.parse_args(argv)
     from vinf.alpha import regime as RG
     from vinf.alpha.research_pipeline import check_start_order
@@ -42,12 +45,12 @@ def main(argv=None, loader=None, trials_path=None, thresholds_path=None):
         loader = (lambda fam: RR.load_snapshot(snap, fam)) if snap else RR.load_real
     t0 = time.time()
     base = loader(a.family)
-    rec = RG.calibrate(base, family=a.family, _trials_path=trials_path)
+    rec = RG.calibrate(base, family=a.family, _trials_path=trials_path or a.trials)
     rec["start_order"] = a.start_order
     if a.freeze:
         rec = RG.freeze(rec, thresholds_path)
     labels = RG.regime_labels(base, family=a.family, thresholds=rec)
-    rep = RG.report(labels, family=a.family)
+    rep = RG.report(labels, family=a.family, thresholds=rec, with_returns=a.with_returns)
     out = a.out or os.path.join(OUT_ROOT, time.strftime("%Y%m%d_%H%M%S") + "_" + a.family)
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "REPORT.md"), "w", encoding="utf-8") as fh:
