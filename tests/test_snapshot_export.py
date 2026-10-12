@@ -33,6 +33,33 @@ def clean_tree():
     mp.undo()
 
 
+WARMUP_ENTRY = {"study": X.FAMILY, "purpose": X.WARMUP_PURPOSE, "range": [X.WARMUP_START, "20191231"],
+                "status": "open", "max_uses": -1}
+
+
+def _registry(root, entries):
+    """临时的 unseal_registry（本机由 Zcode 按用户授权登记；测试不碰真实登记表）。"""
+    import vinf.research.protocol as P
+    mp = pytest.MonkeyPatch()
+    os.makedirs(root, exist_ok=True)
+    reg = os.path.join(root, "unseal_registry.json")
+    with open(reg, "w", encoding="utf-8") as fh:
+        json.dump({"entries": entries}, fh)
+    mp.setattr(P, "RESEARCH_DIR", root)
+    mp.setattr(P, "UNSEAL_REGISTRY", reg)
+    mp.setattr(P, "UNSEAL_LOG_P", os.path.join(root, "unseal_log.jsonl"))
+    return mp
+
+
+@pytest.fixture(scope="module", autouse=True)
+def warmup_registry(tmp_path_factory):
+    """v2 预热段（20190102..20191231）落在 2016–2019 封存段里：登记 study=research_snapshot、
+    purpose=pit_history 的条目后才能读（没有登记时导出失败，见 test_warmup_read_needs_registry_entry）。"""
+    mp = _registry(str(tmp_path_factory.mktemp("research")), [dict(WARMUP_ENTRY)])
+    yield
+    mp.undo()
+
+
 @pytest.fixture(scope="module")
 def world():
     base, truth = make_synth_base(T=300, N=60, seed=2)            # 20200102..20210224
