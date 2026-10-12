@@ -121,3 +121,10 @@ def test_committed_catalog_up_to_date_and_prereg_counts():
     assert f"本次计划 {n_ok} 次" in pre and f"| **{n_ok}** |" in pre
     for o, c in s.items():
         assert f"| {o} | {c['ok']} |" in pre
+
+
+def test_every_catalog_entry_has_a_source():
+    for e in L.LIB_CATALOG:
+        src = L.source_of(e)
+        assert src and (("Alpha#" in src) if e.origin == "alpha101" else
+                        ("附录因子定义" in src) if e.origin == "alpha191" else ("Alpha158DL" in src)), e.name

@@ -27,7 +27,10 @@ def render():
     lines += [f"| 合计 | {sum(c['ok'] for c in s.values())} | {sum(c['数据缺'] for c in s.values())} | "
               f"{sum(c['重复'] for c in s.values())} | {len(L.LIB_CATALOG)} |", "",
               f"可计算清单（登记顺序）的 sha256：`{hashlib.sha256(','.join(ok).encode()).hexdigest()}`", "",
-              "| # | 名字 | 来源 | 状态 | sign_prior | 输入字段 | 回看 | 原式 | 说明 |", "|---|---|---|---|---|---|---|---|---|"]
+              "出处列：文献或 Qlib 源码的位置（D-SO2 第 4 条）。公式按对原文的记忆实现，Zcode 用本机已有的 alpha101 / 158 / 191 "
+              "计算结果交叉核对。", "",
+              "| # | 名字 | 来源 | 状态 | sign_prior | 输入字段 | 回看 | 原式 | 说明 | 出处 |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
     k = 0
     for e in L.LIB_CATALOG:
         num = ""
@@ -38,7 +41,7 @@ def render():
         esc = lambda x: str(x).replace("|", "\\|")                 # noqa: E731
         lines.append(f"| {num} | {e.name} | {e.origin} | {e.status} | "
                      f"{'' if e.status != 'ok' else f'{e.sign_prior:+d}'} | {', '.join(e.fields)} | "
-                     f"{e.lookback if e.status == 'ok' else ''} | `{esc(e.formula)}` | {esc(note)} |")
+                     f"{e.lookback if e.status == 'ok' else ''} | `{esc(e.formula)}` | {esc(note)} | {esc(L.source_of(e))} |")
     return "\n".join(lines) + "\n"
 
 

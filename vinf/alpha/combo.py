@@ -340,7 +340,10 @@ def evaluate_config(cfg, score, base, U, fwd, fwd1, st, run_portfolio=None):
     ric = np.where(test, _ic_series(score, fwd[hl], U, "spearman"), np.nan)
     from .research_pipeline import ls_daily
     ls = ls_daily(score, fwd1, U & test[:, None])
-    out = {"ic_mean": float(np.nanmean(ic)) if np.isfinite(ic).any() else np.nan,
+    from .model import neutralize
+    sn = neutralize(np.where(test[:, None], score, np.nan), U, how="size", mv=base["total_mv"])
+    ric_sn = np.where(test, _ic_series(sn, fwd[hl], U, "spearman"), np.nan)
+    out = {"rank_ic_size_neutral": float(np.nanmean(ric_sn)) if np.isfinite(ric_sn).any() else np.nan,"ic_mean": float(np.nanmean(ic)) if np.isfinite(ic).any() else np.nan,
            "rank_ic_mean": float(np.nanmean(ric)) if np.isfinite(ric).any() else np.nan,
            "rank_ic_t": float(E.conservative_t(ric[test], hl)) if np.isfinite(ric).sum() > 2 else np.nan,
            "ls_ann_mean": float(np.nanmean(ls[test]) * 243) if np.isfinite(ls[test]).any() else np.nan,
@@ -361,6 +364,31 @@ def evaluate_config(cfg, score, base, U, fwd, fwd1, st, run_portfolio=None):
     return out
 
 
+def cost_model():
+    """组合引擎（Engine2 默认 ExecConfig）的交易成本口径（D-SO2-3：报告写明）。全为 0 时报错停下（裁定：默认没计成本就停）。"""
+    from vinf.bt import engine2 as EG
+    c = EG.ExecConfig()
+    out = {"commission": EG.FEE, "commission_min_yuan": EG.COMM_MIN, "commission_side": "买卖双边",
+           "stamp_sell_before_" + EG.STAMP_SPLIT: 0.001, "stamp_sell_from_" + EG.STAMP_SPLIT: 0.0005,
+           "transfer_before_" + EG.TRANS_SPLIT: 0.00002, "transfer_from_" + EG.TRANS_SPLIT: 0.00001,
+           "slippage_each_side": c.slip, "constant_fees": c.constant_fees}
+    for side, d in (("buy", "20220104"), ("sell", "20231229")):
+        st, tr = EG.fees_at(d, side)
+        if side == "sell" and st <= 0:
+            raise RuntimeError("组合引擎默认没有计印花税：停下报告（D-SO2-3）")
+    if EG.FEE <= 0 or c.slip <= 0:
+        raise RuntimeError("组合引擎默认没有计佣金或滑点：停下报告（D-SO2-3）")
+    return out
+
+
+def size_pctl(base, U):
+    """每天股票池内 log 总市值的截面百分位（0..1）。"""
+    mv = np.asarray(base["total_mv"], float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lm = np.where(U & (mv > 0), np.log(mv), np.nan)
+    return pd.DataFrame(lm).rank(axis=1, pct=True).to_numpy(dtype=float, copy=True)
+
+
 def default_portfolio(base):
     """R2 PortfolioEngine（默认执行口径：主板、t+1 开盘先卖后买、开盘涨停不买），测试段的年化收益、最大回撤、换手。"""
     from .portfolio_engine import PortfolioEngine, PortfolioConfig, metrics
@@ -368,6 +396,8 @@ def default_portfolio(base):
     d = np.asarray(E.norm_dates(base["dates"]), dtype=object)
     s0 = int(np.searchsorted(d, FIRST_TEST))
     s1 = int(np.searchsorted(d, LAST_TEST, side="right"))
+    pct = size_pctl(base, E.default_universe(base))
+    code_j = {str(c): j for j, c in enumerate(base["codes"])}
 
     def run(score, cfg):
         if cfg.K > 10:
@@ -375,11 +405,28 @@ def default_portfolio(base):
         eng = PortfolioEngine(base, ExecConfig(), PortfolioConfig())
         _, nav, trades = eng.run(score, int(cfg.H), int(cfg.K), "main", start_offset=s0)
         m = metrics(nav, eng.cfg.capital, None, None, start=s0, end=s1)
-        # 换手：测试段每次调仓平均买入只数 / K（成交记录里买入日在测试段内的笔数 ÷ 调仓次数 ÷ K）
+        # 每笔持仓只算一次：Engine2 买入时记一条 kind="buy"（sell_t = −1）、卖出时再记一条，按 (代码, 买入日) 合并
+        pos = {}
+        for x in trades:
+            key = (str(x.get("code"))[:6], int(x.get("buy_t", -1)))
+            st = int(x.get("sell_t", -1))
+            pos[key] = max(pos.get(key, -1), st)
+        # 换手：测试段每次调仓平均买入只数 / K
         n_reb = len(range(s0, min(s1, base["T"] - 1), int(cfg.H)))
-        buys = sum(1 for x in trades if s0 <= int(x.get("buy_t", -1)) < s1 + 1)
+        buys = sum(1 for (_, bt) in pos if s0 <= bt < s1)
         m["turnover"] = buys / (n_reb * cfg.K) if n_reb else np.nan
-        return {k: m.get(k) for k in ("ann_return", "sharpe", "max_dd", "turnover", "days")}
+        # 市值暴露（D-SO2-3，描述性）：测试段每天持仓股票的 log 总市值截面百分位的平均（持有日 = 买入日之后到卖出日）
+        held = np.zeros(pct.shape, bool)
+        for (code, bt), st in pos.items():
+            j = code_j.get(code)
+            if j is None:
+                continue
+            lo, hi = max(bt + 1, s0), min(s1 if st < 0 else st + 1, s1)
+            if hi > lo:
+                held[lo:hi, j] = True
+        v = np.where(held, pct, np.nan)
+        m["size_pctl_mean"] = float(np.nanmean(v)) if np.isfinite(v).any() else np.nan
+        return {k: m.get(k) for k in ("ann_return", "sharpe", "max_dd", "turnover", "days", "size_pctl_mean")}
     return run
 
 
@@ -401,9 +448,11 @@ def run_combo(base, feats, cats, *, trials_path, regime_labels=None, configs=Non
     fwd = {h: E.forward_returns(base, h, seal_to=LAST_TEST) for h in (1, 5, 10, 20)}
     fwd1 = fwd[1]
     st = None if regime_labels is None else state_codes(regime_labels, base["T"])
+    costs = cost_model()
     rp = default_portfolio(base) if run_portfolio == "default" else run_portfolio
     res = {"family": fam, "start_order": start_order, "auth": longrun.AUTH, "prereg": prereg,
-           "used_before": used_before, "features": names, "n_configs": len(configs), "configs": {}}
+           "used_before": used_before, "features": names, "n_configs": len(configs), "configs": {},
+           "cost_model": costs}
     for cfg in configs:
         score = score_config(cfg, X, cat_list, Y, U, base["dates"], st)
         r = evaluate_config(cfg, score, base, U, fwd, fwd1, st, rp)
@@ -478,15 +527,21 @@ def to_markdown(res):
          f"- 最优配置（按组合年化 Sharpe）：{res['best']}；DSR = {f(res.get('best_dsr'), 3)}。"
          "**最优配置在 2022–2023 的表现是挑选用的，不是独立证据。**",
          f"- 封存段候选（最多 3 个，每个方法族至多 1 个）：{', '.join(res['candidates']) or '无'}",
-         "- 只报原始统计量；结论由审查方裁定。", "",
-         "| 配置 | IC | rank IC | rank IC t | 多空年化 | 多空 Sharpe | Top-K 年化 | 最大回撤 | 换手 | 容量（万元） |",
-         "|---|---|---|---|---|---|---|---|---|---|"]
+         "- 只报原始统计量；结论由审查方裁定。",
+         "- 交易成本（Top-K 组合，Engine2 默认口径，D-SO2-3）：" + "，".join(f"{k} = {v}" for k, v in res.get("cost_model", {}).items())
+         + "。逐日多空（前后各 10%）是不计成本的毛收益。",
+         "- 市值暴露（描述性）：持仓平均市值分位 = 测试段每天持仓股票 log 总市值的池内百分位的平均（0.5 = 中性）；"
+         "市值中性 rank IC = 分数逐日对 log 总市值回归取残差后的 rank IC。", "",
+         "| 配置 | IC | rank IC | rank IC t | 市值中性 rank IC | 多空年化 | 多空 Sharpe | Top-K 年化 | 最大回撤 | 换手 | 持仓市值分位 | 容量（万元） |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for c, r in res["configs"].items():
         p = r.get("portfolio") or {}
         cap = r.get("capacity_yuan")
-        L.append(f"| {c} | {f(r['ic_mean'])} | {f(r['rank_ic_mean'])} | {f(r['rank_ic_t'], 2)} | {f(r['ls_ann_mean'], 3)} | "
+        L.append(f"| {c} | {f(r['ic_mean'])} | {f(r['rank_ic_mean'])} | {f(r['rank_ic_t'], 2)} | "
+                 f"{f(r.get('rank_ic_size_neutral'))} | {f(r['ls_ann_mean'], 3)} | "
                  f"{f(r['ls_sharpe_ann'], 2)} | {f(p.get('ann_return'), 3)} | {f(p.get('max_dd'), 3)} | "
-                 f"{f(p.get('turnover'), 2)} | {f(cap / 1e4 if cap is not None and np.isfinite(cap) else np.nan, 0)} |")
+                 f"{f(p.get('turnover'), 2)} | {f(p.get('size_pctl_mean'), 3)} | "
+                 f"{f(cap / 1e4 if cap is not None and np.isfinite(cap) else np.nan, 0)} |")
     if res["configs"] and next(iter(res["configs"].values())).get("by_regime"):
         L += ["", "## 按 R3 状态（rank IC 均值 / 逐日多空均值，描述性）", "",
               "| 配置 | " + " | ".join(STATES) + " |", "|---|" + "---|" * len(STATES)]

@@ -167,6 +167,27 @@ def _add(e):
     LIB_CATALOG.append(e)
 
 
+KBAR = ("KMID", "KLEN", "KMID2", "KUP", "KUP2", "KLOW", "KLOW2", "KSFT", "KSFT2")
+PRICE = ("OPEN0", "HIGH0", "LOW0", "VWAP0")
+
+
+def source_of(e):
+    """每条公式的出处（文献或 Qlib 源码的位置）。公式按对原文的记忆实现，Zcode 用本机的 alpha101 / 158 / 191 结果交叉核对。"""
+    if e.origin == "alpha101":
+        return (f"Kakushadze, Z. (2016). 101 Formulaic Alphas. Wilmott 2016(84): 72–81; arXiv:1601.00991, "
+                f"Appendix A, Alpha#{int(e.name[5:])}")
+    if e.origin == "alpha191":
+        return f"国泰君安证券（2017）《基于短周期价量特征的多因子选股体系》，附录因子定义，Alpha{int(e.name[5:]):03d}"
+    op = e.name[5:]
+    if op in KBAR:
+        part = "kbar"
+    elif op in PRICE:
+        part = "price（windows = [0]）"
+    else:
+        part = "rolling：" + op.rstrip("0123456789") + "（windows = [5, 10, 20, 30, 60]）"
+    return f"Qlib qlib/contrib/data/loader.py，Alpha158DL.get_feature_config，{part}"
+
+
 def load_all():
     """import 三个库模块（顺序固定：alpha101、alpha191、alpha158），返回 LIB_CATALOG。"""
     from . import alpha101, alpha191, alpha158  # noqa: F401

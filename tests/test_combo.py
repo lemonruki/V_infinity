@@ -102,6 +102,7 @@ def test_run_combo_subset(world, tmp_path):
         assert np.isfinite(r["rank_ic_mean"]), c
         assert r["portfolio"]["days"] > 400 and r["portfolio"]["max_dd"] <= 0
         assert 0 <= r["portfolio"]["turnover"] <= 1.0001
+        assert 0 <= r["portfolio"]["size_pctl_mean"] <= 1 and np.isfinite(r["rank_ic_size_neutral"])
         assert set(r["by_regime"]) == set(C.STATES)
     assert res["configs"]["ridge_0.1|h10|none|H10K10"]["rank_ic_mean"] > 0.05      # 合成信号能找回
     assert 0 <= res["pbo"]["pbo"] <= 1 and res["dsr_n"] == 11
@@ -109,7 +110,9 @@ def test_run_combo_subset(world, tmp_path):
     fams = [("lgbm" if res["configs"][c]["config"]["method"] == "lgbm" else
              "hier" if res["configs"][c]["config"]["method"].startswith("hier") else "lin") for c in res["candidates"]]
     assert len(set(fams)) == len(fams)
+    assert res["cost_model"]["commission"] > 0 and res["cost_model"]["slippage_each_side"] > 0
     md = C.to_markdown(res)
+    assert "交易成本" in md and "持仓市值分位" in md and "市值中性 rank IC" in md
     assert "不是独立证据" in md and "显著" not in md and "有效" not in md
     C.save(res, str(tmp_path / "o"))
     assert json.loads((tmp_path / "o" / "combo.json").read_text(encoding="utf-8"))["n_configs"] == 11
@@ -140,3 +143,26 @@ def test_lgbm_missing_raises(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", fake)
     with pytest.raises(ImportError):
         C.LGB("medium")
+
+
+def test_size_exposure_and_size_neutral_ic(world):
+    """分数 = log 市值：持仓集中在大市值（平均分位高），市值中性后的 rank IC 接近 0。"""
+    base, _, _, _ = world
+    U = C.E.default_universe(base)
+    d = np.asarray(base["dates"], dtype=object)
+    test = (d >= C.FIRST_TEST) & (d <= C.LAST_TEST)
+    score = np.where(test[:, None], np.log(np.asarray(base["total_mv"], float)), np.nan)
+    cfg = C.Config("mv", "ew", None, 10, "none", 10, 10)
+    fwd = {h: C.E.forward_returns(base, h, seal_to=C.LAST_TEST) for h in (1, 5, 10, 20)}
+    r = C.evaluate_config(cfg, score, base, U, fwd, fwd[1], None, C.default_portfolio(base))
+    assert r["portfolio"]["size_pctl_mean"] > 0.85
+    assert abs(r["rank_ic_size_neutral"]) < 0.02
+
+
+def test_cost_model_reports_and_stops_without_costs(monkeypatch):
+    cm = C.cost_model()
+    assert cm["commission"] == 0.00025 and cm["slippage_each_side"] == 0.001 and cm["commission_min_yuan"] == 5.0
+    from vinf.bt import engine2 as EG
+    monkeypatch.setattr(EG, "FEE", 0.0)
+    with pytest.raises(RuntimeError, match="停下报告"):
+        C.cost_model()
