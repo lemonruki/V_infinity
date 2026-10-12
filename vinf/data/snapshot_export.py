@@ -75,7 +75,7 @@ BASE_NOT_EXPORTED = {"dl_map"}
 #   fin：  COALESCE(f_ann_date, ann_date) ∈ [FIN_FLOOR, END] 且 ann_date ≤ END 且 f_ann_date ≤ END
 #   其余见 _select
 TABLE_SPECS = {
-    "daily": (("ts_code", "trade_date", "open", "high", "low", "close"), "trade"),
+    "daily": (("ts_code", "trade_date", "open", "high", "low", "close", "pre_close"), "trade"),   # pre_close：R2 D-R2-5
     "stk_limit": (("ts_code", "trade_date", "up_limit", "down_limit"), "trade"),
     "daily_basic": (("ts_code", "trade_date", "turnover_rate", "volume_ratio", "pe_ttm", "pb", "circ_mv",
                      "total_mv", "float_share"), "trade"),

@@ -159,9 +159,14 @@ def _price_limit_tables(base, truth, ts, dates, rng):
     tt, jj = np.where(base["traded"])
     d = np.array(dates)[tt]
     code = np.array(ts)[jj]
+    c = np.where(base["traded"], np.asarray(base["chfq"], float), np.nan)
+    prev = pd.DataFrame(c).ffill().shift(1).to_numpy()
+    with np.errstate(invalid="ignore", divide="ignore"):
+        pre = np.round(base["raw_close"] * prev / base["chfq"], 2)     # 除权后前收：前一交易日收盘按除权调整
     daily = pd.DataFrame({"ts_code": code, "trade_date": d,
                           "open": base["raw_open"][tt, jj], "high": truth["high"][tt, jj],
                           "low": truth["low"][tt, jj], "close": base["raw_close"][tt, jj],
+                          "pre_close": pre[tt, jj],
                           "_pub": [x + " 1650" for x in d]})
     m = np.isfinite(truth["up_limit"][tt, jj])
     stk = pd.DataFrame({"ts_code": code[m], "trade_date": d[m],

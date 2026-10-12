@@ -6,7 +6,9 @@
 - weighting：equal（等权，默认）/ score（按分数排名线性加权）/ inv_vol（按过去 60 日波动率倒数加权）；
 - buffer：换手缓冲区（≥ 1）。调仓时，已持有、且仍在当日候选排名前 ceil(K × buffer) 的股票继续持有，
   只卖出掉出缓冲区的、只买入补足 K 只；buffer = 1 时与全换仓相同；
-- gap_skip：竞价跳过条件。执行日开盘价 ≥ 前收 × (1 + gap_skip) 的候选不买（在 Engine2 的开盘涨停跳过之外）；
+- gap_skip：竞价跳过条件。执行日开盘价 ≥ 前收 × (1 + gap_skip) 的候选不买（在 Engine2 的开盘涨停跳过之外）。
+  前收用执行日的 daily.pre_close（交易所给的除权后前收盘价，base["pre_close"]，PITGrids.pre_close；D-R2-5 裁定），
+  不用未复权收盘价（除权日会误判）；设了 gap_skip 而 base 里没有 pre_close 直接报错；
 - take_profit / stop_loss：持有期内按收盘价相对买入价判断，触发后下一个交易日开盘卖出（t 日收盘判断、t+1 开盘成交）；
 - avoid_key：事件回避层，base 里一个 (T, N) 布尔网格（例如 E8 解禁、E13 大宗折价的标记）。决策日被标记的股票不入选；
   avoid_exit=True 时，已持有的股票被标记后下一个交易日开盘卖出；
@@ -79,6 +81,8 @@ class PortfolioEngine(Engine2):
         for k in (self.pcfg.avoid_key, self.pcfg.regime_key):
             if k is not None and k not in base:
                 raise KeyError(f"base 里没有 {k}")
+        if self.pcfg.gap_skip is not None and "pre_close" not in base:
+            raise KeyError("gap_skip 需要 base['pre_close']（daily.pre_close，PITGrids.pre_close；D-R2-5）")
 
     def reset(self):
         super().reset()
@@ -140,7 +144,7 @@ class PortfolioEngine(Engine2):
             if (b["limit_up_open"] if cfg.fix_limit_open else b["one_word_up"])[ex, j]:
                 continue
             if pc.gap_skip is not None:
-                prev = b["raw_close"][dec, j]
+                prev = b["pre_close"][ex, j]                 # 执行日的除权后前收（D-R2-5）
                 if np.isfinite(prev) and b["raw_open"][ex, j] >= prev * (1 + pc.gap_skip):
                     continue
             buys.append(j)

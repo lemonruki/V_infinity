@@ -7,6 +7,7 @@ import os
 import sys
 
 import numpy as np
+import pandas as pd
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -21,9 +22,18 @@ FAMILY = "synthetic_pf_test"
 ORDER = "REVIEW_999"
 
 
+def _pre_close(base):
+    """合成的 daily.pre_close：前一交易日收盘按除权调整（与 synth_tables 的 daily 同一口径）。"""
+    c = np.where(base["traded"], np.asarray(base["chfq"], float), np.nan)
+    prev = pd.DataFrame(c).ffill().shift(1).to_numpy()
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.round(base["raw_close"] * prev / base["chfq"], 2)
+
+
 @pytest.fixture(scope="module")
 def world():
     base, s = make_base(T=700, N=150, seed=23, ext=False)          # 20200102..约 2022-10
+    base["pre_close"] = _pre_close(base)
     return base, s
 
 
@@ -54,14 +64,52 @@ def test_buffer_one_with_extension_matches_full_rebalance_turnover(world):
 
 
 def test_gap_skip_never_buys_gapped_open(world):
+    """D-R2-5：竞价跳过按执行日的 daily.pre_close（除权后前收）判断。"""
     base, s = world
     e, _, tr = _run(base, s, gap_skip=0.01)
-    for t in tr:
-        if t["kind"] != "buy":
-            continue
+    buys = [t for t in tr if t["kind"] == "buy"]
+    assert buys
+    for t in buys:
         j = list(base["codes"]).index(t["code"])
         dec = t["buy_t"]
-        assert base["raw_open"][dec + 1, j] < base["raw_close"][dec, j] * 1.01
+        assert base["raw_open"][dec + 1, j] < base["pre_close"][dec + 1, j] * 1.01
+
+
+def test_gap_skip_uses_pre_close_not_raw_close(world):
+    """前收换成别的值，跳过结果跟着变：pre_close 极大 → 从不跳过（与永不触发的阈值相同）；
+    pre_close 极小 → 一只都不买。没有 pre_close 时直接报错，不退回未复权收盘价。"""
+    base, s = world
+    hi = dict(base, pre_close=np.asarray(base["raw_open"], float) * 100)
+    lo = dict(base, pre_close=np.asarray(base["raw_open"], float) / 100)
+    _, nav_hi, tr_hi = _run(hi, s, gap_skip=0.01)
+    _, nav_ref, tr_ref = _run(base, s, gap_skip=50.0)
+    assert tr_hi == tr_ref
+    np.testing.assert_array_equal(nav_hi, nav_ref)
+    _, _, tr_lo = _run(lo, s, gap_skip=0.01)
+    assert not [t for t in tr_lo if t["kind"] == "buy"]
+    with pytest.raises(KeyError, match="pre_close"):
+        _run({k: v for k, v in base.items() if k != "pre_close"}, s, gap_skip=0.01)
+    _run({k: v for k, v in base.items() if k != "pre_close"}, s, buffer=2.0)      # 不用 gap_skip 时不需要
+
+
+def test_pre_close_grid_from_daily_table(tmp_path):
+    """PITGrids.pre_close：第 t 行 = trade_date = t 的 daily.pre_close；除权日与未复权前收不同。"""
+    import sqlite3
+    from synth_base import make_synth_base
+    from synth_tables import load_into, make_synth_tables
+    from vinf.data.pit_grids import PITGrids
+    b, truth = make_synth_base(T=260, N=40, seed=4)
+    tables = make_synth_tables(b, seed=4, truth=truth)
+    con = load_into(sqlite3.connect(":memory:"), tables)
+    try:
+        g = PITGrids(con, b["dates"], b["codes"], family=FAMILY).pre_close()["pre_close"]
+    finally:
+        con.close()
+    exp = _pre_close(b)
+    m = np.asarray(b["traded"], bool)
+    np.testing.assert_allclose(g[m], np.where(np.isfinite(exp[m]), exp[m], np.nan), equal_nan=True)
+    prev_raw = pd.DataFrame(np.where(m, b["raw_close"], np.nan)).ffill().shift(1).to_numpy()
+    assert (np.abs(g - prev_raw) > 0.011)[m & np.isfinite(g)].any()      # 除权日：不同于未复权前收
 
 
 def test_take_profit_stop_loss_exit_next_open(world):
