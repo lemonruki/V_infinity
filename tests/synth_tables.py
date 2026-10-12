@@ -30,9 +30,10 @@ def _quarter_ends(first_year, last_year):
 
 
 def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
-                      correction_frac=0.15, fin_years_before=1):
+                      correction_frac=0.15, fin_years_before=1, truth=None):
     """返回 {表名: DataFrame}。base 来自 synth_base.make_synth_base。
-    fin_years_before：公告类表（十大股东、财报）从窗口第一年往前几年开始生成报告期。"""
+    fin_years_before：公告类表（十大股东、财报）从窗口第一年往前几年开始生成报告期。
+    truth：make_synth_base 返回的明细；给了就另生成 daily（含最高价）、stk_limit、limit_list_d。"""
     rng = np.random.default_rng(seed)
     dates, codes = list(base["dates"]), [str(c) for c in base["codes"]]
     T, N = base["T"], base["N"]
@@ -126,8 +127,50 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
                                           "hold_amount", "hold_ratio", "holder_type", "_pub"])
     inc = pd.DataFrame(rows_inc, columns=["ts_code", "ann_date", "f_ann_date", "end_date",
                                           "report_type", "n_income_attr_p", "revenue", "_pub"])
-    return {"daily_basic": db, "moneyflow": mf, "margin_detail": md,
-            "top10_holders": t10, "income": inc}
+    out = {"daily_basic": db, "moneyflow": mf, "margin_detail": md,
+           "top10_holders": t10, "income": inc}
+    if truth is not None:
+        out.update(_price_limit_tables(base, truth, ts, dates, rng))
+    return out
+
+
+def _price_limit_tables(base, truth, ts, dates, rng):
+    """daily（原价 OHLC，16:50 入库）、stk_limit（涨跌停价，09:00 发布）、
+    limit_list_d（18:00 发布，fd_amount 封单金额元）：limit=U 收盘涨停；Z 炸板（触及涨停、收盘未封住）；
+    D 收盘跌停。Z / D 行的 fd_amount 取一个很大的定值（5 亿元），混进涨停特征就会被测出来；
+    不消耗随机数，不改变其他表。"""
+    tt, jj = np.where(base["traded"])
+    d = np.array(dates)[tt]
+    code = np.array(ts)[jj]
+    daily = pd.DataFrame({"ts_code": code, "trade_date": d,
+                          "open": base["raw_open"][tt, jj], "high": truth["high"][tt, jj],
+                          "low": truth["low"][tt, jj], "close": base["raw_close"][tt, jj],
+                          "_pub": [x + " 1650" for x in d]})
+    m = np.isfinite(truth["up_limit"][tt, jj])
+    stk = pd.DataFrame({"ts_code": code[m], "trade_date": d[m],
+                        "up_limit": truth["up_limit"][tt, jj][m],
+                        "down_limit": truth["down_limit"][tt, jj][m],
+                        "_pub": [x + " 0900" for x in d[m]]})
+    lt, lj = np.where(base["close_lu"])
+    ll = pd.DataFrame({"ts_code": np.array(ts)[lj], "trade_date": np.array(dates)[lt],
+                       "limit": "U",
+                       "fd_amount": np.round(np.exp(rng.normal(17.0, 1.0, len(lt))), 0),
+                       "open_times": rng.integers(0, 4, len(lt)),
+                       "_pub": [dates[k] + " 1800" for k in lt]})
+    up, dn = truth["up_limit"], truth["down_limit"]
+    with np.errstate(invalid="ignore"):
+        zmask = (base["traded"] & np.isfinite(up) & ~base["close_lu"]
+                 & (np.round(truth["high"], 2) >= np.round(up, 2) - 1e-9))
+        dmask = (base["traded"] & np.isfinite(dn) & ~base["close_lu"]
+                 & (np.round(base["raw_close"], 2) <= np.round(dn, 2) + 1e-9))
+    extra = []
+    for kind, msk in (("Z", zmask), ("D", dmask)):
+        kt, kj = np.where(msk)
+        extra.append(pd.DataFrame({"ts_code": np.array(ts)[kj], "trade_date": np.array(dates)[kt],
+                                   "limit": kind, "fd_amount": 5e8, "open_times": 0,
+                                   "_pub": [dates[k] + " 1800" for k in kt]}))
+    ll = pd.concat([ll, *extra], ignore_index=True)
+    return {"daily": daily, "stk_limit": stk, "limit_list_d": ll}
 
 
 def load_into(con, tables):
