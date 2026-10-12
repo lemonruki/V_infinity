@@ -28,7 +28,7 @@ forward_start 及以后的标签（read_labels() 校验列与取值）。研究�
 
 阈值：calibrate() 只把 base 切到 2020-01-01..2021-12-31 再计算（之后的行一概不读），登记一次试验；
 freeze() 写进 vinf/alpha/regime_thresholds.json 后冻结（只写一次，带 SPEC 的哈希）。2022–2023 年只用
-report() 报告各状态的天数和次日等权指数收益，**不回头改阈值，不构成显著性结论**。
+report() 报告各状态的天数和占比（研究家族不附收益），**不回头改阈值**；只报原始统计量，结论由审查方裁定。
 状态不是特征输入，不进 ALLOWED_INPUTS。
 """
 import hashlib
@@ -325,7 +325,7 @@ def to_markdown(rep):
     wr = rep.get("with_returns", True)
     L = [f"# 市场状态报告（定义 v{rep['spec_version']}，spec_hash={rep['spec_hash']}，family={rep['family']}）", "",
          "- 阈值只用 2020–2021 年设定；2022–2023 年只报告，不回头改阈值",
-         "- 描述性统计，**不构成显著性结论**" + ("；次日收益 = t 日收盘状态之后 t+1 日的等权指数收益" if wr else
+         "- 描述性统计，只报原始数字，结论由审查方裁定" + ("；次日收益 = t 日收盘状态之后 t+1 日的等权指数收益" if wr else
                                        "；不附各状态的收益（研究家族只拿标签）"), ""]
     if rep.get("thresholds"):
         t = rep["thresholds"]
