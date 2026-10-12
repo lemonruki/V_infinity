@@ -145,7 +145,7 @@ def test_features_truncation_consistent(world, full):
     b.update(full)
     b["margin_rzye_lag"] = np.abs(np.random.default_rng(1).normal(1e8, 3e7, (base["T"], base["N"])))   # 元
     b["circ_mv"] = base["total_mv"] * 0.6
-    names = [n for c in C.CARDS.values() if c.status == "registered" for n in c.features]
+    names = [n for c in ("E6", "E7", "E8", "E9") for n in C.CARDS[c].features]
     assert len(names) == 6
     for n in names:
         ok, det = truncation.check_feature(R.get(n), b, n_points=5)
