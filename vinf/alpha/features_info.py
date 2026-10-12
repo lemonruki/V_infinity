@@ -68,7 +68,8 @@ def e8_unlock_ahead(b):
 # ---------------- E9 融资拥挤（−） ----------------
 
 def _crowd(b):
-    mv = np.asarray(b["circ_mv"], float)
+    """融资余额（元，SCHEMA 2026-10-12 更正）÷ 流通市值（万元 × 1e4 = 元）。"""
+    mv = np.asarray(b["circ_mv"], float) * 1e4
     return np.where(mv > 0, np.asarray(b["margin_rzye_lag"], float) / np.where(mv > 0, mv, 1.0), np.nan)
 
 

@@ -143,7 +143,7 @@ def test_features_truncation_consistent(world, full):
     base, _ = world
     b = dict(base)
     b.update(full)
-    b["margin_rzye_lag"] = np.abs(np.random.default_rng(1).normal(1e4, 3e3, (base["T"], base["N"])))
+    b["margin_rzye_lag"] = np.abs(np.random.default_rng(1).normal(1e8, 3e7, (base["T"], base["N"])))   # 元
     b["circ_mv"] = base["total_mv"] * 0.6
     names = [n for c in C.CARDS.values() if c.status == "registered" for n in c.features]
     assert len(names) == 6
@@ -234,6 +234,48 @@ def test_unlock_event_fires_when_cumulative_known_ratio_reaches_threshold():
     ev = ev.set_index("code")
     assert ev.loc["000001", "ann_date"] == "20200201" and ev.loc["000001", "magnitude"] == pytest.approx(7.0)
     assert ev.loc["000002", "ann_date"] == "20200130"                    # 20200301 − 31 天
+
+
+def test_unlock_ratio_uses_pre_window_float_share_from_2017(monkeypatch):
+    """D-R1b-8（用户 2026-10-12 裁定，与财报预热同一口径）：公告早于窗口时，给了 fin_history_start 就读窗口前
+    daily_basic 的 float_share（只读 ts_code、trade_date、float_share 三列，trade_date ∈ [fin_start, 窗口第一天)），
+    取公告日之前最近的值；公告日不晚于 fin_start 的仍退回窗口第一天的流通股本。"""
+    sf = pd.DataFrame([("000001.SZ", "20191001", "20200301", 3.0),        # 公告前最近 20190930 → 50 → 6%
+                       ("000001.SZ", "20200201", "20200301", 4.0),        # 窗口内：前一交易日 0102 → 100 → 4%
+                       ("000002.SZ", "20190104", "20200301", 6.0),        # 公告前最近 20181228 → 200 → 3%
+                       ("000002.SZ", "20161201", "20200310", 5.0)],       # 早于 fin_start → 窗口第一天 100 → 5%
+                      columns=PG.FLOAT_COLS)
+    db = pd.DataFrame([("000001.SZ", "20170103", 10.0), ("000001.SZ", "20190930", 50.0),
+                       ("000001.SZ", "20191008", 70.0),                   # 公告之后 → 不能用
+                       ("000002.SZ", "20181228", 200.0), ("000002.SZ", "20190104", 999.0),   # 公告当天 → 不能用
+                       ("000001.SZ", "20200102", 100.0), ("000001.SZ", "20200203", 200.0),
+                       ("000002.SZ", "20200102", 100.0), ("000002.SZ", "20200203", 100.0)],
+                      columns=["ts_code", "trade_date", "float_share"])
+    db["turnover_rate"] = 1.0                                             # 窗口前不许读的列
+    con = _con({"share_float": sf, "daily_basic": db})
+    reads = []
+    real = PG.PITGrids._read
+
+    def spy(self, table, cols, where, params, **kw):
+        reads.append((table, tuple(cols), tuple(params)))
+        return real(self, table, cols, where, params, **kw)
+    monkeypatch.setattr(PG.PITGrids, "_read", spy)
+    dates = ["20200102", "20200203", "20200302"]
+    try:
+        g = PG.PITGrids(con, dates, ["000001", "000002"], family=FAMILY, fin_history_start="20170102")
+        fe = g.float_events()
+        g0 = PG.PITGrids(con, dates, ["000001", "000002"], family=FAMILY)      # 不给 fin_history_start：不读窗口前
+        fe0 = g0.float_events()
+    finally:
+        con.close()
+    assert fe["float_ratio"].tolist() == pytest.approx([6.0, 4.0, 3.0, 5.0])
+    assert fe["base_src"].tolist() == ["pre_window", "window", "pre_window", "window_first"]
+    assert fe["base_fallback"].tolist() == [False, False, False, True]
+    assert g.pre_window_reads == [("daily_basic.float_share", "20170102")]
+    pre = [r for r in reads if r[0] == "daily_basic" and r[2] and str(r[2][-1]) <= dates[0]]
+    assert pre and all(r[1] == PG.FLOAT_BASE_COLS and r[2][0] >= PG.FIN_HISTORY_FLOOR for r in pre)
+    assert fe0["base_src"].tolist() == ["window_first", "window", "window_first", "window_first"]
+    assert g0.pre_window_reads == []
 
 
 def test_events_as_of_replay(world):

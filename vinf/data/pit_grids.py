@@ -63,6 +63,7 @@ FORECAST_COLS = ("ts_code", "ann_date", "end_date", "type", "p_change_min", "p_c
 EXPRESS_COLS = ("ts_code", "ann_date", "end_date", "yoy_net_profit")
 HOLDERTRADE_COLS = ("ts_code", "ann_date", "holder_type", "in_de", "change_ratio")
 FLOAT_COLS = ("ts_code", "ann_date", "float_date", "float_share")   # float_share：万股（与 daily_basic 同单位，待核对）
+FLOAT_BASE_COLS = ("ts_code", "trade_date", "float_share")   # D-R1b-8：窗口前的 daily_basic 只读这三列
 PLEDGE_COLS = ("ts_code", "end_date", "pledge_ratio")
 PLEDGE_LAG = 5                                  # 交易日：周度质押统计没有发布日期，按截止日后 5 个交易日才可用
 UNLOCK_BEFORE_DAYS, UNLOCK_AFTER_DAYS = 30, 7   # 自然日：解禁前约 20 个交易日到解禁后约 5 个交易日
@@ -505,9 +506,13 @@ class PITGrids:
         所以按 float_date 选行：float_date 落在窗口前 UNLOCK_AFTER_DAYS 天到窗口后 UNLOCK_BEFORE_DAYS 天、
         且 ann_date 不晚于窗口末日。
         float_ratio（审查方裁定 D-R1b-3）= 解禁股数 float_share ÷ **公告前一交易日**的 daily_basic.float_share
-        （流通股本，两者都是万股）× 100，即占流通盘的 %。公告日早于窗口时，窗口内没有公告前一交易日的数据，
-        不读窗口前的 daily_basic，改用窗口第一天的流通股本（那天停牌则比例为 NaN），记 base_fallback=True；
-        窗口第一天不晚于这条解禁可以被使用的任何决策日，没有未来信息。"""
+        （流通股本，两者都是万股）× 100，即占流通盘的 %；前一交易日停牌时用此前最近一个有值的交易日。
+        公告早于窗口时（用户裁定 D-R1b-8，与财报预热同一口径）：构造时给了 fin_history_start，就从窗口前
+        [fin_start, 窗口第一天) 的 daily_basic 里**只读 ts_code、trade_date、float_share 三列**，取公告日之前最近
+        的流通股本（base_src = "pre_window"），这次读取记在 pre_window_reads。公告日不晚于 fin_start
+        （2017 年以前，或早于窗口前 3 年），或没给 fin_history_start、或预热段里没有值时，退回窗口第一天的
+        流通股本（那天停牌则比例为 NaN），base_src = "window_first"、base_fallback = True；窗口第一天不晚于
+        这条解禁可以被使用的任何决策日，没有未来信息。"""
         self._need("share_float", FLOAT_COLS)
         lo = (pd.Timestamp(self.dates[0]) - pd.Timedelta(days=UNLOCK_AFTER_DAYS)).strftime("%Y%m%d")
         hi = (pd.Timestamp(self.dates[-1]) + pd.Timedelta(days=UNLOCK_BEFORE_DAYS)).strftime("%Y%m%d")
@@ -518,13 +523,49 @@ class PITGrids:
         fs = self._daily_grids("daily_basic", ("float_share",), {"SH": 0, "SZ": 0}, False)["float_share"]
         fs_f = pd.DataFrame(fs).ffill().to_numpy()                 # 公告前一交易日停牌：用此前最近的值
         prev = np.searchsorted(np.asarray(self.dates), df["ann"].to_numpy(object), side="left") - 1
-        df["base_fallback"] = prev < 0
         j = df["j"].to_numpy(int)
-        base = np.where(prev >= 0, fs_f[np.maximum(prev, 0), j], fs[0, j]) if len(df) else np.array([])
+        n = len(df)
+        base = np.full(n, np.nan)
+        src = np.full(n, "window", dtype=object)
+        inw = prev >= 0
+        base[inw] = fs_f[prev[inw], j[inw]]
+        pre = ~inw
+        if pre.any() and self.fin_start < self.dates[0]:
+            pv = self._pre_window_float_share(df["ann"].to_numpy(object)[pre], j[pre])
+            idx = np.flatnonzero(pre)
+            got = np.isfinite(pv)
+            base[idx[got]] = pv[got]
+            src[idx[got]] = "pre_window"
+        fb = pre & (src != "pre_window")
+        base[fb] = fs[0, j[fb]]
+        src[fb] = "window_first"
+        df["base_src"] = src
+        df["base_fallback"] = fb
         sh = _num(df["float_share"]).to_numpy(float)
         with np.errstate(invalid="ignore", divide="ignore"):
             df["float_ratio"] = np.where(base > 0, sh / base * 100, np.nan)
         return df.reset_index(drop=True)
+
+    def _pre_window_float_share(self, anns, js):
+        """D-R1b-8：窗口前公告的解禁，取公告日之前最近一个交易日的 daily_basic.float_share。
+        只读 FLOAT_BASE_COLS 三列、trade_date 在 [fin_start, 窗口第一天) 之间（fin_start 已受
+        FIN_HISTORY_FLOOR 与“窗口前 3 年”约束）；公告日不晚于 fin_start 的给 NaN（不往更早读）。"""
+        self._need("daily_basic", FLOAT_BASE_COLS)
+        db = self._read("daily_basic", FLOAT_BASE_COLS, "trade_date>=? AND trade_date<?",
+                        (self.fin_start, self.dates[0]))
+        self.pre_window_reads.append(("daily_basic.float_share", self.fin_start))
+        out = np.full(len(anns), np.nan)
+        db = db.assign(v=_num(db["float_share"]).to_numpy(float), d=db["trade_date"].astype(str).str.strip())
+        db = db[np.isfinite(db["v"].to_numpy(float))]
+        for j, g in db.groupby("j"):
+            m = np.flatnonzero(js == j)
+            if not len(m):
+                continue
+            g = g.sort_values("d")
+            k = np.searchsorted(g["d"].to_numpy(object), np.asarray(anns, object)[m], side="left") - 1
+            ok = k >= 0
+            out[m[ok]] = g["v"].to_numpy(float)[k[ok]]
+        return out
 
     def _on_event_rows(self, j, eff, val):
         """事件值落在生效行上（同一格多条相加）；其余 NaN。不向后延续。"""

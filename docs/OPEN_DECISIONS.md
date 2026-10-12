@@ -303,7 +303,7 @@
 - **采用**：直接用 float_ratio（占总股本）。总股本大于流通股本，所以同样的 5% 门槛下事件更少（偏保守）。
 - **备选**：用 float_share 除以 daily_basic 的流通股本（float_share，万股）换算成占流通盘的比例
   （需要 Zcode 先核对两边的单位：股还是万股）。
-- **裁定**：**改口径**（审查方 2026-10-11）：比例 = share_float.float_share ÷ 公告前一交易日的 daily_basic.float_share（占流通盘 %）。公告早于窗口时不读窗口前数据，用窗口第一天的流通股本（标记 base_fallback），见 D-R1b-8。
+- **裁定**：**改口径**（审查方 2026-10-11）：比例 = share_float.float_share ÷ 公告前一交易日的 daily_basic.float_share（占流通盘 %）。公告早于窗口时的处理见 D-R1b-8（用户 2026-10-12 裁定：2017 年起读窗口前的 float_share 这一列）。
 
 ### D-R1b-4 E8 的窗口用自然日
 - **采用**：特征窗口是解禁日前 30 个自然日到后 7 个自然日（约前 20、后 5 个交易日）。事件的决策日 =
@@ -339,4 +339,10 @@
   代价是：从公告到窗口起点之间如果流通股本有变化（例如其他解禁），分母会和裁定的口径不同。
 - **备选**：只为这一列开一个窗口前读取的例外（类似 FIN_HISTORY_FLOOR：只读 ts_code、trade_date、float_share，
   最早到窗口前 3 年）。这需要审查方批准，因为涉及读取封存段的数据。
-- **裁定**：
+- **裁定**：**用备选**（用户 2026-10-12）：允许只读 `daily_basic.float_share` 这一列，用于 2017 年及以后、窗口前公告的解禁，
+  和财报预热同一个口径。实现：构造 PITGrids 时给了 fin_history_start（下界 = max(20170101, 窗口起点前 3 年)），
+  float_events 对窗口前公告的解禁，从 [fin_start, 窗口第一天) 的 daily_basic 只读 ts_code、trade_date、float_share
+  三列，取公告日之前最近的值（base_src = "pre_window"），读取记在 pre_window_reads；有测试检查窗口前的读取只涉及
+  这三列、下界不早于 20170101。公告日不晚于 fin_start（2017 年以前或早于窗口前 3 年）、没给 fin_history_start、
+  或预热段里没有值时，仍退回窗口第一天的流通股本（base_src = "window_first"，base_fallback = True）。
+  研究快照（D1a）相应导出 [20170101, 20200102) 的 daily_basic 的 ts_code、trade_date、float_share 三列。
