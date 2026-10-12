@@ -20,6 +20,24 @@ W2_SURVIVORS = ("mom_20", "mom_60", "vol_20", "vol_60", "downside_vol_20", "skew
                 "top10_conc_chg", "e10_high_break")
 
 
+def w2_verdicts(path=None):
+    """SO-20261012-01 的 W2 判定（docs/SO-20261012-01/W2_RESULTS.md 第 2 节的表）：{特征: “存活” / “淘汰（weak）” …}。"""
+    import re
+    path = path or os.path.join(ROOT, "docs", "SO-20261012-01", "W2_RESULTS.md")
+    out = {}
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8") as fh:
+        for ln in fh:
+            m = re.match(r"^\| (\d+) \| ([a-z0-9_]+) \|.*\| ([^|]+) \|\s*$", ln)
+            if m:
+                out[m.group(2)] = m.group(3).strip()
+    for n in ("e6_fcst_upgrade_60", "e10_seal_ratio"):
+        if n in out:
+            out[n] = "无法评估（D-SO1-2，原判定作废）"
+    return out
+
+
 def _load(p):
     if not p:
         return None
@@ -33,6 +51,8 @@ def build(trials_path, w2e=None, w3=None, lib_w2=None, lib_w3=None, combo=None):
 
     def put(name, stage, v):
         rows.setdefault(name, {})[stage] = v
+    for n, v in w2_verdicts().items():                       # SO-20261012-01 的 W2（58 个主特征）
+        put(n, "W2", v)
     for n in W2_SURVIVORS:
         put(n, "W2", "存活（sign_flip → lu_seal_5_neg）" if n == "lu_seal_5" else "存活")
     put("lu_seal_5_neg", "W2", "新假设（D-SO1-2）")
@@ -46,8 +66,10 @@ def build(trials_path, w2e=None, w3=None, lib_w2=None, lib_w3=None, combo=None):
             put(n, "W3", f"{x['verdict']}（{x['reason']}）")
     if lib_w2:
         surv = set(lib_w2.get("survivors", []))
+        tight = lib_w2.get("tight") or {}
         for n, s in (lib_w2.get("elimination") or {}).items():
-            put(n, "库 W2", f"{'存活' if n in surv else '淘汰'}（{s}）")
+            why = tight.get(n, s)
+            put(n, "库 W2", f"{'存活' if n in surv else '淘汰'}（{why}）")
     if lib_w3:
         for n, x in lib_w3["features"].items():
             put(n, "库 W3", f"{x['verdict']}（{x['reason']}）")
