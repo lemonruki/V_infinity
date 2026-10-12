@@ -5,9 +5,8 @@
     python scripts/export_research_snapshot.py --check-only      # 只扫描，不写任何文件
 
 - 只导出设计期 20200102..20231229 的数据；family 固定为 research_snapshot，读取全部经过 S10 守卫；
-  v2：价格类数据（base_grids、trade_cal、dividends、daily、adj_factor）另带 20190102 起的预热段，只作特征输入，
-  读取经 2016–2019 封存段守卫（unseal_registry 须有 study=research_snapshot、purpose=pit_history 的条目，
-  见 docs/OPEN_DECISIONS.md D-D1-11）；
+  v2：daily 另导出 pre_close、vol、amount，新增 adj_factor 表；价格网格仍从 20200102 开始，没有预热段
+  （D-SO2-1：2019 年不解封；预热段机制保留，见 docs/OPEN_DECISIONS.md D-D1-11）；
 - 封存硬约束写在 vinf/data/snapshot_export.py：任何一条不满足就整体失败，临时目录删除，不留半成品；
 - --check-only：只连本机库，按导出时同样的过滤和校验规则一次性扫描所有表、所有日期列，输出每个表各日期列的
   最大值、越线行数（剔除前 / 剔除后）、会被剔除的行数和 validate_frame 会报的错，不写任何文件；

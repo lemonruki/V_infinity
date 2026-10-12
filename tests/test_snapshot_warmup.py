@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""D1a v2（SO-20261012-02 第一阶段）：价格类数据的预热段（20190102 起，只作特征输入）。
+"""D1a v2（SO-20261012-02 第一阶段）：价格类数据的预热段机制（只作特征输入）。
+
+D-SO2-1 裁定 2019 年不解封：默认 WARMUP_START = START（没有预热段，test_default_has_no_warmup）。机制与守卫保留、
+以后可能用到——下面的测试把 WARMUP_START 临时设为 20190102，检验机制本身（autouse 夹具 warmup_2019）。
 
 - 导出：base_grids、trade_cal、dividends、raw/daily、raw/adj_factor 从 WARMUP_START 起；daily 带 pre_close、vol、amount；
   其他原始表照旧只从 20200102 起；股票范围仍按决策窗口内有过成交判定；清单记 warmup_start / decision_start；
@@ -25,7 +28,8 @@ from vinf.data import snapshot_export as X  # noqa: E402
 from vinf.research.protocol import ResearchSealedError  # noqa: E402
 
 CLEAN = ("0" * 40, False)
-ENTRY = {"study": X.FAMILY, "purpose": X.WARMUP_PURPOSE, "range": [X.WARMUP_START, "20191231"],
+W2019 = "20190102"
+ENTRY = {"study": X.FAMILY, "purpose": X.WARMUP_PURPOSE, "range": [W2019, "20191231"],
          "status": "open", "max_uses": -1}
 
 
@@ -39,6 +43,47 @@ def _registry(monkeypatch, root, entries):
     monkeypatch.setattr(P, "UNSEAL_REGISTRY", reg)
     monkeypatch.setattr(P, "UNSEAL_LOG_P", os.path.join(root, "unseal_log.jsonl"))
     return reg
+
+
+@pytest.fixture(autouse=True)
+def warmup_2019(request, monkeypatch):
+    """机制测试：预热段起点临时设为 20190102（默认没有预热段，D-SO2-1）。"""
+    if request.node.name != "test_default_has_no_warmup_and_rejects_2019_rows":
+        monkeypatch.setattr(X, "WARMUP_START", W2019)
+
+
+def test_default_has_no_warmup_and_rejects_2019_rows(monkeypatch):
+    """D-SO2-1：默认不设预热段——WARMUP_START = START；2019 年的价格行、2019 年开始的 base 一律拒绝；
+    读取不经过封存段（s10_guard 不带 history_start），导出 2020 年起的 base 不需要任何 unseal 登记。"""
+    assert X.WARMUP_START == X.START == X.DECISION_START == "20200102"
+    d = pd.DataFrame({"ts_code": ["000001.SZ"], "trade_date": ["20190603"], "open": [1.0], "close": [1.1],
+                      "pre_close": [1.0], "vol": [10.0], "amount": [1.0]})
+    for table, df in (("raw/daily", d), ("raw/adj_factor", d[["ts_code", "trade_date"]].assign(adj_factor=1.2)),
+                      ("base_grids", d[["ts_code", "trade_date"]].assign(ohfq=1.0)),
+                      ("trade_cal", pd.DataFrame({"cal_date": ["20191231"]}))):
+        with pytest.raises(X.SnapshotError):
+            X.validate_frame(table, df)
+    X.validate_frame("raw/daily", d.assign(trade_date="20200102"))
+    base, _ = make_synth_base(T=60, N=60, seed=2, start="2019-12-02")
+    with pytest.raises(X.SnapshotError, match="预热段起点"):
+        X.base_meta(base)
+    seen = []
+    import vinf.data.pit_grids as PG
+    monkeypatch.setattr(PG, "s10_guard", lambda fam, s, e, history_start=None: seen.append(history_start))
+    X._guard(X.FAMILY, warmup=True)
+    assert seen == [X.START]                          # history_start = START：不读窗口前（s10_guard 只在更早时才查封存段）
+    con = _tiny_con()
+    try:
+        q = X._queries(con, "daily", X.TABLE_SPECS["daily"][0], "trade_warmup")[1]
+    finally:
+        con.close()
+    assert q[0][1] == (X.START, X.END)
+
+
+def _tiny_con():
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE daily (ts_code, trade_date, open, high, low, close, pre_close, vol, amount)")
+    return con
 
 
 @pytest.fixture(scope="module")

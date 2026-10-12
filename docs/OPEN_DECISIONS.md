@@ -574,3 +574,9 @@
   统计。2019 年的价格属于 A1016 的 G2 检验段，这份数据不能再用于 A1016 的任何检验。
 - **加载器与研究代码**（不在本 PR）：D1b 加载器复用 validate_frame，合并本 PR 后即可读 v2 快照；R2 PortfolioEngine、
   R3 市场状态、research_pipeline 的统计窗口在研究分支合入本 PR 时逐一接上 DECISION_FLOOR（第四阶段之前完成）。
+- **裁定 D-SO2-1（审查方 10-13 00:40）**：2019 年不解封，D1a v2 去掉预热段——`WARMUP_START = START`（20200102），
+  价格网格照旧从 20200102 开始；daily 的 pre_close、vol、amount 与 adj_factor 表照常增加。预热段的机制、守卫与测试保留
+  （以后可能用到）：validate_frame 的预热规则在运行时取 WARMUP_START（= START 时等于不允许任何窗口前的价格行），
+  测试把 WARMUP_START 临时设为 20190102 检验机制，另有测试核对默认不设预热段、2019 年的价格行一律拒绝、读取不经过封存段。
+  evaluate.DECISION_FLOOR 照旧保留。**不需要任何 unseal_registry 登记。**
+- **已知限制**：回看期长的特征（库公式最长约 250 日）在 2020 年初没有值，库内 W2 的有效天数相应少一些；口径不变。

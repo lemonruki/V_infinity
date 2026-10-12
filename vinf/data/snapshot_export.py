@@ -3,13 +3,12 @@
 
 快照只含设计期（20200102..20231229）的数据，供云端会话做设计期研究；2024 年以后的检验仍然只在本机做。
 
-v2（SO-20261012-02 第一阶段）：价格类数据带预热段——base_grids、trade_cal、dividends、raw/daily、raw/adj_factor
-从 WARMUP_START（20190102）开始，**只作特征输入**（回看 250 日的特征在 2020 年初就有值）；标签、IC 与一切统计只用
-决策日 ≥ DECISION_START（20200102），由 vinf/alpha/evaluate.DECISION_FLOOR 守卫（与 pit_grids.FIN_HISTORY_FLOOR
-同样是写死的常量 + 越线即报错 / 置空）。预热段落在 2016–2019 封存段（SEAL2）里，读取经 protocol.guard_range
-（unseal=True，study = family，purpose = WARMUP_PURPOSE），本机须先在 unseal_registry 登记对应条目，否则导出失败。
-daily 另导出 pre_close、vol（手）、amount（千元），新增 adj_factor 表（后复权因子）；股票范围仍按决策窗口
-[20200102, 20231229] 内有过成交判定（与 v1 相同）。
+v2（SO-20261012-02 第一阶段；D-SO2-1 裁定 2019 年不解封）：daily 另导出 pre_close、vol（手）、amount（千元），
+新增 adj_factor 表（后复权因子）；**价格网格仍从 20200102 开始，没有预热段**（WARMUP_START = START）。
+预热段的机制保留、以后可能用到（D-SO2-1）：WARMUP_START 早于 START 时，base_grids、trade_cal、dividends、raw/daily、
+raw/adj_factor 从 WARMUP_START 起导出，只作特征输入，读取经 protocol.guard_range（unseal=True，study = family，
+purpose = WARMUP_PURPOSE），须先在 unseal_registry 登记；标签、IC 与一切统计只用决策日 ≥ DECISION_START，
+由 vinf/alpha/evaluate.DECISION_FLOOR 守卫。股票范围按决策窗口 [20200102, 20231229] 内有过成交判定（与 v1 相同）。
 
 内容（全部 parquet，zstd 压缩，单个文件 ≤ 90MB，超过就分片）：
 - base_grids：load_base + augment_base 产出的 T×N 网格，长表（trade_date, ts_code, 各网格列），从预热段起点开始；
@@ -58,7 +57,7 @@ import numpy as np
 import pandas as pd
 
 START, END = "20200102", "20231229"
-WARMUP_START = "20190102"                       # v2：价格类数据的预热段起点（只作特征输入）
+WARMUP_START = START                            # 价格类数据的预热段起点；D-SO2-1：2019 年不解封，不设预热段（= START）
 DECISION_START = START                          # 决策日下限：标签、IC 与一切统计只用决策日 ≥ 这一天
 WARMUP_PURPOSE = "pit_history"                  # 预热段读取在 unseal_registry 里的 purpose（与 s10_guard 一致）
 WARMUP_FRAMES = ("base_grids", "trade_cal", "dividends", "daily", "adj_factor")   # 允许有预热段行的表
@@ -214,9 +213,9 @@ PRE_ALLOWED = {                                    # 窗口前允许的行：表
     "top10_holders": ("ann_date", PRE_KEYS_FROM, ()),
     "daily_basic": ("trade_date", FIN_FLOOR, ("float_share",)),
     # v2 预热段：价格类数据从 WARMUP_START 起全部列都有值（只作特征输入，统计由 evaluate.DECISION_FLOOR 守卫）
-    "daily": ("trade_date", WARMUP_START, ALL_COLS),
-    "adj_factor": ("trade_date", WARMUP_START, ALL_COLS),
-    "base_grids": ("trade_date", WARMUP_START, ALL_COLS),
+    "daily": ("trade_date", "WARMUP", ALL_COLS),            # "WARMUP"：运行时取 WARMUP_START（= START 时等于没有窗口前的行）
+    "adj_factor": ("trade_date", "WARMUP", ALL_COLS),
+    "base_grids": ("trade_date", "WARMUP", ALL_COLS),
 }
 
 
@@ -272,8 +271,9 @@ def validate_frame(table, df, universe=None):
             rule = PRE_ALLOWED.get(name)
             num = [] if rule is not None and rule[2] == ALL_COLS else \
                 [x for x in df.columns if x not in KEY_COLS and (rule is None or x not in rule[2])]
+            floor = None if rule is None else (WARMUP_START if rule[1] == "WARMUP" else rule[1])
             if rule is None or rule[0] != c or df.loc[pre, num].notna().any().any() \
-                    or (d[pre] < rule[1]).any():
+                    or (d[pre] < floor).any():
                 raise SnapshotError(f"{table}.{c} 有早于窗口 {START} 的行（只有 top10_holders 允许键和日期列、"
                                     f"不早于 {PRE_KEYS_FROM}；daily_basic 只允许 float_share、不早于 {FIN_FLOOR}；"
                                     f"daily、adj_factor、base_grids 的预热段不早于 {WARMUP_START}）")
