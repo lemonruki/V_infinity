@@ -182,10 +182,21 @@ _DUPS = {
     ("ROC", 60): "mom_60",
 }
 
+# 库内重复（整合时裁定）：SUMN = Σ|Δ|/(Σ|Δ|+ε) − SUMP、SUMD = 2·SUMP − Σ|Δ|/(Σ|Δ|+ε)，与 SUMP 只差 ε = 1e-12 级
+# （实测最大差 4.7e-12），每个截面的排序与 SUMP 相同或相反（只有 1e-12 级的并列处理不同）；各算 1 次试验只会重复计数，
+# 记重复，VSUMN / VSUMD 对 VSUMP 同理。
+_LIB_DUPS = {"SUMN": "SUMP", "SUMD": "SUMP", "VSUMN": "VSUMP", "VSUMD": "VSUMP"}
+
 for _n, _tmpl, _fields, _extra, _fn, _note in _ROLL:
     for _d in WINDOWS:
         _name = f"a158_{_n}{_d}"
         _formula = _tmpl.format(d=_d)
+        if _n in _LIB_DUPS:
+            _m = f"a158_{_LIB_DUPS[_n]}{_d}"
+            duplicate(_name, A, _formula, _m,
+                      f"与 {_m} 只差 ε = 1e-12 级（{_n} 由 {_LIB_DUPS[_n]} 与 Σ|Δ|/(Σ|Δ|+ε) 线性组合得到），"
+                      f"每个截面排序与 {_m} 相同或相反")
+            continue
         if (_n, _d) in _DUPS:
             _m = _DUPS[(_n, _d)]
             duplicate(_name, A, _formula, _m,
