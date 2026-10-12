@@ -524,3 +524,97 @@ def test_cli_check_only(world, tmp_path, capsys, monkeypatch):
     out = capsys.readouterr().out
     assert "可以导出" in out and "| forecast | end_date | period | 20231231 |" in out
     assert _snapshot_dir_state(tmp_path) == before
+
+
+# ---------- 财报下限按实际公告日（D-D1-10） ----------
+
+def _inc(ann, f_ann, end="20161231"):
+    return pd.DataFrame({"ts_code": ["000001.SZ"], "ann_date": [ann], "f_ann_date": [f_ann], "end_date": [end],
+                         "report_type": ["1"], "n_income_attr_p": [1.0], "revenue": [2.0]})
+
+
+def test_fin_floor_uses_actual_announcement_date():
+    """ann_date 早于 20170101 但实际公告日 f_ann_date 在 2017 年以后：放行；f_ann_date 为空或也早于 20170101：拦。"""
+    assert X.validate_frame("raw/income", _inc("20150129", "20170420"))["ann_date"] == ["20150129", "20150129"]
+    with pytest.raises(X.SnapshotError, match="实际公告日"):
+        X.validate_frame("raw/income", _inc("20150129", None))
+    with pytest.raises(X.SnapshotError, match="实际公告日"):
+        X.validate_frame("raw/income", _inc("20150129", ""))
+    with pytest.raises(X.SnapshotError, match="实际公告日"):
+        X.validate_frame("raw/income", _inc("20161230", "20161230"))
+    with pytest.raises(X.SnapshotError, match="实际公告日"):
+        X.validate_frame("raw/income", _inc("20170105", "20161230"))
+    with pytest.raises(X.SnapshotError, match="观测日期上限"):                  # 上限不变：两列都 ≤ 20231229
+        X.validate_frame("raw/income", _inc("20240105", "20231228", "20230930"))
+
+
+def _fin_extra(code):
+    q = ("INSERT INTO income (ts_code, ann_date, f_ann_date, end_date, report_type, n_income_attr_p, revenue) "
+         "VALUES (?,?,?,?,?,?,?)")
+    return [(q, (code, a, f, e, "1", v, v * 2)) for a, f, e, v in (
+        ("20150129", "20170420", "20161231", 1.0),     # ann_date 早于 2017，实际公告日 2017-04-20：首次公告
+        ("20170825", "20170825", "20161231", 1.1),     # 同一报告期的更正
+        ("20161028", "20161028", "20160930", 2.0),     # 实际公告日早于 2017：本机不读、快照不导出
+        ("20170301", "20170301", "20160930", 2.1),     # 它的更正：本机与快照都当首次公告
+        ("20170815", "20170815", "20170630", 3.0),     # 2017 年的首次公告（窗口从 2021 起时落在“窗口前”）
+        ("20180301", "20180301", "20170630", 3.1),
+        ("20150130", None, "20151231", 4.0),          # 实际公告日早于 2017：两边都不读
+    )]
+
+
+def test_fin_early_ann_stats_in_manifest_and_check_only(world, tmp_path):
+    b, tables = world
+    code = _in_code(b)
+    extra = _fin_extra(code)
+    out = tmp_path / "fin"
+    m = _export(world, out, extra=extra)
+    inc = _table(out, m, "raw/income")
+    row = inc[(inc["ts_code"] == code) & (inc["ann_date"] == "20150129")]
+    assert len(row) == 1 and row["f_ann_date"].iloc[0] == "20170420"
+    assert not ((inc["ts_code"] == code) & (inc["ann_date"].isin(["20161028", "20150130"]))).any()
+    st = m["fin_early_ann"]["income"]
+    assert st["rows_ann_before_floor"] >= 1 and st["f_ann_date_min"] <= "20170420" <= st["f_ann_date_max"]
+    assert st["end_date_min"] <= "20161231" <= st["end_date_max"]
+    assert m["fin_early_ann"]["balancesheet"] is None and m["fin_early_ann"]["cashflow"] is None   # 合成库没有
+    con = _con(tables, extra)
+    try:
+        rep = X.check_only(con, loader=lambda c, f: b)
+    finally:
+        con.close()
+    assert rep["fin_early_ann"] == m["fin_early_ann"]
+    assert "D-D1-10" in X.format_check(rep)
+
+
+@pytest.mark.parametrize("win_from,fin_start", [("20200102", "20170102"), ("20210104", "20180104")])
+def test_is_first_on_snapshot_matches_local_db(world, tmp_path, win_from, fin_start):
+    """fin_events 的 is_first（是否首次公告）要查窗口前的同期公告键（_prior_keys）。快照上算出的结果与本机库完全一致：
+    快照导出了实际公告日 ≥ 20170101 的全部财报行，而本机 _prior_keys 的下界也不早于 20170101。"""
+    from vinf.data import pit_grids as PG
+    b, tables = world
+    code = _in_code(b)
+    extra = _fin_extra(code)
+    out = tmp_path / f"isfirst_{win_from}"
+    m = _export(world, out, extra=extra)
+    raw = {f["table"].split("/", 1)[1]: pd.read_parquet(out / f["path"]) for f in m["files"]
+           if f["table"].startswith("raw/")}
+    raw = {k: pd.concat([v for kk, v in raw.items() if kk == k], ignore_index=True) for k in raw}
+    dates = [d for d in b["dates"] if d >= win_from]
+    keep = np.flatnonzero(X.universe_mask(b))
+    codes = np.asarray(b["codes"])[keep]
+    res = []
+    for con in (_con(tables, extra), load_into(sqlite3.connect(":memory:"), raw)):
+        try:
+            g = PG.PITGrids(con, dates, codes, family="synthetic_test", fin_history_start=fin_start)
+            ev = g.fin_events("income", ("n_income_attr_p",))
+        finally:
+            con.close()
+        res.append(ev[["j", "end_date", "ann", "is_first", "n_income_attr_p"]].astype(str)
+                   .sort_values(["j", "end_date", "ann", "n_income_attr_p"]).reset_index(drop=True))
+    pd.testing.assert_frame_equal(res[0], res[1])
+    mine = res[0][res[0]["j"] == str(int(np.flatnonzero(codes == code[:6])[0]))]
+    got = {(e, a): f for e, a, f in zip(mine["end_date"], mine["ann"], mine["is_first"])}
+    if win_from == "20200102":                     # fin_start 20170102：2017 年的公告都在读取范围内
+        assert got[("20161231", "20170420")] == "True" and got[("20161231", "20170825")] == "False"
+        assert got[("20160930", "20170301")] == "True" and got[("20170630", "20170815")] == "True"
+    else:                                          # fin_start 20180104：20170815 只作为窗口前的同期公告键
+        assert ("20170630", "20170815") not in got and got[("20170630", "20180301")] == "False"

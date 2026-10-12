@@ -26,7 +26,9 @@ end_date > 20231229 的行。剔除和保留的行数记进 MANIFEST.dropped_row
 1. 日期列分两类（DATE_KINDS 按表显式登记，没登记的按观测日期从严）：观测日期（ann_date、f_ann_date、trade_date、
    cal_date、float_date、in_date 等，以及没有公告日的 pledge_stat.end_date）的最大值 ≤ 20231229；期间标签
    （报告期 end_date）≤ 20231231（不涉及 2024 年的任何期间；用户 2026-10-12 裁定）；
-2. 财报类表最早到 20170101，而且 ann_date、f_ann_date 都 ≤ 20231229（2024 年才公告的 2023 年年报不能进）；
+2. 财报类表：每行的实际公告日（f_ann_date 非空时用它，否则 ann_date）≥ 20170101；ann_date 早于 20170101 的行，
+   f_ann_date 必须非空且 ≥ 20170101（D-D1-10，与取数 SQL 同一口径）；ann_date、f_ann_date 都 ≤ 20231229
+   （2024 年才公告的 2023 年年报不能进）。这类行的条数、f_ann_date 与 end_date 范围记进 MANIFEST.fin_early_ann；
 3. 不导出任何“窗口之后才知道”的静态字段：delist_date、dl_map、list_status、is_new、name（当前名称）等列一律禁止；
    不导出 namechange、stock_basic 这类表；行业成分在窗口之后才退出的，out_date 置空（截至 20231229 的状态）；
    退市只以截至 20231229 的状态网格（base_grids.delist）导出；
@@ -217,10 +219,21 @@ def validate_frame(table, df, universe=None):
                 raise SnapshotError(f"{table}.{c} 最大值 {hi} 晚于封存线（{kind}上限 {lim}）")
             ranges[c] = [lo, hi]
     name = table.split("/")[-1]
-    if name in FIN_TABLES:
-        for c in ("ann_date", "f_ann_date"):
-            if c in ranges and ranges[c][0] < FIN_FLOOR:
-                raise SnapshotError(f"{table}.{c} 最小值 {ranges[c][0]} 早于 {FIN_FLOOR}")
+    if name in FIN_TABLES and len(df):
+        # 下限按每行的实际公告日（f_ann_date 非空时用它，否则 ann_date）检查，与取数 SQL 的规则一致（D-D1-10）；
+        # ann_date 早于 FIN_FLOOR 的行，f_ann_date 必须非空且 ≥ FIN_FLOOR。上限（两列都 ≤ END）照上面的逐列检查。
+        a = df["ann_date"].astype("string").fillna("").str.strip() if "ann_date" in df.columns \
+            else pd.Series("", index=df.index, dtype="string")
+        f = df["f_ann_date"].astype("string").fillna("").str.strip() if "f_ann_date" in df.columns \
+            else pd.Series("", index=df.index, dtype="string")
+        actual = f.where(f != "", a)
+        bad = (actual != "") & (actual < FIN_FLOOR)
+        if bad.any():
+            raise SnapshotError(f"{table} 有 {int(bad.sum())} 行的实际公告日（f_ann_date 优先，否则 ann_date）早于 "
+                                f"{FIN_FLOOR}，最早 {actual[bad].min()}")
+        early = (a != "") & (a < FIN_FLOOR)
+        if early.any() and ((f[early] == "") | (f[early] < FIN_FLOOR)).any():
+            raise SnapshotError(f"{table} 有 ann_date 早于 {FIN_FLOOR} 的行，其 f_ann_date 为空或也早于 {FIN_FLOOR}")
     elif name in TABLE_SPECS or table == "base_grids":
         # 窗口前的行：只有 PRE_ALLOWED 里的表允许（top10_holders 只能有键和日期列、不早于 PRE_KEYS_FROM；
         # daily_basic 只能有 float_share、不早于 FIN_FLOOR）；share_float 的公告日可以早于窗口
@@ -617,7 +630,7 @@ def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=M
         base = (loader or default_loader)(con, family)
         small, universe, keep = base_meta(base)
         os.makedirs(tmp, exist_ok=True)
-        files, missing, dropped = [], [], {}
+        files, missing, dropped, fin_early = [], [], {}, {}
         blocks = base_grid_blocks(base, keep, block_days)
         if pilot:                                    # 只要开头约 pilot_bytes 的 base_grids
             first = next(blocks, pd.DataFrame())
@@ -642,11 +655,13 @@ def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=M
                 files += _write_small(tmp, name, df, universe, max_bytes)
             raw_files, missing, dropped = _write_raw(con, family, tmp, universe, tables, chunk_rows, max_bytes)
             files += raw_files
+            fin_early = fin_early_ann_stats(con, family, universe, chunk_rows)
         manifest = {"kind": "V_infinity research snapshot", "family": family, "start": START, "end": END,
                     "fin_floor": FIN_FLOOR, "pilot": bool(pilot), "commit": commit, "dirty": dirty,
                     "created_at": now_cn().strftime("%Y-%m-%d %H:%M:%S"),
                     "n_dates": None if pilot else int(len(small["trade_cal"])) or None,
                     "universe": universe, "missing_tables": missing, "dropped_rows": dropped,
+                    "fin_early_ann": fin_early,
                     "chunk_rows": chunk_rows, "max_file_bytes": max_bytes, "files": files}
         with open(os.path.join(tmp, "MANIFEST.json"), "w", encoding="utf-8") as fh:
             json.dump(manifest, fh, ensure_ascii=False, indent=1)
@@ -662,6 +677,70 @@ def _write_small(tmp, name, df, universe, max_bytes):
     w = PartWriter(tmp, name, universe, columns=list(df.columns), chunk_rows=10 ** 12, max_bytes=max_bytes)
     w.add(df)
     return w.close()
+
+
+# ---------------- 财报：ann_date 早于 FIN_FLOOR、实际公告日在窗口内的行（D-D1-10） ----------------
+
+FIN_STAT_TABLES = ("income", "balancesheet", "cashflow")
+
+
+def fin_early_ann_stats(con, family, universe, chunk_rows=CHUNK_ROWS):
+    """三张财报表各自：按导出的取数规则（实际公告日 ∈ [FIN_FLOOR, END]、ann_date ≤ END、f_ann_date ≤ END）、
+    在股票范围内，ann_date < FIN_FLOOR 的行数，这些行 f_ann_date 的最小 / 最大值，涉及的 end_date 范围；
+    另记 ann_date 晚于 END、实际公告日却在窗口内的行数（这类行本机 PITGrids 会读、快照按封存线不导出）。
+    只读 ts_code 和日期列，不读数值；缺表记 None。"""
+    _guard(family)
+    suf = set(_suffix(universe))
+    out = {}
+    for t in FIN_STAT_TABLES:
+        have = _columns(con, t)
+        if not have:
+            out[t] = None
+            continue
+        has_f = "f_ann_date" in have
+        ann = "COALESCE(NULLIF(f_ann_date,''), ann_date)" if has_f else "ann_date"
+        cols = ["ts_code", "ann_date", "end_date"] + (["f_ann_date"] if has_f else [])
+        sel = ", ".join(f"[{c}]" for c in cols)
+        st = {"rows_ann_before_floor": 0, "f_ann_date_min": None, "f_ann_date_max": None,
+              "end_date_min": None, "end_date_max": None, "rows_ann_after_end_actual_in_window": 0}
+
+        def upd(k, v, fn):
+            if v is not None and (st[k] is None or fn(v, st[k]) == v):
+                st[k] = v
+        queries = [(f"SELECT {sel} FROM [{t}] WHERE {ann}>=? AND {ann}<=? AND ann_date<? "
+                    + ("AND (f_ann_date IS NULL OR f_ann_date='' OR f_ann_date<=?)" if has_f else ""),
+                    (FIN_FLOOR, END, FIN_FLOOR) + ((END,) if has_f else ()), "early")]
+        if has_f:
+            queries.append((f"SELECT {sel} FROM [{t}] WHERE {ann}>=? AND {ann}<=? AND ann_date>?",
+                            (FIN_FLOOR, END, END), "late"))
+        for sql, params, kind in queries:
+            cur = con.execute(sql, params)
+            names = [d[0] for d in cur.description]
+            try:
+                while True:
+                    rows = cur.fetchmany(chunk_rows)
+                    if not rows:
+                        break
+                    df = pd.DataFrame.from_records(rows, columns=names)
+                    df = df[df["ts_code"].astype(str).isin(suf)]
+                    if not len(df):
+                        continue
+                    if kind == "late":
+                        st["rows_ann_after_end_actual_in_window"] += len(df)
+                        continue
+                    st["rows_ann_before_floor"] += len(df)
+                    for c, k in (("f_ann_date", "f_ann_date"), ("end_date", "end_date")):
+                        if c not in df.columns:
+                            continue
+                        v = df[c].astype("string").fillna("").str.strip()
+                        v = v[v != ""]
+                        if len(v):
+                            upd(f"{k}_min", str(v.min()), min)
+                            upd(f"{k}_max", str(v.max()), max)
+            finally:
+                cur.close()
+        out[t] = st
+    return out
 
 
 # ---------------- 只扫描、不写文件（--check-only） ----------------
@@ -746,6 +825,7 @@ def check_only(con, *, family=FAMILY, loader=None, tables=None, chunk_rows=CHUNK
                 if len(pre):
                     take(pre.reindex(columns=list(cols)))
         rep["tables"][t] = st
+    rep["fin_early_ann"] = fin_early_ann_stats(con, family, universe, chunk_rows)
     rep["ok"] = rep["base"]["error"] is None and not any(x["errors"] for x in rep["tables"].values())
     return rep
 
@@ -770,6 +850,15 @@ def format_check(rep):
     errs = [(t, e) for t, st in rep["tables"].items() for e in st["errors"]]
     L += ["", "validate_frame 会报的错（照现在的规则导出会被拦下）：" if errs else "validate_frame 不会报错。"]
     L += [f"- {t}：{e}" for t, e in errs]
+    L += ["", f"财报 ann_date < {FIN_FLOOR}、实际公告日（f_ann_date）在窗口内的行（D-D1-10）：", "",
+          "| 表 | 行数 | f_ann_date 最小 | f_ann_date 最大 | end_date 最小 | end_date 最大 | ann_date 越线但实际公告日在窗口内 |",
+          "|---|---|---|---|---|---|---|"]
+    for t, st in (rep.get("fin_early_ann") or {}).items():
+        if st is None:
+            L.append(f"| {t} | 缺表 | | | | | |")
+            continue
+        L.append(f"| {t} | {st['rows_ann_before_floor']} | {st['f_ann_date_min']} | {st['f_ann_date_max']} | "
+                 f"{st['end_date_min']} | {st['end_date_max']} | {st['rows_ann_after_end_actual_in_window']} |")
     if rep["missing_tables"]:
         L.append(f"缺表：{rep['missing_tables']}")
     L.append(f"结论：{'可以导出' if rep['ok'] else '不能导出'}")
