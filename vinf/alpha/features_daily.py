@@ -8,7 +8,8 @@
 - turnover_rate（%）、volume_ratio（倍）、pe_ttm、pb、circ_mv（万元）：daily_basic；
 - close_lu（收盘涨停，base）、traded（base）；
 - touch_lu：盘中最高价触及涨停价（1/0），来自 daily.high 与 stk_limit.up_limit；
-- ll_fd_amount：涨停封单金额（元），来自 limit_list_d（非涨停股当天没有，按 0 计）。
+- ll_fd_amount：涨停封单金额（元），只来自 limit_list_d 中 limit='U' 的行（非涨停股当天没有，按 0 计）；
+  炸板（Z）、跌停（D）行不混进来。炸板次数用 touch_lu 与 close_lu 判断，不读跌停。
 """
 import numpy as np
 import pandas as pd

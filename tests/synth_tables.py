@@ -136,7 +136,9 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
 
 def _price_limit_tables(base, truth, ts, dates, rng):
     """daily（原价 OHLC，16:50 入库）、stk_limit（涨跌停价，09:00 发布）、
-    limit_list_d（收盘涨停股，fd_amount 封单金额元，18:00 发布）。"""
+    limit_list_d（18:00 发布，fd_amount 封单金额元）：limit=U 收盘涨停；Z 炸板（触及涨停、收盘未封住）；
+    D 收盘跌停。Z / D 行的 fd_amount 取一个很大的定值（5 亿元），混进涨停特征就会被测出来；
+    不消耗随机数，不改变其他表。"""
     tt, jj = np.where(base["traded"])
     d = np.array(dates)[tt]
     code = np.array(ts)[jj]
@@ -155,6 +157,19 @@ def _price_limit_tables(base, truth, ts, dates, rng):
                        "fd_amount": np.round(np.exp(rng.normal(17.0, 1.0, len(lt))), 0),
                        "open_times": rng.integers(0, 4, len(lt)),
                        "_pub": [dates[k] + " 1800" for k in lt]})
+    up, dn = truth["up_limit"], truth["down_limit"]
+    with np.errstate(invalid="ignore"):
+        zmask = (base["traded"] & np.isfinite(up) & ~base["close_lu"]
+                 & (np.round(truth["high"], 2) >= np.round(up, 2) - 1e-9))
+        dmask = (base["traded"] & np.isfinite(dn) & ~base["close_lu"]
+                 & (np.round(base["raw_close"], 2) <= np.round(dn, 2) + 1e-9))
+    extra = []
+    for kind, msk in (("Z", zmask), ("D", dmask)):
+        kt, kj = np.where(msk)
+        extra.append(pd.DataFrame({"ts_code": np.array(ts)[kj], "trade_date": np.array(dates)[kt],
+                                   "limit": kind, "fd_amount": 5e8, "open_times": 0,
+                                   "_pub": [dates[k] + " 1800" for k in kt]}))
+    ll = pd.concat([ll, *extra], ignore_index=True)
     return {"daily": daily, "stk_limit": stk, "limit_list_d": ll}
 
 

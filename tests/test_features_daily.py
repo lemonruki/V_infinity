@@ -170,6 +170,48 @@ def test_limit_list_missing_column_raises(world):
         con.close()
 
 
+def test_limit_list_kinds_not_mixed(world):
+    """limit_list_d 按 limit 字段分开读：涨停（U）网格只来自 U 行，炸板（Z）、跌停（D）各自一张网格，互不混入；
+    把 Z / D 行整个删掉，涨停网格和涨停生态特征都不变。"""
+    base, tables = world
+    ll = tables["limit_list_d"]
+    assert set(ll["limit"]) == {"U", "Z", "D"}
+    con = load_into(sqlite3.connect(":memory:"), tables)
+    try:
+        g = PG.PITGrids(con, base["dates"], base["codes"], family=FAMILY)
+        u, z, d = g.limit_list()["ll_fd_amount"], g.limit_list(kind="Z")["ll_z_fd_amount"], \
+            g.limit_list(kind="D")["ll_d_fd_amount"]
+        with pytest.raises(ValueError, match="kind"):
+            g.limit_list(kind="X")
+    finally:
+        con.close()
+    for grid, kind in ((u, "U"), (z, "Z"), (d, "D")):
+        assert int(np.isfinite(grid).sum()) == int((ll["limit"] == kind).sum()) > 0, kind
+    assert not (np.isfinite(u) & (np.isfinite(z) | np.isfinite(d))).any()
+    assert (base["close_lu"][np.isfinite(u)]).all() and not base["close_lu"][np.isfinite(z)].any()
+    only_u = dict(tables, limit_list_d=ll[ll["limit"] == "U"])
+    G, G_u = _grids(tables, base["dates"], base["codes"]), _grids(only_u, base["dates"], base["codes"])
+    np.testing.assert_array_equal(G["ll_fd_amount"], G_u["ll_fd_amount"])
+    for n in ("lu_seal_5", "lu_break_20", "lu_streak", "lu_count_20"):
+        np.testing.assert_array_equal(R.get(n).compute(dict(base, **G)), R.get(n).compute(dict(base, **G_u)))
+
+
+def test_limit_list_mixing_kinds_is_caught(world, monkeypatch):
+    """反例：读 limit_list_d 时不按 limit 字段过滤（把炸板、跌停的封单也算进来）→ lu_seal_5 变了。"""
+    base, tables = world
+    G = _grids(tables, base["dates"], base["codes"])
+    real_read = PG.PITGrids._read
+
+    def no_filter(self, table, cols, where, params, **kw):
+        if table == "limit_list_d":
+            where, params = "trade_date>=? AND trade_date<=?", params[:2]
+        return real_read(self, table, cols, where, params, **kw)
+    monkeypatch.setattr(PG.PITGrids, "_read", no_filter)
+    G_mix = _grids(tables, base["dates"], base["codes"])
+    a, b = R.get("lu_seal_5").compute(dict(base, **G)), R.get("lu_seal_5").compute(dict(base, **G_mix))
+    assert not np.array_equal(np.nan_to_num(a, nan=-1), np.nan_to_num(b, nan=-1))
+
+
 def test_features_end_to_end_asof_replay(world):
     base, tables = world
     full = dict(base, **_grids(tables, base["dates"], base["codes"]))
