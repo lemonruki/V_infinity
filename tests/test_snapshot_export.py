@@ -299,6 +299,13 @@ def _table(out, m, name):
     return pd.concat(parts, ignore_index=True)
 
 
+def test_drop_rule_reasons_carry_no_row_counts():
+    """reason 只写理由；行数只在 dropped_rows 的 rows、kept 里（旧版写死的 65 / 4 / 20 行估计数已删除）。"""
+    import re
+    for t, r in X.DROP_RULES.items():
+        assert not re.search(r"\d+\s*行", r["reason"]), (t, r["reason"])
+
+
 def test_drop_rules_are_explicit_and_documented():
     assert set(X.DROP_RULES) == {"top10_holders", "forecast", "stk_holdernumber", "pledge_stat"}   # 只有登记过的表
     for t, r in X.DROP_RULES.items():
