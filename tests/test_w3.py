@@ -91,3 +91,18 @@ def test_subjects_match_prereg():
         prereg = fh.read()
     for n, (_, d) in w3.SUBJECTS.items():
         assert f"| {n} | {'+1' if d > 0 else '−1'} |" in prereg, n
+
+
+def test_longrun_summary(tmp_path):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+    import longrun_summary as LS
+    w2e = {"features": {"e6_fcst_upgrade_60": {"verdict": "淘汰", "reason": "weak"}}}
+    w3j = {"features": {"mom_20": {"verdict": "存活", "reason": "keep"}}, "events": {}}
+    for k, v in (("w2e", w2e), ("w3", w3j)):
+        (tmp_path / f"{k}.json").write_text(json.dumps(v, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "s.md"
+    assert LS.main(["--trials", str(tmp_path / "t.jsonl"), "--w2e", str(tmp_path / "w2e.json"),
+                    "--w3", str(tmp_path / "w3.json"), "--out", str(out)]) == 0
+    md = out.read_text(encoding="utf-8")
+    assert "| mom_20 | 存活 | — | 存活（keep） |" in md and "淘汰（weak）" in md and "| 合计 | — | 700 | 0 |" in md
+    assert "显著" not in md and "有效" not in md
