@@ -107,3 +107,17 @@ def test_mark_duplicate_rules():
     with pytest.raises(ValueError):
         L.mark_duplicate("a191_176", "a101_055", "again")
     assert len(L.LIB_REGISTRY) <= 450
+
+
+def test_committed_catalog_up_to_date_and_prereg_counts():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+    import export_library
+    assert export_library.main(["--check"]) == 0
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "docs", "LIB_PREREG.md"), encoding="utf-8") as fh:
+        pre = fh.read()
+    s = L.summary()
+    n_ok = sum(c["ok"] for c in s.values())
+    assert f"本次计划 {n_ok} 次" in pre and f"| **{n_ok}** |" in pre
+    for o, c in s.items():
+        assert f"| {o} | {c['ok']} |" in pre
