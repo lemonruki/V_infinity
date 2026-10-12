@@ -182,6 +182,28 @@ def test_features_truncation_consistent(world, full):
     assert R.get("e10_high_break").compute(b)[103, 5] == 1
 
 
+def test_e10_uses_only_limit_up_rows(world):
+    """E10 只用 limit_list_d 的涨停（U）行：炸板（Z）、跌停（D）行删掉与否，e10_seal_ratio、e10_high_break、
+    E10 事件都完全不变；封单比例只在收盘涨停的格子上有值（2026-10-12 裁定：U / Z / D 不混用）。"""
+    base, _, alltables = world
+    ll = alltables["limit_list_d"]
+    assert {"Z", "D"} <= set(ll["limit"])
+    out = []
+    for t in (alltables, dict(alltables, limit_list_d=ll[ll["limit"] == "U"])):
+        con = _con(t)
+        try:
+            g = PG.PITGrids(con, base["dates"], base["codes"], family=FAMILY)
+            out.append({**base, **g.daily_basic(), **g.limit_touch(), **g.limit_list()})
+        finally:
+            con.close()
+    for n in ("e10_seal_ratio", "e10_high_break"):
+        a, b = (R.get(n).compute(x) for x in out)
+        np.testing.assert_array_equal(a, b, err_msg=n)
+    seal = R.get("e10_seal_ratio").compute(out[0])
+    assert np.isfinite(seal).any() and base["close_lu"][np.isfinite(seal)].all()
+    assert EM.e10_events(out[0]).equals(EM.e10_events(out[1]))
+
+
 def test_cards_follow_alpha_candidates():
     assert C.check_consistency(R.REGISTRY) == []
     exp = {"E10": 1, "E11": 1, "E12": 1, "E13": -1, "E14": 0}
