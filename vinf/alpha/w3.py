@@ -114,13 +114,15 @@ def verdict(r):
     return "淘汰", "weak_t" if t < T_MIN else "unstable_quarters"
 
 
-def run_w3(base, subjects, *, trials_path, events=None, start_order=longrun.START_ORDER, prereg=None):
+def run_w3(base, subjects, *, trials_path, events=None, start_order=longrun.START_ORDER, prereg=None, stage="w3"):
     """subjects：{名字: (特征网格, 方向)}；events：{名字: (events DataFrame, event_ar_study 的参数 dict, 方向)}（第二阶段存活者）。
     先核对本阶段上限，再逐个评估并各登记 1 次试验。"""
     events = events or {}
-    fam = longrun.family("w3")
+    if stage not in ("w3", "lib_w3"):
+        raise ValueError("stage 只能是 w3 或 lib_w3")
+    fam = longrun.family(stage)
     n = len(subjects) + len(events)
-    used_before = longrun.check_stage(trials_path, "w3", n)
+    used_before = longrun.check_stage(trials_path, stage, n)
     d = E.norm_dates(base["dates"])
     if d[0] > TRAIN_FROM or d[-1] < LAST_TEST:
         raise ValueError(f"base 的日期 {d[0]}..{d[-1]} 没有覆盖 {TRAIN_FROM}..{LAST_TEST}")
@@ -134,7 +136,7 @@ def run_w3(base, subjects, *, trials_path, events=None, start_order=longrun.STAR
     for name, (feat, direction) in subjects.items():
         r = eval_feature(base, feat, direction, U, fwd, fwd1)
         r["verdict"], r["reason"] = verdict(r)
-        trials.register("w3", fam, name, {"direction": int(direction), "h": H, "prereg": prereg},
+        trials.register(stage, fam, name, {"direction": int(direction), "h": H, "prereg": prereg},
                         FIRST_TEST, LAST_TEST,
                         {"ic_mean": r["ic_mean"], "t_cons": r["t_cons"], "pos_quarters": r["pos_quarters"],
                          "verdict": r["verdict"]}, note="w3", _fallback_path=trials_path)
