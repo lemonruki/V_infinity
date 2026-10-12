@@ -17,7 +17,7 @@
 """
 import numpy as np
 
-from . import lib, missing, duplicate  # noqa: F401
+from . import lib, missing, duplicate, mark_duplicate  # noqa: F401
 from . import ops as O
 
 A = "alpha158"
@@ -205,3 +205,12 @@ for _n, _tmpl, _fields, _extra, _fn, _note in _ROLL:
             continue
         lib(_name, A, _formula, _fields, _d + _extra, note=_note.format(d=_d))(
             lambda F, _fn=_fn, _d=_d: _fn(F, _d))
+
+
+# ---------- 整合时裁定的重复（与更早登记的库公式每个截面排序完全相同；合成数据上逐日排序逐格相同，公式核对） ----------
+for _n, _m, _why in (("a158_KMID", "a101_033", "($close−$open)/$open = close/open − 1 与 rank(open/close − 1) 排序完全相反"),
+                     ("a158_OPEN0", "a101_033", "$open/$close 与 rank(−(1 − open/close)) 同序"),
+                     ("a158_IMAX20", "a191_177", "IdxMax($high,20)/20 与 HIGHDAY 口径的 Alpha191 #177 同序"),
+                     ("a158_IMIN20", "a191_103", "IdxMin($low,20)/20 与 LOWDAY 口径的 Alpha191 #103 同序"),
+                     ("a158_VMA20", "a191_168", "Mean($volume,20)/$volume 与 Alpha191 #168（−VOLUME/MEAN(VOLUME,20)）同序")):
+    mark_duplicate(_n, _m, _why)

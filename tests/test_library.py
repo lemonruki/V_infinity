@@ -76,3 +76,34 @@ def test_fields(lbase):
         v = F.vwap
         ok = np.isfinite(v)
         assert ok.any() and np.all(v[ok] > 0)
+
+
+def test_no_exact_duplicates_among_computable(lbase):
+    """可计算的库公式之间、以及与主登记表的价量特征之间，没有每个截面排序完全相同或完全相反的（那样的应记“重复”）。"""
+    import hashlib
+    import pandas as pd
+    _main_names()
+    feats = {n: f for n, f in R.REGISTRY.items() if set(f.sources) <= set(lbase)}
+    feats.update(L.LIB_REGISTRY)
+    days = list(range(lbase["T"] - 60, lbase["T"], 3))
+    seen, dups = {}, []
+    for n, f in feats.items():
+        rk = pd.DataFrame(f.compute(lbase)[days]).rank(axis=1, pct=True).to_numpy()
+        if np.isfinite(rk).sum() < 200:
+            continue
+        ok = np.isfinite(rk)
+        fwd = np.round(np.where(ok, rk, -9), 6)
+        rev = np.round(np.where(ok, 1 + 1 / np.maximum(ok.sum(1, keepdims=True), 1) - rk, -9), 6)
+        for h in (hashlib.md5(fwd.tobytes()).hexdigest(), hashlib.md5(rev.tobytes()).hexdigest()):
+            if h in seen:
+                dups.append((n, seen[h]))
+        seen.setdefault(hashlib.md5(fwd.tobytes()).hexdigest(), n)
+    assert not dups, dups
+
+
+def test_mark_duplicate_rules():
+    e = next(x for x in L.LIB_CATALOG if x.name == "a191_176")
+    assert e.status == "重复" and e.dup_of == "a101_055" and "a191_176" not in L.LIB_REGISTRY
+    with pytest.raises(ValueError):
+        L.mark_duplicate("a191_176", "a101_055", "again")
+    assert len(L.LIB_REGISTRY) <= 450

@@ -145,6 +145,20 @@ def duplicate(name, origin, formula, dup_of, why=""):
     _add(LibEntry(name, origin, formula, "重复", why or f"与 {dup_of} 相同", dup_of=dup_of))
 
 
+def mark_duplicate(name, dup_of, why):
+    """整合时发现的重复：把已登记为 ok 的公式改记为“重复”（移出 LIB_REGISTRY，公式原文保留）。
+    dup_of 必须是更早登记、仍为 ok 的库公式或主登记表的特征。"""
+    i = next(k for k, x in enumerate(LIB_CATALOG) if x.name == name)
+    e = LIB_CATALOG[i]
+    if e.status != "ok":
+        raise ValueError(f"{name} 不是 ok，不能改记重复")
+    if dup_of in LIB_REGISTRY and list(LIB_REGISTRY).index(dup_of) > list(LIB_REGISTRY).index(name):
+        raise ValueError(f"{name} 只能记为更早登记的 {dup_of} 的重复")
+    LIB_CATALOG[i] = LibEntry(e.name, e.origin, e.formula, "重复", why, e.fields, e.lookback, e.sign_prior,
+                              e.category, dup_of=dup_of)
+    del LIB_REGISTRY[name]
+
+
 def _add(e):
     if e.origin not in ORIGINS or e.status not in STATUSES:
         raise ValueError(f"{e.name}：来源或状态不合法")

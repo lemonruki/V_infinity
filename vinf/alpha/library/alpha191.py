@@ -17,7 +17,7 @@ import warnings
 
 import numpy as np
 
-from . import lib, missing, duplicate  # noqa: F401
+from . import lib, missing, duplicate, mark_duplicate  # noqa: F401
 from . import ops as O
 
 A = "alpha191"
@@ -1455,3 +1455,18 @@ def a191_190(F):
 @_a(191, "((CORR(MEAN(VOLUME,20), LOW, 5) + ((HIGH + LOW) / 2)) - CLOSE)", ("volume", "low", "high", "close"), 25)
 def a191_191(F):
     return (O.correlation(O.ts_mean(F.volume, 20), F.low, 5) + (F.high + F.low) / 2) - F.close
+
+
+# ---------- 整合时裁定的重复（与 Alpha101 每个截面排序完全相同或相反；合成数据上逐日 rank 相关 ±1.0000，公式逐条核对） ----------
+_A101_DUPS = {
+    4: 21, 5: 26, 7: 11, 13: 41, 16: 50, 25: 39, 32: 15, 33: 52,
+    37: 8, 38: 23, 42: 40, 62: 44, 83: 16, 85: 43, 86: 46, 98: 24,
+    99: 13, 104: 22, 107: 20, 113: 45, 114: 83, 117: 35, 120: 42, 136: 14,
+    139: 6, 142: 17, 157: 29, 163: 25, 170: 47, 176: 55, 184: 37, 191: 28,
+}
+for _a, _c in _A101_DUPS.items():
+    mark_duplicate(f"a191_{_a:03d}", f"a101_{_c:03d}",
+                   f"与 a101_{_c:03d} 等价（每个截面排序" + ("完全相反" if _a == 176 else "完全相同") + "；"
+                   "Alpha191 多处直接取自 Alpha101，非整数窗口取整后一致）")
+# #19：C < D 时 (C−D)/D，否则 (C−D)/C（D = DELAY(CLOSE,5)）——两段都是 C/D 的严格递增函数，排序与 mom_5 完全相同
+mark_duplicate("a191_019", "mom_5", "两段都是 CLOSE/DELAY(CLOSE,5) 的严格递增函数，每个截面排序与 mom_5 完全相同")
