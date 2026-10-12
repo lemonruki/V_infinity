@@ -553,3 +553,30 @@
   唯一可能不一致的情形：ann_date 晚于 20231229、实际公告日却在窗口内的行（本机会读，快照按封存线不导出）；
   fin_early_ann 里另记了这类行数（rows_ann_after_end_actual_in_window），不为 0 时请告知。
 
+
+### D-D1-11 v2：价格类数据的预热段（SO-20261012-02 第一阶段，用户授权 AUTH:FACTORY-LONGRUN-700）
+- **内容**：daily 另导出 pre_close、vol（手）、amount（千元）；新增 adj_factor 表；base_grids、trade_cal、dividends、
+  raw/daily、raw/adj_factor 从 WARMUP_START = 20190102 起（预热段），其余表与股票范围（决策窗口内有过成交的主板股票）
+  与 v1 相同。MANIFEST 新增 format = 2、warmup_start、decision_start。
+- **统计守卫**（与 FIN_HISTORY_FLOOR 同样是写死的常量）：`vinf/alpha/evaluate.DECISION_FLOOR = 20200102`。预热段的决策日
+  不进 default_universe、forward_returns 一律 NaN，所以 IC、分组收益、相关性、模型训练标签都只用决策日 ≥ 20200102；
+  `check_decision_window(start)` 供流水线核对窗口起点，越线报错。
+- **守卫改动（单独说明）**：validate_frame 的窗口前规则（PRE_ALLOWED）为 daily、adj_factor、base_grids 各加一条
+  “不早于 20190102、全部列可以有值”；另加一条下限：这五张表任何日期早于 20190102 一律拒绝。其他表的窗口前规则不变
+  （moneyflow 等出现 2019 年的行照旧整体失败）。
+- **封存段读取（需要本机登记）**：预热段 [20190102, 20191231] 落在 2016–2019 封存段（SEAL2，A1016 的 G2 样本外段）里。
+  守卫不改：load_base 以 seal_study = research_snapshot、seal_purpose = pit_history 调 guard_range，raw/daily 与
+  raw/adj_factor 经 s10_guard(history_start = 20190102)（同一对键名）。导出前须在 unseal_registry.json 登记一条：
+  `{"study": "research_snapshot", "purpose": "pit_history", "range": ["20190102", "20191231"], "status": "open", "max_uses": -1}`；
+  没有登记时导出失败（有测试）。一次导出 / check-only 各用 3 次（load_base 1 次，daily、adj_factor 各 1 次）。
+  **待用户确认**：条目由用户签发、Zcode 登记；导出完成后是否把条目改为 closed。
+- **预热段的用途边界**：只作特征输入（例如 250 日回看的特征在 2020 年初就有值）；不得用于标签、IC、阈值校准或任何
+  统计。2019 年的价格属于 A1016 的 G2 检验段，这份数据不能再用于 A1016 的任何检验。
+- **加载器与研究代码**（不在本 PR）：D1b 加载器复用 validate_frame，合并本 PR 后即可读 v2 快照；R2 PortfolioEngine、
+  R3 市场状态、research_pipeline 的统计窗口在研究分支合入本 PR 时逐一接上 DECISION_FLOOR（第四阶段之前完成）。
+- **裁定 D-SO2-1（审查方 10-13 00:40）**：2019 年不解封，D1a v2 去掉预热段——`WARMUP_START = START`（20200102），
+  价格网格照旧从 20200102 开始；daily 的 pre_close、vol、amount 与 adj_factor 表照常增加。预热段的机制、守卫与测试保留
+  （以后可能用到）：validate_frame 的预热规则在运行时取 WARMUP_START（= START 时等于不允许任何窗口前的价格行），
+  测试把 WARMUP_START 临时设为 20190102 检验机制，另有测试核对默认不设预热段、2019 年的价格行一律拒绝、读取不经过封存段。
+  evaluate.DECISION_FLOOR 照旧保留。**不需要任何 unseal_registry 登记。**
+- **已知限制**：回看期长的特征（库公式最长约 250 日）在 2020 年初没有值，库内 W2 的有效天数相应少一些；口径不变。
