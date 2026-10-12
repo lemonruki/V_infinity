@@ -3,8 +3,16 @@
 
 快照只含设计期（20200102..20231229）的数据，供云端会话做设计期研究；2024 年以后的检验仍然只在本机做。
 
+v2（SO-20261012-02 第一阶段）：价格类数据带预热段——base_grids、trade_cal、dividends、raw/daily、raw/adj_factor
+从 WARMUP_START（20190102）开始，**只作特征输入**（回看 250 日的特征在 2020 年初就有值）；标签、IC 与一切统计只用
+决策日 ≥ DECISION_START（20200102），由 vinf/alpha/evaluate.DECISION_FLOOR 守卫（与 pit_grids.FIN_HISTORY_FLOOR
+同样是写死的常量 + 越线即报错 / 置空）。预热段落在 2016–2019 封存段（SEAL2）里，读取经 protocol.guard_range
+（unseal=True，study = family，purpose = WARMUP_PURPOSE），本机须先在 unseal_registry 登记对应条目，否则导出失败。
+daily 另导出 pre_close、vol（手）、amount（千元），新增 adj_factor 表（后复权因子）；股票范围仍按决策窗口
+[20200102, 20231229] 内有过成交判定（与 v1 相同）。
+
 内容（全部 parquet，zstd 压缩，单个文件 ≤ 90MB，超过就分片）：
-- base_grids：load_base + augment_base 产出的 T×N 网格，长表（trade_date, ts_code, 各网格列）；
+- base_grids：load_base + augment_base 产出的 T×N 网格，长表（trade_date, ts_code, 各网格列），从预热段起点开始；
 - dividends：除权事件（ts_code, ex_date, cash, bo, co）；
 - codes：股票范围（窗口内有过成交的主板股票，含已退市），ts_code + board；
 - trade_cal：交易日历（只到 20231229）；
@@ -50,6 +58,11 @@ import numpy as np
 import pandas as pd
 
 START, END = "20200102", "20231229"
+WARMUP_START = "20190102"                       # v2：价格类数据的预热段起点（只作特征输入）
+DECISION_START = START                          # 决策日下限：标签、IC 与一切统计只用决策日 ≥ 这一天
+WARMUP_PURPOSE = "pit_history"                  # 预热段读取在 unseal_registry 里的 purpose（与 s10_guard 一致）
+WARMUP_FRAMES = ("base_grids", "trade_cal", "dividends", "daily", "adj_factor")   # 允许有预热段行的表
+FORMAT_VERSION = 2
 FIN_FLOOR = "20170101"
 PRE_KEYS_FROM = "20170102"                      # top10 窗口前 3 年（只导出键和日期）
 FAMILY = "research_snapshot"
@@ -71,11 +84,14 @@ BASE_NOT_EXPORTED = {"dl_map"}
 
 # 原始表：(列, 规则)。规则：
 #   trade：trade_date ∈ [START, END]
+#   trade_warmup：trade_date ∈ [WARMUP_START, END]（v2 预热段；读取另过封存段守卫）
 #   ann：  ann_date ∈ [START, END]；pre_keys=True 时另导出 [PRE_KEYS_FROM, START) 的键和日期（数值置空）
 #   fin：  COALESCE(f_ann_date, ann_date) ∈ [FIN_FLOOR, END] 且 ann_date ≤ END 且 f_ann_date ≤ END
 #   其余见 _select
 TABLE_SPECS = {
-    "daily": (("ts_code", "trade_date", "open", "high", "low", "close"), "trade"),
+    "daily": (("ts_code", "trade_date", "open", "high", "low", "close", "pre_close", "vol", "amount"),
+              "trade_warmup"),
+    "adj_factor": (("ts_code", "trade_date", "adj_factor"), "trade_warmup"),
     "stk_limit": (("ts_code", "trade_date", "up_limit", "down_limit"), "trade"),
     "daily_basic": (("ts_code", "trade_date", "turnover_rate", "volume_ratio", "pe_ttm", "pb", "circ_mv",
                      "total_mv", "float_share"), "trade"),
@@ -117,7 +133,7 @@ DATE_KINDS = {
     "base_grids": {"trade_date": OBS},
     "trade_cal": {"cal_date": OBS},
     "dividends": {"ex_date": OBS},
-    "daily": {"trade_date": OBS}, "stk_limit": {"trade_date": OBS}, "daily_basic": {"trade_date": OBS},
+    "daily": {"trade_date": OBS}, "adj_factor": {"trade_date": OBS}, "stk_limit": {"trade_date": OBS}, "daily_basic": {"trade_date": OBS},
     "moneyflow": {"trade_date": OBS}, "margin_detail": {"trade_date": OBS}, "limit_list_d": {"trade_date": OBS},
     "top_inst": {"trade_date": OBS}, "block_trade": {"trade_date": OBS}, "cyq_perf": {"trade_date": OBS},
     "top10_holders": {"ann_date": OBS, "end_date": PERIOD},
@@ -193,9 +209,14 @@ def _dates(s):
     return v
 
 
+ALL_COLS = "*"
 PRE_ALLOWED = {                                    # 窗口前允许的行：表 → (日期列, 最早日期, 可以有值的非键列)
     "top10_holders": ("ann_date", PRE_KEYS_FROM, ()),
     "daily_basic": ("trade_date", FIN_FLOOR, ("float_share",)),
+    # v2 预热段：价格类数据从 WARMUP_START 起全部列都有值（只作特征输入，统计由 evaluate.DECISION_FLOOR 守卫）
+    "daily": ("trade_date", WARMUP_START, ALL_COLS),
+    "adj_factor": ("trade_date", WARMUP_START, ALL_COLS),
+    "base_grids": ("trade_date", WARMUP_START, ALL_COLS),
 }
 
 
@@ -207,18 +228,20 @@ def validate_frame(table, df, universe=None):
     if bad_cols:
         raise SnapshotError(f"{table} 含禁止导出的未来静态字段 {bad_cols}")
     ranges = {}
+    name = table.split("/")[-1]
     for c in df.columns:
         if not is_date_col(c):
             continue
         v = _dates(df[c])
         if len(v):
             lo, hi = v.min(), v.max()
+            if name in WARMUP_FRAMES and lo < WARMUP_START:
+                raise SnapshotError(f"{table}.{c} 最小值 {lo} 早于预热段起点 {WARMUP_START}")
             lim = date_limit(table, c)
             if hi > lim:
                 kind = "期间标签" if lim == PERIOD_END else "观测日期"
                 raise SnapshotError(f"{table}.{c} 最大值 {hi} 晚于封存线（{kind}上限 {lim}）")
             ranges[c] = [lo, hi]
-    name = table.split("/")[-1]
     if name in FIN_TABLES and len(df):
         # 下限按每行的实际公告日（f_ann_date 非空时用它，否则 ann_date）检查，与取数 SQL 的规则一致（D-D1-10）；
         # ann_date 早于 FIN_FLOOR 的行，f_ann_date 必须非空且 ≥ FIN_FLOOR。上限（两列都 ≤ END）照上面的逐列检查。
@@ -247,11 +270,13 @@ def validate_frame(table, df, universe=None):
             if not pre.any():
                 continue
             rule = PRE_ALLOWED.get(name)
-            num = [x for x in df.columns if x not in KEY_COLS and (rule is None or x not in rule[2])]
+            num = [] if rule is not None and rule[2] == ALL_COLS else \
+                [x for x in df.columns if x not in KEY_COLS and (rule is None or x not in rule[2])]
             if rule is None or rule[0] != c or df.loc[pre, num].notna().any().any() \
                     or (d[pre] < rule[1]).any():
                 raise SnapshotError(f"{table}.{c} 有早于窗口 {START} 的行（只有 top10_holders 允许键和日期列、"
-                                    f"不早于 {PRE_KEYS_FROM}；daily_basic 只允许 float_share、不早于 {FIN_FLOOR}）")
+                                    f"不早于 {PRE_KEYS_FROM}；daily_basic 只允许 float_share、不早于 {FIN_FLOOR}；"
+                                    f"daily、adj_factor、base_grids 的预热段不早于 {WARMUP_START}）")
     if universe is not None and "ts_code" in df.columns:
         out = set(df["ts_code"].astype(str).str[:6]) - set(universe)
         if out:
@@ -261,9 +286,11 @@ def validate_frame(table, df, universe=None):
 
 # ---------------- 读取 ----------------
 
-def _guard(family):
+def _guard(family, warmup=False):
+    """family 必填；窗口在设计期内。warmup=True：另读预热段 [WARMUP_START, START)，落在 2016–2019 封存段里，
+    经 guard_range(unseal=True, study=family, purpose=WARMUP_PURPOSE) 查 unseal_registry（不改守卫）。"""
     from vinf.data.pit_grids import s10_guard
-    s10_guard(family, START, END)                 # family 必填；窗口在设计期内
+    s10_guard(family, START, END, history_start=WARMUP_START if warmup else None)
 
 
 def _columns(con, table):
@@ -287,6 +314,8 @@ def _queries(con, table, cols, rule):
         return (f"SELECT {sel} FROM [{table}] WHERE {where}", tuple(params), post)
     if rule == "trade":
         return use, [q("trade_date>=? AND trade_date<=?", (START, END))]
+    if rule == "trade_warmup":
+        return use, [q("trade_date>=? AND trade_date<=?", (WARMUP_START, END))]
     if rule in ("ann", "ann_pre_keys"):
         out = []
         if rule == "ann_pre_keys":
@@ -326,7 +355,7 @@ def _queries(con, table, cols, rule):
 def iter_select(con, table, cols, rule, family, chunk_rows=CHUNK_ROWS):
     """按规则分批读一张原始表：每批最多 chunk_rows 行（游标 fetchmany，不把整张表读进内存）。
     返回 (列, 批次迭代器)；缺表返回 None。"""
-    _guard(family)
+    _guard(family, warmup=rule == "trade_warmup")
     qs = _queries(con, table, cols, rule)
     if qs is None:
         return None
@@ -389,21 +418,24 @@ def float_base_pre(con, family, share_float):
 
 
 def default_loader(con, family):
-    """真实数据：research_engine.load_base（带 family 守卫，截到 END）+ engine2.augment_base。"""
+    """真实数据：research_engine.load_base（带 family 守卫，截到 END；v2 从预热段起点读，经封存段守卫，
+    study = family、purpose = WARMUP_PURPOSE）+ engine2.augment_base。"""
     import sys
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     sys.path.insert(0, os.path.join(root, "scripts"))
     from research_engine import load_base
     from vinf.bt.engine2 import augment_base
-    return augment_base(load_base(con, start=START, end=END, family=family), con)
+    return augment_base(load_base(con, start=WARMUP_START, end=END, family=family,
+                                  seal_study=family, seal_purpose=WARMUP_PURPOSE), con)
 
 
 # ---------------- 组装 ----------------
 
 def universe_mask(base):
-    """窗口内有过成交的主板股票（含已退市）。"""
+    """决策窗口 [START, END] 内有过成交的主板股票（含已退市）；预热段的成交不算（与 v1 的股票范围相同）。"""
     board = np.asarray(base["board"])
-    return (board == 2) & np.asarray(base["traded"], bool).any(axis=0)
+    t0 = int(np.searchsorted(np.asarray([str(d) for d in base["dates"]], dtype=object), START))
+    return (board == 2) & np.asarray(base["traded"], bool)[t0:].any(axis=0)
 
 
 def _suffix(codes):
@@ -415,6 +447,8 @@ def base_meta(base):
     dates = [str(d) for d in base["dates"]]
     if dates and dates[-1] > END:
         raise SnapshotError(f"base 的最后一个交易日 {dates[-1]} 晚于封存线 {END}")
+    if dates and dates[0] < WARMUP_START:
+        raise SnapshotError(f"base 的第一个交易日 {dates[0]} 早于预热段起点 {WARMUP_START}")
     extra = set(base) - set(GRID_FLOAT) - set(GRID_BOOL) - set(GRID_UINT8) - BASE_NOT_EXPORTED \
         - {"dates", "codes", "T", "N", "dividends", "board"}
     if extra:
@@ -656,7 +690,8 @@ def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=M
             raw_files, missing, dropped = _write_raw(con, family, tmp, universe, tables, chunk_rows, max_bytes)
             files += raw_files
             fin_early = fin_early_ann_stats(con, family, universe, chunk_rows)
-        manifest = {"kind": "V_infinity research snapshot", "family": family, "start": START, "end": END,
+        manifest = {"kind": "V_infinity research snapshot", "format": FORMAT_VERSION, "family": family,
+                    "start": START, "end": END, "warmup_start": WARMUP_START, "decision_start": DECISION_START,
                     "fin_floor": FIN_FLOOR, "pilot": bool(pilot), "commit": commit, "dirty": dirty,
                     "created_at": now_cn().strftime("%Y-%m-%d %H:%M:%S"),
                     "n_dates": None if pilot else int(len(small["trade_cal"])) or None,
