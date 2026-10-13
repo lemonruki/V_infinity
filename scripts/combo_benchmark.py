@@ -7,7 +7,7 @@
 - 对 combo.json 里的候选，用与第五阶段相同的代码重算分数（确定性），核对 rank IC 与台账一致（差异 < 1e-9）、
   Top-K 年化与 combo.json 一致（差异 < 1e-9）；任何一个对不上就报错停下；
 - 输出基准（同期主板等权组合）的年化收益、Sharpe、最大回撤，每个候选相对基准的年化超额与逐日超额的 Newey-West t；
-- 按 D-SO2-7 的机械标准（挑选期扣费后年化 > 基准年化）标出送 / 不送封存段的候选。
+- 描述性，不用于挑选：D-SO2-7 的“挑选期跑赢基准才送封存段”已由 D-SO2-8 撤回，3 个候选都送封存段。
 """
 import argparse
 import json
@@ -85,17 +85,17 @@ def to_markdown(out):
          "收盘到收盘的后复权收益等权平均（每日再平衡，不计成本；当日停牌不计，当日退市记 −1）。",
          "- 候选的逐日收益来自 PortfolioEngine 的净值（Engine2 默认成本，扣费后）；重算的 rank IC 与台账、Top-K 年化与 combo.json "
          "都核对一致（差异 < 1e-9）。超额的 Newey-West t 滞后 " + str(next(iter(out["candidates"].values()))["nw_lags"]) + " 天。",
-         "- 机械标准（D-SO2-7）：挑选期扣费后年化 > 基准年化才送封存段；只减少候选，不新增。", "",
+         "- **描述性，不用于挑选**：D-SO2-7 的“挑选期跑赢基准才送封存段”已由 D-SO2-8 撤回（COMBO_PREREG 第 8 节）。", "",
          f"| 基准 | 年化收益 | 年化 Sharpe | 最大回撤 | 天数 |", "|---|---|---|---|---|",
          f"| 主板等权 | {pct(b['ann_return'])} | {f(b['sharpe'], 2)} | {pct(b['max_dd'])} | {b['days']} |", "",
-         "| 候选 | 扣费后年化 | 年化 Sharpe | 最大回撤 | 年化超额 | 逐日超额均值（年化） | 超额 NW t | 2022 超额 | 2023 超额 | 送封存段 |",
+         "| 候选 | 扣费后年化 | 年化 Sharpe | 最大回撤 | 年化超额 | 逐日超额均值（年化） | 超额 NW t | 2022 超额 | 2023 超额 | 超过基准（描述性） |",
          "|---|---|---|---|---|---|---|---|---|---|"]
     for cid, x in out["candidates"].items():
         c = x["candidate"]
         y = x["by_year"]
         L.append(f"| {cid} | {pct(c['ann_return'])} | {f(c['sharpe'], 2)} | {pct(c['max_dd'])} | {pct(x['ann_excess'])} | "
                  f"{pct(x['daily_excess_mean_ann'])} | {f(x['nw_t'], 2)} | {pct(y.get('2022', {}).get('excess'))} | "
-                 f"{pct(y.get('2023', {}).get('excess'))} | {'是' if x['send_to_holdout'] else '**否**（未超过基准）'} |")
+                 f"{pct(y.get('2023', {}).get('excess'))} | {'是' if x['send_to_holdout'] else '否'} |")
     return "\n".join(L) + "\n"
 
 

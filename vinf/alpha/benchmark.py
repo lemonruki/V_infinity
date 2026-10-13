@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""组合候选的基准比较（D-SO2-7）：同期主板等权组合（红线 7 股票池）与候选 Top-K 组合的逐日收益、超额与 Newey-West t。
+"""组合候选的基准比较（D-SO2-7 / D-SO2-8）：同期主板等权组合（红线 7 股票池）与候选 Top-K 组合的逐日收益、超额与 Newey-West t。
 
 - 基准：第 t 日收益 = 第 t−1 日在股票池（evaluate.default_universe：主板、非 ST、非 S、当天有成交、价格 ≥ 2、总市值 ≥ 10 亿、
   未退市）里的股票，t−1 收盘到 t 收盘的后复权收益的等权平均；t 日停牌（没有收盘价）的不计；t 日退市的记 −1。每日再平衡、
@@ -7,6 +7,7 @@
 - 候选：R2 PortfolioEngine（Engine2 默认执行口径与成本，与 combo.default_portfolio 相同）的逐日净值收益（扣费后）。
 - 两者都取同一测试窗口的交易日；超额 = 候选逐日收益 − 基准逐日收益；年化超额 = 候选年化 − 基准年化；
   超额的 Newey-West t（evaluate.newey_west_t，滞后 NW_LAGS 天）。
+- 封存段（D-SO2-8 定死）：benchmark_daily_open，开盘到开盘、股票池按入场前一交易日判定、持有期内退市记 −1、不扣费。
 本模块只做描述与比较，不改 combo.py 的任何计算（combo.py 以 d039eb3 为准）。
 """
 import numpy as np
@@ -33,6 +34,28 @@ def benchmark_daily(base, U=None):
         r = c[1:] / c[:-1] - 1.0
     for t in range(1, T):
         m = U[t - 1]
+        rr = r[t - 1][m]
+        died = (dl[t] & ~dl[t - 1])[m]
+        rr = np.where(died, -1.0, rr)
+        rr = rr[np.isfinite(rr)]
+        if len(rr):
+            out[t] = float(rr.mean())
+    return out
+
+
+def benchmark_daily_open(base, U=None):
+    """封存段的基准口径（D-SO2-8）：开盘到开盘。第 t 日收益 = 入场前一交易日（t−2）在股票池里的全部股票，t−1 开盘到 t 开盘的
+    后复权收益等权平均；t 日退市（持有期内退市）记 −1；t−1 或 t 没有开盘价（停牌）的不计；每日再平衡、不扣费。
+    长度 T，前两行 NaN。"""
+    U = E.default_universe(base) if U is None else U
+    o = np.asarray(base["ohfq"], float)
+    dl = np.asarray(base.get("delist", np.zeros(o.shape, bool)), bool)
+    T = o.shape[0]
+    out = np.full(T, np.nan)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = o[1:] / o[:-1] - 1.0                      # r[t-1] = o[t] / o[t-1] - 1
+    for t in range(2, T):
+        m = U[t - 2]
         rr = r[t - 1][m]
         died = (dl[t] & ~dl[t - 1])[m]
         rr = np.where(died, -1.0, rr)
@@ -108,6 +131,7 @@ def excess_by_period(cand, bench, dates, s0, s1, key):
 
 
 def beats_benchmark(cand_stats, bench_stats):
-    """D-SO2-7 的机械标准：挑选期扣费后年化 > 同期主板等权基准年化。"""
+    """扣费后年化 > 基准年化。D-SO2-7 曾把它当作挑选期的机械标准，已由 D-SO2-8 撤回：挑选期只作描述；
+    封存段的第 1 条通过条件仍是这个比较（基准口径见 benchmark_daily_open）。"""
     a, b = cand_stats.get("ann_return"), bench_stats.get("ann_return")
     return bool(a is not None and b is not None and np.isfinite(a) and np.isfinite(b) and a > b)

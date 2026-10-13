@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""D-SO2-7：主板等权基准、候选逐日收益、超额与 Newey-West t、机械标准；combo_benchmark 的核对（合成数据）。"""
+"""D-SO2-7 / 8：主板等权基准（收盘到收盘、封存段的开盘到开盘）、候选逐日收益、超额与 Newey-West t；
+combo_benchmark 的核对（合成数据）。"""
 import json
 import os
 import sys
@@ -49,6 +50,29 @@ def test_benchmark_daily_by_hand():
     np.testing.assert_allclose(r[1], np.mean([0.1, 0.0, 0.1]))          # 第 3 只停牌不计
     np.testing.assert_allclose(r[2], np.mean([0.0, 0.1, -1.0]))         # 第 3 只前一天停牌不计；第 4 只退市 −1
     np.testing.assert_allclose(r[3], np.mean([0.1, 0.1]))               # 第 2 只不在 t−1 股票池；第 4 只已退市
+
+
+def test_benchmark_daily_open_by_hand():
+    """D-SO2-8：开盘到开盘、股票池按入场前一交易日（t−2）、持有期内退市 −1、停牌不计。"""
+    o = np.array([[10., 20., 5., 8.],
+                  [10., 20., 5., 8.],
+                  [11., 22., np.nan, 8.8],        # 第 3 只停牌：这一天不计
+                  [11., 22., 5.5, np.nan],         # 第 4 只这天退市：记 −1
+                  [12.1, 22., 5.5, np.nan]])
+    dl = np.zeros((5, 4), bool)
+    dl[3:, 3] = True
+    base = {"dates": ["20220103", "20220104", "20220105", "20220106", "20220107"], "codes": list("abcd"),
+            "T": 5, "N": 4, "ohfq": o, "delist": dl}
+    U = np.ones((5, 4), bool)
+    U[1, 1] = False                                  # 第 2 只在第 1 行不在池 → 第 3 行（t−2 = 1）不计
+    U &= ~dl
+    r = B.benchmark_daily_open(base, U)
+    assert np.isnan(r[:2]).all()
+    np.testing.assert_allclose(r[2], np.mean([0.1, 0.1, 0.1]))          # 第 3 只停牌不计
+    np.testing.assert_allclose(r[3], np.mean([0.0, -1.0]))              # 第 2 只不在 t−2 池；第 3 只前一天无开盘价；第 4 只退市 −1
+    np.testing.assert_allclose(r[4], np.mean([0.1, 0.0, 0.0]))          # 第 4 只已退市：没有开盘价，不再计
+    full = B.benchmark_daily_open(base)                                  # 不给 U 时用 default_universe
+    assert full.shape == (5,)
 
 
 def test_stats_matches_engine_metrics():

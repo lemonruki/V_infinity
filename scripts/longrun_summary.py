@@ -76,12 +76,12 @@ def build(trials_path, w2e=None, w3=None, lib_w2=None, lib_w3=None, combo=None, 
             put(n, "库 W3", f"{x['verdict']}（{x['reason']}）")
     led, tot = longrun.ledger_summary(trials_path)
     cands = list((combo or {}).get("candidates", []))
-    if bench:                                                # D-SO2-7：未超过同期主板等权基准的候选不送封存段
+    if bench:      # D-SO2-7 的基准过滤（只减少候选）；D-SO2-8 已撤回，代码保留但不启用
         cands = [c for c in cands if bench["candidates"].get(c, {}).get("send_to_holdout")]
-    return rows, led, tot, cands, (combo or {}).get("best")
+    return rows, led, tot, cands, (combo or {}).get("best"), bool(bench)
 
 
-def to_markdown(rows, led, tot, cands, best):
+def to_markdown(rows, led, tot, cands, best, bench_filtered=False):
     stages = ("W2", "W2E", "W3", "库 W2", "库 W3")
     L = ["# SO-20261012-02 总表（只报“淘汰 / 存活 / 无法评估”；结论由审查方裁定）", "",
          "## 累计试验（AUTH:FACTORY-LONGRUN-700）", "", "| 阶段 | family | 上限 | 已用 |", "|---|---|---|---|"]
@@ -94,7 +94,8 @@ def to_markdown(rows, led, tot, cands, best):
             continue
         L.append(f"| {n} | " + " | ".join(r.get(s, "—") for s in stages) + " |")
     L += ["", "## 组合网格", "", f"- 最优配置（用于挑选，不是独立证据）：{best or '未运行'}",
-          f"- 封存段候选（只在本机由 Zcode 检验；D-SO2-7：挑选期扣费后年化须超过同期主板等权基准）："
+          f"- 封存段候选（只在本机由 Zcode 检验"
+          f"{'；按 --bench 去掉了未超过同期主板等权基准的候选' if bench_filtered else ''}）："
           f"{', '.join(cands) if cands else '未运行 / 无'}"]
     return "\n".join(L) + "\n"
 
