@@ -1,0 +1,779 @@
+{
+ "family": "combo_holdout_2425",
+ "code_basis": "d039eb3",
+ "window": [
+  "20240102",
+  "20251231"
+ ],
+ "data_from": "20200102",
+ "candidates": [
+  {
+   "cid": "enet_0.0001|h20|none|H20K10",
+   "method": "enet",
+   "strength": 0.0001,
+   "horizon": 20,
+   "regime": "none",
+   "H": 20,
+   "K": 10
+  },
+  {
+   "cid": "lgbm_shallow|hmulti|none|H10K10",
+   "method": "lgbm",
+   "strength": "shallow",
+   "horizon": "multi",
+   "regime": "none",
+   "H": 10,
+   "K": 10
+  },
+  {
+   "cid": "hier_ridge_0.1|hmulti|none|H10K10",
+   "method": "hier_ridge",
+   "strength": 0.1,
+   "horizon": "multi",
+   "regime": "none",
+   "H": 10,
+   "K": 10
+  }
+ ],
+ "features": [
+  {
+   "name": "mom_20",
+   "kind": "main",
+   "source": "mom_20",
+   "direction": -1,
+   "category": "price_volume"
+  },
+  {
+   "name": "mom_60",
+   "kind": "main",
+   "source": "mom_60",
+   "direction": -1,
+   "category": "price_volume"
+  },
+  {
+   "name": "vol_20",
+   "kind": "main",
+   "source": "vol_20",
+   "direction": -1,
+   "category": "price_volume"
+  },
+  {
+   "name": "vol_60",
+   "kind": "main",
+   "source": "vol_60",
+   "direction": -1,
+   "category": "price_volume"
+  },
+  {
+   "name": "downside_vol_20",
+   "kind": "main",
+   "source": "downside_vol_20",
+   "direction": -1,
+   "category": "price_volume"
+  },
+  {
+   "name": "skew_20",
+   "kind": "main",
+   "source": "skew_20",
+   "direction": -1,
+   "category": "price_volume"
+  },
+  {
+   "name": "max_ret_20",
+   "kind": "main",
+   "source": "max_ret_20",
+   "direction": -1,
+   "category": "price_volume"
+  },
+  {
+   "name": "amihud_20",
+   "kind": "main",
+   "source": "amihud_20",
+   "direction": 1,
+   "category": "price_volume"
+  },
+  {
+   "name": "turnover_20",
+   "kind": "main",
+   "source": "turnover_20",
+   "direction": -1,
+   "category": "price_volume"
+  },
+  {
+   "name": "turn_shock",
+   "kind": "main",
+   "source": "turn_shock",
+   "direction": -1,
+   "category": "price_volume"
+  },
+  {
+   "name": "intraday_20",
+   "kind": "main",
+   "source": "intraday_20",
+   "direction": -1,
+   "category": "price_volume"
+  },
+  {
+   "name": "e1_spike_fade",
+   "kind": "main",
+   "source": "e1_spike_fade",
+   "direction": -1,
+   "category": "event"
+  },
+  {
+   "name": "e2_holder_drop",
+   "kind": "main",
+   "source": "e2_holder_drop",
+   "direction": 1,
+   "category": "event"
+  },
+  {
+   "name": "e3_inst_net_5",
+   "kind": "main",
+   "source": "e3_inst_net_5",
+   "direction": 1,
+   "category": "flow_chips"
+  },
+  {
+   "name": "e3_hot_net_5",
+   "kind": "main",
+   "source": "e3_hot_net_5",
+   "direction": -1,
+   "category": "flow_chips"
+  },
+  {
+   "name": "turnover_rate_20",
+   "kind": "main",
+   "source": "turnover_rate_20",
+   "direction": -1,
+   "category": "price_volume"
+  },
+  {
+   "name": "lu_streak",
+   "kind": "main",
+   "source": "lu_streak",
+   "direction": -1,
+   "category": "event"
+  },
+  {
+   "name": "lu_count_20",
+   "kind": "main",
+   "source": "lu_count_20",
+   "direction": -1,
+   "category": "event"
+  },
+  {
+   "name": "lu_break_20",
+   "kind": "main",
+   "source": "lu_break_20",
+   "direction": -1,
+   "category": "event"
+  },
+  {
+   "name": "lu_seal_5_neg",
+   "kind": "main",
+   "source": "lu_seal_5",
+   "direction": -1,
+   "category": "event"
+  },
+  {
+   "name": "top10_conc_chg",
+   "kind": "main",
+   "source": "top10_conc_chg",
+   "direction": 1,
+   "category": "flow_chips"
+  },
+  {
+   "name": "e10_high_break",
+   "kind": "main",
+   "source": "e10_high_break",
+   "direction": -1,
+   "category": "event"
+  },
+  {
+   "name": "a101_003",
+   "kind": "library",
+   "source": "a101_003",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_004",
+   "kind": "library",
+   "source": "a101_004",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_006",
+   "kind": "library",
+   "source": "a101_006",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_008",
+   "kind": "library",
+   "source": "a101_008",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_011",
+   "kind": "library",
+   "source": "a101_011",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_012",
+   "kind": "library",
+   "source": "a101_012",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_013",
+   "kind": "library",
+   "source": "a101_013",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_015",
+   "kind": "library",
+   "source": "a101_015",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_018",
+   "kind": "library",
+   "source": "a101_018",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_023",
+   "kind": "library",
+   "source": "a101_023",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_024",
+   "kind": "library",
+   "source": "a101_024",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_026",
+   "kind": "library",
+   "source": "a101_026",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_027",
+   "kind": "library",
+   "source": "a101_027",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_029",
+   "kind": "library",
+   "source": "a101_029",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_040",
+   "kind": "library",
+   "source": "a101_040",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_044",
+   "kind": "library",
+   "source": "a101_044",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_046",
+   "kind": "library",
+   "source": "a101_046",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_050",
+   "kind": "library",
+   "source": "a101_050",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_055",
+   "kind": "library",
+   "source": "a101_055",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_065",
+   "kind": "library",
+   "source": "a101_065",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_073",
+   "kind": "library",
+   "source": "a101_073",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_088",
+   "kind": "library",
+   "source": "a101_088",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a101_094",
+   "kind": "library",
+   "source": "a101_094",
+   "direction": 1,
+   "category": "alpha101"
+  },
+  {
+   "name": "a191_012",
+   "kind": "library",
+   "source": "a191_012",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_015",
+   "kind": "library",
+   "source": "a191_015",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_027",
+   "kind": "library",
+   "source": "a191_027",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_040",
+   "kind": "library",
+   "source": "a191_040",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_041",
+   "kind": "library",
+   "source": "a191_041",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_055",
+   "kind": "library",
+   "source": "a191_055",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_056",
+   "kind": "library",
+   "source": "a191_056",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_061",
+   "kind": "library",
+   "source": "a191_061",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_064",
+   "kind": "library",
+   "source": "a191_064",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_067",
+   "kind": "library",
+   "source": "a191_067",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_069",
+   "kind": "library",
+   "source": "a191_069",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_070",
+   "kind": "library",
+   "source": "a191_070",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_074",
+   "kind": "library",
+   "source": "a191_074",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_081",
+   "kind": "library",
+   "source": "a191_081",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_092",
+   "kind": "library",
+   "source": "a191_092",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_103",
+   "kind": "library",
+   "source": "a191_103",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_109",
+   "kind": "library",
+   "source": "a191_109",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_129",
+   "kind": "library",
+   "source": "a191_129",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_135",
+   "kind": "library",
+   "source": "a191_135",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_141",
+   "kind": "library",
+   "source": "a191_141",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_143",
+   "kind": "library",
+   "source": "a191_143",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_145",
+   "kind": "library",
+   "source": "a191_145",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_152",
+   "kind": "library",
+   "source": "a191_152",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_154",
+   "kind": "library",
+   "source": "a191_154",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_156",
+   "kind": "library",
+   "source": "a191_156",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_158",
+   "kind": "library",
+   "source": "a191_158",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_177",
+   "kind": "library",
+   "source": "a191_177",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_179",
+   "kind": "library",
+   "source": "a191_179",
+   "direction": -1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_180",
+   "kind": "library",
+   "source": "a191_180",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_185",
+   "kind": "library",
+   "source": "a191_185",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a191_190",
+   "kind": "library",
+   "source": "a191_190",
+   "direction": 1,
+   "category": "alpha191"
+  },
+  {
+   "name": "a158_KUP",
+   "kind": "library",
+   "source": "a158_KUP",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_KLOW",
+   "kind": "library",
+   "source": "a158_KLOW",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_HIGH0",
+   "kind": "library",
+   "source": "a158_HIGH0",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_LOW0",
+   "kind": "library",
+   "source": "a158_LOW0",
+   "direction": 1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_STD5",
+   "kind": "library",
+   "source": "a158_STD5",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_STD10",
+   "kind": "library",
+   "source": "a158_STD10",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_STD30",
+   "kind": "library",
+   "source": "a158_STD30",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_MAX5",
+   "kind": "library",
+   "source": "a158_MAX5",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_MIN5",
+   "kind": "library",
+   "source": "a158_MIN5",
+   "direction": 1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_IMAX30",
+   "kind": "library",
+   "source": "a158_IMAX30",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_IMAX60",
+   "kind": "library",
+   "source": "a158_IMAX60",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_IMIN30",
+   "kind": "library",
+   "source": "a158_IMIN30",
+   "direction": 1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_CORR5",
+   "kind": "library",
+   "source": "a158_CORR5",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_CORR10",
+   "kind": "library",
+   "source": "a158_CORR10",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_CORR20",
+   "kind": "library",
+   "source": "a158_CORR20",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_CORR60",
+   "kind": "library",
+   "source": "a158_CORR60",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_CORD10",
+   "kind": "library",
+   "source": "a158_CORD10",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_CORD20",
+   "kind": "library",
+   "source": "a158_CORD20",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_CORD60",
+   "kind": "library",
+   "source": "a158_CORD60",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_VMA60",
+   "kind": "library",
+   "source": "a158_VMA60",
+   "direction": 1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_VSTD5",
+   "kind": "library",
+   "source": "a158_VSTD5",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_VSTD10",
+   "kind": "library",
+   "source": "a158_VSTD10",
+   "direction": -1,
+   "category": "alpha158"
+  },
+  {
+   "name": "a158_VSUMP60",
+   "kind": "library",
+   "source": "a158_VSUMP60",
+   "direction": -1,
+   "category": "alpha158"
+  }
+ ],
+ "code": {
+  "vinf/__init__.py": "44ffaa5a974b1ffee5abc422f7e2c1bdf87954fa",
+  "vinf/alpha/__init__.py": "2f19d786636040647c3c72aff20ab5d95aa602a1",
+  "vinf/alpha/combo.py": "ccb8765b3556061b405c8b8fbc97de5ed1b6f3bc",
+  "vinf/alpha/evaluate.py": "08f3df5009f9739eb1e1e097b0416b8a970e0a4c",
+  "vinf/alpha/event_study.py": "7e3e12246bcf9f92a5793d696345c18ce09d18d2",
+  "vinf/alpha/features_basic.py": "08deecc0c54a6607ff54ef5fdb125143b07e513e",
+  "vinf/alpha/features_behavior.py": "420f28d65b505429e9a295af048de42d055a7780",
+  "vinf/alpha/features_daily.py": "8c76e5e8350fb8c59759d75361ca3fcdc6ccf98c",
+  "vinf/alpha/features_fin.py": "89ca1f6221ac949175809ba784ab6444f3e1efd3",
+  "vinf/alpha/features_flow.py": "c5b94715a9a3a9ee5bc55afd77dc4767658d3d27",
+  "vinf/alpha/features_info.py": "053f8301bc69aacf2d34842b2c8f34d51216a72d",
+  "vinf/alpha/features_market.py": "3a553a5c4739f7656bd8c8c3f09dbf5bdf88b70e",
+  "vinf/alpha/library/__init__.py": "287ee461ed347bfba452475c43edf640a6246569",
+  "vinf/alpha/library/alpha101.py": "8eea88a25febbd1f90d95c0e5bad289ccfa66c00",
+  "vinf/alpha/library/alpha158.py": "3c7d619cb424bcd1464f432a1c8a7dd42993bcf3",
+  "vinf/alpha/library/alpha191.py": "e128c03cf491421a93a6098aabf713c6c8dca0c8",
+  "vinf/alpha/library/ops.py": "dbc2be5fae8b9cce7c3d83c684d69c1f3fe4abb3",
+  "vinf/alpha/longrun.py": "04b06e7c6a7f476558f9e463e642dbd7dd6a3375",
+  "vinf/alpha/model.py": "598894fda15b529a3186194df56eab09adda0ad7",
+  "vinf/alpha/overfit.py": "197c337b2e3d88f29ba1d3da96b472dce46267ae",
+  "vinf/alpha/portfolio_engine.py": "70bb3f61519c6504ee15dab27e50e84c17c803a4",
+  "vinf/alpha/registry.py": "00474b17fffcbdaad680b8ad5ae4814cc4b56998",
+  "vinf/alpha/research_pipeline.py": "f798d35d2cf72bbecd22f20f51c0b23b2f694feb",
+  "vinf/alpha/trials.py": "a5b249e50f3b0db92d17729913153e3c464eb37d",
+  "vinf/alpha/truncation.py": "4f678f0a25238ce7949d9e0e7161895ce8a0ffe9",
+  "vinf/alpha/w3.py": "b1a0ab76902dedc8cb0770602947058f7df6bb3e",
+  "vinf/backtest/__init__.py": "7d4b0e8a1e174b22f1daac743de6c949429c945d",
+  "vinf/backtest/engine.py": "d0a762e61508fa823e4d833d57a9220b56983357",
+  "vinf/bt/__init__.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+  "vinf/bt/engine2.py": "f05d5082aa199d861bac7590d88839642407d530",
+  "vinf/data/__init__.py": "aeab1a08458f233914d8fab96ceba383b3a08acc",
+  "vinf/data/core.py": "94eb7f93df9929c8f936279346461d6cbdac470b",
+  "vinf/qa/__init__.py": "cdb02e269cfcb4bbce06cc84400f20b4ee5f894a",
+  "vinf/qa/checks.py": "27f3c69b268a6c3640c2705426023fbc609377fa",
+  "vinf/strategies/__init__.py": "8e6521060b5099d422a1d7030031eb82aac902ea",
+  "vinf/strategies/a1016_port.py": "0b863a0a729b9973b162a92511d07323e8471a68",
+  "vinf/strategies/builtin.py": "4c9acbbb9beedf03ef30bb190b312c9244d7b371",
+  "vinf/strategies/e0058_pool.py": "a70d6f28141cb10d122fc1b428c5a067cf50b100",
+  "vinf/strategies/regime5.py": "333fa196e3b6b23d374ac06d23e5fcb01271b781",
+  "vinf/strategies/registry.py": "5feb8391fb62e52a702a5126c6776fedebff42fb"
+ },
+ "code_added_basis": "b29929c",
+ "code_added": {
+  "vinf/alpha/benchmark.py": "ea9a469673a906317b46971955192809f90d74b8"
+ }
+}
