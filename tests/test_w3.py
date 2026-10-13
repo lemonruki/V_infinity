@@ -106,3 +106,21 @@ def test_longrun_summary(tmp_path):
     md = out.read_text(encoding="utf-8")
     assert "| mom_20 | 存活 | — | 存活（keep） |" in md and "淘汰（weak）" in md and "| 合计 | — | 700 | 0 |" in md
     assert "显著" not in md and "有效" not in md
+
+
+def test_longrun_summary_bench_filter(tmp_path):
+    """D-SO2-7：未超过同期主板等权基准的候选不列为封存段候选（只减少，不新增）。"""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+    import longrun_summary as LS
+    combo = {"candidates": ["a", "b", "c"], "best": "a"}
+    bench = {"candidates": {"a": {"send_to_holdout": True}, "b": {"send_to_holdout": True},
+                            "c": {"send_to_holdout": False}, "d": {"send_to_holdout": True}}}
+    for k, v in (("combo", combo), ("bench", bench)):
+        (tmp_path / f"{k}.json").write_text(json.dumps(v, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "s.md"
+    assert LS.main(["--trials", str(tmp_path / "t.jsonl"), "--combo", str(tmp_path / "combo.json"),
+                    "--bench", str(tmp_path / "bench.json"), "--out", str(out)]) == 0
+    md = out.read_text(encoding="utf-8")
+    assert "主板等权基准）：a, b\n" in md
+    assert LS.main(["--trials", str(tmp_path / "t.jsonl"), "--combo", str(tmp_path / "combo.json"), "--out", str(out)]) == 0
+    assert "：a, b, c\n" in out.read_text(encoding="utf-8")

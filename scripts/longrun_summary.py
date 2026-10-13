@@ -2,7 +2,8 @@
 """开工令 SO-20261012-02 的总表：每个因子在各阶段的判定、累计试验数、封存段候选。
 
     python scripts/longrun_summary.py --trials <台账> [--w2e w2e.json] [--w3 w3.json] [--lib-w2 lib_w2.json]
-                                      [--lib-w3 lib_w3.json] [--combo combo.json] --out <Markdown 文件>
+                                      [--lib-w3 lib_w3.json] [--combo combo.json] [--bench COMBO_BENCHMARK.json]
+                                      --out <Markdown 文件>
 
 只汇总各阶段已经写出的结果文件（不计算、不登记试验）；缺的阶段记“未运行”。只用“淘汰 / 存活 / 无法评估”。
 """
@@ -45,7 +46,7 @@ def _load(p):
         return json.load(fh)
 
 
-def build(trials_path, w2e=None, w3=None, lib_w2=None, lib_w3=None, combo=None):
+def build(trials_path, w2e=None, w3=None, lib_w2=None, lib_w3=None, combo=None, bench=None):
     from vinf.alpha import longrun
     rows = {}
 
@@ -74,7 +75,10 @@ def build(trials_path, w2e=None, w3=None, lib_w2=None, lib_w3=None, combo=None):
         for n, x in lib_w3["features"].items():
             put(n, "库 W3", f"{x['verdict']}（{x['reason']}）")
     led, tot = longrun.ledger_summary(trials_path)
-    return rows, led, tot, (combo or {}).get("candidates", []), (combo or {}).get("best")
+    cands = list((combo or {}).get("candidates", []))
+    if bench:                                                # D-SO2-7：未超过同期主板等权基准的候选不送封存段
+        cands = [c for c in cands if bench["candidates"].get(c, {}).get("send_to_holdout")]
+    return rows, led, tot, cands, (combo or {}).get("best")
 
 
 def to_markdown(rows, led, tot, cands, best):
@@ -90,18 +94,20 @@ def to_markdown(rows, led, tot, cands, best):
             continue
         L.append(f"| {n} | " + " | ".join(r.get(s, "—") for s in stages) + " |")
     L += ["", "## 组合网格", "", f"- 最优配置（用于挑选，不是独立证据）：{best or '未运行'}",
-          f"- 封存段候选（只在本机由 Zcode 检验）：{', '.join(cands) if cands else '未运行 / 无'}"]
+          f"- 封存段候选（只在本机由 Zcode 检验；D-SO2-7：挑选期扣费后年化须超过同期主板等权基准）："
+          f"{', '.join(cands) if cands else '未运行 / 无'}"]
     return "\n".join(L) + "\n"
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--trials", required=True)
-    for k in ("w2e", "w3", "lib-w2", "lib-w3", "combo"):
+    for k in ("w2e", "w3", "lib-w2", "lib-w3", "combo", "bench"):
         ap.add_argument(f"--{k}", default=None)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    md = to_markdown(*build(a.trials, _load(a.w2e), _load(a.w3), _load(a.lib_w2), _load(a.lib_w3), _load(a.combo)))
+    md = to_markdown(*build(a.trials, _load(a.w2e), _load(a.w3), _load(a.lib_w2), _load(a.lib_w3), _load(a.combo),
+                                 _load(a.bench)))
     with open(a.out, "w", encoding="utf-8") as fh:
         fh.write(md)
     print(f"[summary] → {a.out}")
