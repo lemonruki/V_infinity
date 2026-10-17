@@ -1,79 +1,50 @@
 # -*- coding: utf-8 -*-
-"""REVIEW_128: attach_grids 守卫测试 — 必须附运行原文。
+"""REVIEW_128：zscan_batch3.attach_grids 的守卫测试（SO-20261018-01 补充 10-18 03:25 改写为 pytest 断言）。
 
-三种场景:
-(a) 不传 family → TypeError
-(b) 日期范围碰到封存段(2024+)且无授权 → ResearchSealedError
-(c) 设计期2020-2023范围 → 正常返回数据
+(a) 不传 family → TypeError（family 是必填参数）；
+(b) 日期碰到封存段（2024+）且注册表里没有授权 → ResearchSealedError（只捕获这一种异常）；
+(c) 设计期 2020–2023 → 正常读出并挂上 bb_* 网格；要读本机库，标 needs_db（云端自动跳过）。
 """
 import os
 import sys
+
 import numpy as np
+import pytest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-sys.path.insert(0, os.path.join(REPO, "scripts"))
 
 
 def make_mock_base(dates):
-    """构造最小 base dict(仅含dates/codes/T/N/bb_flag=无)"""
-    return {
-        "dates": dates,
-        "codes": ["000001", "000002"],
-        "T": len(dates),
-        "N": 2,
-    }
+    """最小 base（只有 dates / codes / T / N）。"""
+    return {"dates": list(dates), "codes": ["000001", "000002"], "T": len(dates), "N": 2}
 
 
-def test_a_no_family():
-    """(a) 不传family → TypeError"""
+def test_a_family_required():
     from vinf.alpha.zscan_batch3 import attach_grids
     base = make_mock_base(["20200102", "20200103"])
-    try:
-        attach_grids(base)  # 故意不传family
-        print("(a) FAIL: 没有报错!")
-        return False
-    except TypeError as e:
-        print(f"(a) PASS: TypeError — {e}")
-        return True
+    with pytest.raises(TypeError):
+        attach_grids(base)                               # 故意不传 family
+    assert "bb_flag" not in base
 
 
-def test_b_sealed_no_auth():
-    """(b) 日期碰到2024+且无授权 → ResearchSealedError"""
+def test_b_sealed_without_registry_entry(monkeypatch):
     from vinf.alpha.zscan_batch3 import attach_grids
+    from vinf.research import protocol as P
+    import vinf.data.core as core
+    monkeypatch.setattr(P, "_load_registry", lambda: {"entries": []})        # 没有任何授权条目
+    connected = []
+    monkeypatch.setattr(core, "connect_ro", lambda *a, **k: connected.append(1))
     base = make_mock_base(["20240102", "20240103"])
-    try:
+    with pytest.raises(P.ResearchSealedError):
         attach_grids(base, family="zscan_test_unauthorized")
-        print("(b) FAIL: 没有报错!")
-        return False
-    except Exception as e:
-        # 可能是ResearchSealedError或check_holdout_access的错误
-        print(f"(b) PASS: {type(e).__name__} — {e}")
-        return True
+    assert not connected and "bb_flag" not in base       # 守卫在连库之前拦下
 
 
-def test_c_design_period():
-    """(c) 2020-2023范围 → 正常执行(可能返回空数据但不应报错)"""
+@pytest.mark.needs_db
+def test_c_design_period_reads():
     from vinf.alpha.zscan_batch3 import attach_grids
     base = make_mock_base(["20200102", "20200103", "20200106"])
-    try:
-        attach_grids(base, family="zscan_v1")
-        has_bb = "bb_flag" in base
-        print(f"(c) PASS: 正常执行, bb_flag已挂载={has_bb}")
-        return True
-    except Exception as e:
-        print(f"(c) FAIL: {type(e).__name__} — {e}")
-        return False
-
-
-if __name__ == "__main__":
-    results = []
-    results.append(("(a)不传family→TypeError", test_a_no_family()))
-    results.append(("(b)封存段无授权→报错", test_b_sealed_no_auth()))
-    results.append(("(c)2020-2023正常", test_c_design_period()))
-    print("\n" + "=" * 50)
-    all_pass = all(r for _, r in results)
-    for name, ok in results:
-        print(f"  {'✅' if ok else '❌'} {name}")
-    print(f"{'ALL PASS' if all_pass else 'SOME FAILED'}")
-    sys.exit(0 if all_pass else 1)
+    attach_grids(base, family="zscan_v1")
+    for k in ("bb_flag", "bb_net", "bb_sell_dom"):
+        assert k in base and np.asarray(base[k]).shape == (base["T"], base["N"])
