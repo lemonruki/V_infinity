@@ -48,9 +48,11 @@ def _pivot(df, base, col):
 
 def attach_grids(base, family):
     """top_list → bb_flag/bb_net/bb_sell_dom。幂等。
-    REVIEW_127 红线9真正修复:
-    - family 为必填参数(无默认值), 调用方必须显式传入
-    - 查询前调用 vinf.research.protocol.guard_range(lo, hi, family=family) 做封存守卫
+    REVIEW_128 最终修复:
+    - family 为必填参数(无默认值)
+    - 查询前:
+      1) _s10_family_check(hi, family) — family 检查 + 2024+ 时 check_holdout_access
+      2) guard_range(lo, hi, study=family) — 封存段日期守卫
     - connect_ro 使用 vinf.data.core 的只读连接(RELAY常量已含 mode=ro)
     日期取 min/max 自防乱序(PDR实测: trade_cal 无 ORDER BY 可能倒序,
     倒序下 lo>hi → SQL空集。生产 base 为正序, 此处双保险)。"""
@@ -60,7 +62,11 @@ def attach_grids(base, family):
     from ..research.protocol import guard_range as _guard_range
     ds = sorted(str(d) for d in base["dates"])
     lo, hi = ds[0], ds[-1]
-    _guard_range(lo, hi, family=family)  # 封存守卫: 日期范围+family检查
+    # S10 family检查: family=None报错; 非A1016读2024+须check_holdout_access
+    from ..factors.store import _s10_family_check
+    hi = _s10_family_check(hi, family)
+    # 封存守卫: 日期范围与封存段相交时须study注册
+    _guard_range(lo, hi, study=family)
     con = _connect_ro()  # 只读连接(RELAY=file:...?mode=ro)
     try:
         tl = pd.read_sql(
