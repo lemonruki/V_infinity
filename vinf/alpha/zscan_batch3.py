@@ -1,0 +1,217 @@
+# -*- coding: utf-8 -*-
+r"""zscan_batch3.py — 批次3因子族(资金流/两融/龙虎榜, ZSCAN_BATCH3_DATAPREREG 2026-10-15 v2)。
+
+v2 关键修正(PDR mini-base 抓到重复造轮子): 资金流与两融**复用既有PIT网格**
+(白名单已有 mf_buy/sell_{sm,lg,elg}_amount@close_t 与 margin_rzye_lag/
+margin_rzmre_lag@沪滞后1深滞后2) —— 原始表直读会丢披露滞后修正, 弃用。
+仅龙虎榜事件旗标为净新增: attach_grids(base) 从 top_list 挂 3 个网格
+(bb_flag/bb_net/bb_sell_dom, 20:00/22:00盘后更新→归t收盘, PIT安全)。
+
+因子 19 条: mf_*10 + mt_*5 + bb_*3(与s3的lhb净额类语义去重)。
+符号先验烤进 compute 输出。
+"""
+import sqlite3
+
+import numpy as np
+import pandas as pd
+
+from .registry import Feature
+
+BATCH3_REGISTRY = {}
+
+
+def _feat(name, rationale, sources, lookback, fn, sign_prior):
+    BATCH3_REGISTRY[name] = Feature(name=name, category="zscan_strata",
+                                    rationale=rationale, sources=tuple(sources),
+                                    lookback=lookback, fn=fn,
+                                    sign_prior=sign_prior)
+    return fn
+
+
+# ---------- 龙虎榜网格挂载(唯一新增数据路径) ----------
+
+def _pivot(df, base, col):
+    codes = [str(c) for c in base["codes"]]
+    dates = [str(d) for d in base["dates"]]
+    ci = {c: j for j, c in enumerate(codes)}
+    di = {d: i for i, d in enumerate(dates)}
+    out = np.full((base["T"], base["N"]), np.nan)
+    tc = df["ts_code"].str.split(".").str[0]
+    rr = df["trade_date"].astype(str)
+    m = tc.notna() & rr.isin(di) & tc.isin(ci)
+    ii = rr[m].map(di).to_numpy()
+    jj = tc[m].map(ci).to_numpy()
+    out[ii, jj] = df.loc[m, col].astype(float).to_numpy()
+    return out
+
+
+def attach_grids(base):
+    """top_list → bb_flag/bb_net/bb_sell_dom。幂等。
+    日期取 min/max 自防乱序(PDR实测: trade_cal 无 ORDER BY 可能倒序,
+    倒序下 lo>hi → SQL空集。生产 base 为正序, 此处双保险)。"""
+    if "bb_flag" in base:
+        return
+    ds = sorted(str(d) for d in base["dates"])
+    lo, hi = ds[0], ds[-1]
+    con = sqlite3.connect(r"file:D:/stockdb/tushare_relay.db?mode=ro", uri=True)
+    try:
+        tl = pd.read_sql(
+            "SELECT ts_code, trade_date, net_amount, amount FROM top_list "
+            "WHERE trade_date>=? AND trade_date<=?", con, params=(lo, hi))
+    finally:
+        con.close()
+    # relay列可能以TEXT dtype返回(PDR实测 net_amount/amount 均str) → 强转数值
+    tl["net_amount"] = pd.to_numeric(tl["net_amount"], errors="coerce")
+    tl["amount"] = pd.to_numeric(tl["amount"], errors="coerce")
+    tl["nb"] = tl.net_amount / tl.amount.replace(0, np.nan)
+    tl["f"] = 1.0
+    tl["sd"] = (tl.net_amount < 0).astype(float)
+    # PIT: 龙虎榜 20:00/22:00 盘后公告, t 收盘(15:00)不可知 → 值前移到
+    # 下一交易日行(与既有 lhb_inst_net 网格约定一致, registry.py R1c 注释)
+    for key, col in (("bb_flag", "f"), ("bb_net", "nb"), ("bb_sell_dom", "sd")):
+        g = _pivot(tl, base, col)
+        g[1:] = g[:-1]
+        g[0] = np.nan
+        base[key] = g
+
+
+# ---------- 工具 ----------
+
+def _rs(x, n, minp=None):
+    return pd.DataFrame(x).rolling(n, min_periods=minp or n).sum().to_numpy()
+
+
+def _r(x, n, minp=None):
+    return pd.DataFrame(x).rolling(n, min_periods=minp or n).mean().to_numpy()
+
+
+def _chg(x, n):
+    return x / pd.DataFrame(x).shift(n).to_numpy() - 1.0
+
+
+# ---------- mf_* 资金流 10 条(全部基于既有PIT网格) ----------
+
+_MF = ("mf_buy_sm_amount", "mf_sell_sm_amount", "mf_buy_lg_amount",
+       "mf_sell_lg_amount", "mf_buy_elg_amount", "mf_sell_elg_amount",
+       "amount")
+
+
+def _main_net(v):
+    return (v["mf_buy_lg_amount"] + v["mf_buy_elg_amount"]
+            - v["mf_sell_lg_amount"] - v["mf_sell_elg_amount"])
+
+
+def _retail_net(v):
+    return v["mf_buy_sm_amount"] - v["mf_sell_sm_amount"]
+
+
+def _f(name, rat, src, lb, sign):
+    return lambda fn: _feat(name, rat, src, lb, fn, sign) or fn
+
+
+@_f("mf_main_ratio", "主力净流入占比(大+特大)", _MF, 1, +1)
+def _(v):
+    return _main_net(v) / v["amount"]
+
+
+@_f("mf_jumbo_ratio", "特大单净占比(最锐主力)", _MF, 1, +1)
+def _(v):
+    return (v["mf_buy_elg_amount"] - v["mf_sell_elg_amount"]) / v["amount"]
+
+
+@_f("mf_retail_ratio", "散户净流入反向", _MF, 1, -1)
+def _(v):
+    return -_retail_net(v) / v["amount"]
+
+
+@_f("mf_persist5", "主力5日持续流入", _MF, 5, +1)
+def _(v):
+    return _rs(_main_net(v) / v["amount"], 5, 3)
+
+
+@_f("mf_persist20", "主力20日持续流入", _MF, 20, +1)
+def _(v):
+    return _rs(_main_net(v) / v["amount"], 20, 12)
+
+
+@_f("mf_diverge", "5日价升主力流出背离", ("chfq",) + _MF, 5, -1)
+def _(v):
+    ret5 = v["chfq"] / pd.DataFrame(v["chfq"]).shift(5).to_numpy() - 1.0
+    return -np.sign(ret5) * (_main_net(v) / v["amount"])
+
+
+@_f("mf_inout", "主力净额/主力总换手", _MF, 1, +1)
+def _(v):
+    churn = (np.abs(v["mf_buy_lg_amount"]) + np.abs(v["mf_sell_lg_amount"])
+             + np.abs(v["mf_buy_elg_amount"]) + np.abs(v["mf_sell_elg_amount"]))
+    return _main_net(v) / (churn + 1e-12)
+
+
+@_f("mf_churn_lv", "主力活跃度20日水平", _MF, 20, 0)
+def _(v):
+    churn = (v["mf_buy_lg_amount"] + v["mf_sell_lg_amount"]
+             + v["mf_buy_elg_amount"] + v["mf_sell_elg_amount"])
+    return _r(churn / v["amount"], 20, 12)
+
+
+@_f("mf_squeeze", "散户拥挤5日抬升反转预警", _MF, 5, -1)
+def _(v):
+    r = _retail_net(v) / (v["amount"] + 1e-12)
+    return -(r - pd.DataFrame(r).shift(5).to_numpy())
+
+
+@_f("mf_gap_fill", "隔夜缺口方向×主力回补", ("chfq",) + _MF, 1, +1)
+def _(v):
+    gap = v["chfq"] / pd.DataFrame(v["chfq"]).shift(1).to_numpy() - 1.0
+    return -np.sign(gap) * (_main_net(v) / v["amount"])
+
+
+# ---------- mt_* 两融 5 条(基于PIT滞后网格) ----------
+
+_MT = ("margin_rzye_lag", "margin_rzmre_lag", "amount", "chfq")
+
+
+@_f("mt_fin_chg5", "融资余额5日变化(杠杆情绪)", _MT, 5, 0)
+def _(v):
+    return _chg(v["margin_rzye_lag"], 5)
+
+
+@_f("mt_fin_chg20", "融资余额20日变化(持续加杠杆)", _MT, 20, +1)
+def _(v):
+    return _chg(v["margin_rzye_lag"], 20)
+
+
+@_f("mt_buy_ratio", "融资买入额占比", _MT, 1, 0)
+def _(v):
+    return v["margin_rzmre_lag"] / v["amount"]
+
+
+@_f("mt_fin_liq", "融资余额/流动性(杠杆拥挤)", _MT, 20, -1)
+def _(v):
+    return -(v["margin_rzye_lag"] / _rs(v["amount"], 20, 12))
+
+
+@_f("mt_diverge", "融资升价跌背离(多头陷阱)", _MT, 10, -1)
+def _(v):
+    ret10 = v["chfq"] / pd.DataFrame(v["chfq"]).shift(10).to_numpy() - 1.0
+    return -np.sign(_chg(v["margin_rzye_lag"], 10)) * np.sign(ret10)
+
+
+# ---------- bb_* 龙虎榜 3 条(事件旗标, 新增网格) ----------
+
+_BB = ("bb_flag", "bb_net", "bb_sell_dom")
+
+
+@_f("bb_freq20", "20日上榜次数(妖股化)", _BB, 20, -1)
+def _(v):
+    return -_rs(np.nan_to_num(v["bb_flag"], nan=0.0), 20, 10)
+
+
+@_f("bb_sell_dom", "20日卖方主导上榜占比", _BB, 20, -1)
+def _(v):
+    return -_rs(np.nan_to_num(v["bb_sell_dom"], nan=0.0), 20, 10)
+
+
+@_f("bb_cool5", "近5日上榜净买热度(冷却反转)", _BB, 5, -1)
+def _(v):
+    return -_rs(np.nan_to_num(v["bb_net"], nan=0.0), 5, 3)
