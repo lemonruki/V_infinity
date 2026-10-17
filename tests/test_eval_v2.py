@@ -79,15 +79,23 @@ def test_robust_selector_rules():
 
 def test_robust_mine_rules():
     g = {(i, j): -0.02 for i in range(3) for j in range(3)}
-    g[(1, 1)] = -0.04
+    g[(1, 1)] = -0.025                                                       # 绝对值比相邻格高 25%：不是尖峰
     r = V.robust(g, sign=-1)
-    assert r["best"] == (1, 1) and r["best_value"] == -0.04 and r["robust"] == -0.02 and r["plateau"] == 5
+    assert r["best"] == (1, 1) and r["best_value"] == -0.025 and r["robust"] == -0.02 and r["plateau"] == 5
+    assert not r["spike"]
     assert V.survives_mine(r, r) == "存活"
     bad = dict(g)
     bad[(0, 1)] = 0.01                                                       # 一个相邻格被剔除组反而跑赢
     rb = V.robust(bad, sign=-1)
     assert rb["robust"] == 0.01 and V.survives_mine(r, rb) == "淘汰"
     sp = {(i, j): -0.001 for i in range(3) for j in range(3)}
-    sp[(1, 1)] = -0.05                                                       # 尖峰型：排雷判定里不看这一条，只报告
+    sp[(1, 1)] = -0.05                                                       # 尖峰型（|−0.05| 远超相邻格 |−0.001|）→ 淘汰
     rs = V.robust(sp, sign=-1)
-    assert rs["spike"] and V.survives_mine(rs, rs) == "存活"
+    assert rs["spike"] and V.survives_mine(rs, rs) == "淘汰" and V.survives_mine(r, rs) == "淘汰"
+    near = {(i, j): -0.02 for i in range(3) for j in range(3)}
+    near[(1, 1)] = -0.029                                                    # 高出 45%：不是尖峰
+    rn = V.robust(near, sign=-1)
+    assert not rn["spike"] and V.survives_mine(rn, rn) == "存活"
+    over = dict(near)
+    over[(1, 1)] = -0.031                                                    # 高出 55%：尖峰
+    assert V.robust(over, sign=-1)["spike"]

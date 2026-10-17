@@ -154,9 +154,10 @@ def survives_selector(rob_w2, rob_w3):
 
 
 def survives_mine(rob_w2, rob_w3):
-    """排雷（V2 第 4 节）：在稳健剔除比例下，被剔除组相对股票池的最差相位超额在 W2 与 W3 都 < 0，且平台宽度 ≥ 3/5
-    （审查方的排雷条件里没有尖峰型一条；尖峰型照样报告）。用 robust(grid, sign=−1) 的结果（grid 的值是 mine_phases 的 worst）。"""
-    a, b = _window_ok(rob_w2, -1, False), _window_ok(rob_w3, -1, False)
+    """排雷（V2 第 4 节；审查方 10-18 补：与选股一致，不能是尖峰型）：在稳健剔除比例下，被剔除组相对股票池的最差相位超额
+    在 W2 与 W3 都 < 0，平台宽度 ≥ 3/5，且不是尖峰型（最优格超额的绝对值不比相邻格平均值的绝对值高出 50% 以上）。
+    用 robust(grid, sign=−1) 的结果（grid 的值是 mine_phases 的 worst；按 −值 计算，尖峰型的判定即按绝对值）。"""
+    a, b = _window_ok(rob_w2, -1, True), _window_ok(rob_w3, -1, True)
     if a is None or b is None:
         return "无法评估"
     return "存活" if a and b else "淘汰"
