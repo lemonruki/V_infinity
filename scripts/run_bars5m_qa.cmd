@@ -1,2 +1,2 @@
-@cd /d D:\stockdbinf_factors
-@.venv\Scripts\python.exe scriptsars5m_qa_fix.py
+@cd /d D:\stockdb\vinf_factors
+@.venv\Scripts\python.exe scripts\bars5m_qa_fix.py
