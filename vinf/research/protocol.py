@@ -138,12 +138,55 @@ UNSEAL_REGISTRY = os.path.join(RESEARCH_DIR, "unseal_registry.json")
 UNSEAL_EXEMPT = {"A10_truncation_test", "data_quality_check", "backfill_1619_onetime"}
 
 
+_SHAPE = "_shape"            # 内部标记：文件原来的顶层格式（dict / list / invalid），只在内存里，不写回文件
+_OTHER = "_other_items"      # 内部：列表格式里不是 dict 的元素（不参与任何授权），写回时原样保留
+
+
+def normalize_registry(raw):
+    """注册表的两种顶层格式统一成 {"entries": [条目 dict, ...]}（SO-20261018-01 补充二，审查方 10-18 07:15）：
+    - {"entries": [...], ...}：规范格式，其余顶层键原样保留；
+    - [...]：本机现有的 unseal_registry.json 是顶层列表，按条目列表读入。
+    条目只认 dict；其它元素不授予任何权限（失败即关闭），写回时原样保留。认不出的顶层（数字、字符串、没有 entries 的 dict
+    里 entries 不是列表等）→ 没有任何条目（失败即关闭），并且不会被写回覆盖。"""
+    if isinstance(raw, list):
+        items = raw
+        reg = {_SHAPE: "list"}
+    elif isinstance(raw, dict) and isinstance(raw.get("entries", []), list):
+        items = raw.get("entries", [])
+        reg = {k: v for k, v in raw.items() if k != "entries"}
+        reg[_SHAPE] = "dict"
+    else:
+        return {"entries": [], _SHAPE: "invalid"}
+    reg["entries"] = [e for e in items if isinstance(e, dict)]
+    other = [e for e in items if not isinstance(e, dict)]
+    if other:
+        reg[_OTHER] = other
+    return reg
+
+
+def registry_for_file(reg):
+    """规范化的注册表 → 按原来的顶层格式写回文件的对象（内部标记去掉）；原格式认不出时返回 None（不写回）。"""
+    shape = reg.get(_SHAPE, "dict")
+    entries = list(reg.get("entries", [])) + list(reg.get(_OTHER, []))
+    if shape == "invalid":
+        return None
+    if shape == "list":
+        return entries
+    out = {k: v for k, v in reg.items() if k not in (_SHAPE, _OTHER, "entries")}
+    out["entries"] = entries
+    return out
+
+
 def _load_registry():
+    """读注册表并规范化成 {"entries": [...]}（文件可以是规范的字典格式，也可以是顶层列表）。"""
     try:
         with open(UNSEAL_REGISTRY, encoding="utf-8") as _fh:
-            return json.load(_fh)
-    except (FileNotFoundError, json.JSONDecodeError):
+            raw = json.load(_fh)
+    except FileNotFoundError:
         return {"entries": []}
+    except json.JSONDecodeError:
+        return {"entries": [], _SHAPE: "invalid"}     # 解析不了：没有任何条目，也不会被写回覆盖
+    return normalize_registry(raw)
 
 
 def _detect_caller():
@@ -241,8 +284,11 @@ def _save_registry_entry(reg, modified_entry):
                     and e.get("purpose") == modified_entry.get("purpose")):
                 reg["entries"][i] = modified_entry
                 break
+        out = registry_for_file(reg)                 # 按文件原来的顶层格式写回（列表还是列表）
+        if out is None:
+            return                                   # 原文件格式认不出：不覆盖
         with open(UNSEAL_REGISTRY, "w", encoding="utf-8") as _fh:
-            json.dump(reg, _fh, ensure_ascii=False, indent=1)
+            json.dump(out, _fh, ensure_ascii=False, indent=1)
     except Exception:
         pass  # 保存失败不阻塞执行
 
