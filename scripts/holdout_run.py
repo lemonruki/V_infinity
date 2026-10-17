@@ -8,8 +8,9 @@
 2. 计算代码（组合、特征、因子库、组合引擎）的哈希与 SPEC 里冻结的（代码基准 d039eb3，基准模块 b29929c）一致；3 个候选的配置在预登记网格里；
 3. 输出文件还不存在、台账里还没有 family=combo_holdout_2425 的记录（只检验一次）；
 4. unseal_registry 里有一条 family=combo_holdout_2425、purpose=holdout_2425、status=open、max_uses=2、used=0 的条目；
+   D-SO2-9：review/outbox/HOLDOUT_UNIVERSE_CHECK.json 是通过的 2020–2023 一致性核对报告，且对应当前的 SPEC；
 5. LightGBM 已安装（没装直接报错，不降级）。
-然后一次读入本机库 20200102..20251231（不读 2026），算 3 个候选，各登记 1 次试验，写出 Markdown 与同名 JSON。
+然后一次读入本机库 20200102..20251231（不读 2026；D-SO2-9：先按快照导出端的规则过滤股票），算 3 个候选，各登记 1 次试验，写出 Markdown 与同名 JSON。
 出错：停下，把错误原文交审查方，不重跑。
 """
 import argparse
@@ -24,22 +25,13 @@ DEFAULT_OUT = os.path.join(ROOT, "review", "outbox", "COMBO_HOLDOUT_RESULTS.md")
 
 
 def load_local(family):
-    """本机库：与 research_run.load_real 相同的读法，只是终点换成 20251231（一次读取，两道守卫各用一次条目）。"""
-    from research_engine import load_base
-    from research_run import add_pit_grids
+    """本机库，一次读取 20200102..20251231（D-SO2-9：先按快照导出端的规则过滤股票，再算 PIT 扩展网格与特征）。"""
     from vinf.alpha import holdout as HO
-    from vinf.bt.engine2 import augment_base
-    from vinf.data.core import connect_ro
-    con = connect_ro()
-    try:
-        base = augment_base(load_base(con, start=HO.DATA_FROM, end=HO.HOLDOUT_TO, family=family), con)
-        add_pit_grids(base, con, family)
-    finally:
-        con.close()
-    return base
+    from vinf.alpha import holdout_data as HD
+    return HD.load_local(family, HO.HOLDOUT_TO, start=HO.DATA_FROM)
 
 
-def main(argv=None, loader=None, registry=None, spec_path=None, spec_sha=None):
+def main(argv=None, loader=None, registry=None, spec_path=None, spec_sha=None, check_path=None):
     ap = argparse.ArgumentParser(description="封存段一次性检验（只在本机运行）")
     ap.add_argument("--data", required=True, help="只接受 local（本机库）")
     ap.add_argument("--trials", default=None, help="试验台账（默认本机正式登记表）")
@@ -66,6 +58,7 @@ def main(argv=None, loader=None, registry=None, spec_path=None, spec_sha=None):
         from vinf.research.protocol import _load_registry
         registry = _load_registry()
     HO.check_registry(registry)
+    HO.check_universe_report(check_path or HO.UNIVERSE_CHECK, spec_sha)               # D-SO2-9
     import lightgbm  # noqa: F401                                                    # 5
     base = (loader or load_local)(HO.FAMILY)
     print(f"[holdout] T={base['T']} N={base['N']} {base['dates'][0]}..{base['dates'][-1]}", flush=True)

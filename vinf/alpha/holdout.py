@@ -42,6 +42,12 @@ CODE_BASIS = "d039eb3"
 CANDIDATES = ("enet_0.0001|h20|none|H20K10", "lgbm_shallow|hmulti|none|H10K10", "hier_ridge_0.1|hmulti|none|H10K10")
 ADDED_FILES = ("vinf/alpha/benchmark.py",)     # d039eb3 之后新增、参与判定的代码（基准）
 ADDED_BASIS = "b29929c"
+# D-SO2-9：本机数据路径（股票范围与快照一致、逐个特征转排名）。这些文件的哈希写在 SPEC 的 code_dso29，以 DSO29_BASIS 为准
+DSO29_FILES = ("vinf/alpha/holdout_data.py", "vinf/data/snapshot_export.py", "vinf/data/pit_grids.py",
+               "scripts/research_engine.py", "scripts/research_run.py")
+DSO29_BASIS = "__DSO29_BASIS__"
+UNIVERSE_CHECK = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                              "review", "outbox", "HOLDOUT_UNIVERSE_CHECK.json")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SPEC_PATH = os.path.join(ROOT, "docs", "HOLDOUT_SPEC.json")
 SPEC_SHA256 = "bc1303b46dd9d24cbb1d4775488a3ac1187a0f7044039f957750d979bfb36977"
@@ -124,7 +130,9 @@ def build_spec(w3_js, lib_w3_js, combo_js, root=ROOT, files=None):
             "candidates": cands, "features": feats,
             "code": {p: blob_sha(os.path.join(root, p)) for p in files},
             "code_added_basis": ADDED_BASIS,
-            "code_added": {p: blob_sha(os.path.join(root, p)) for p in ADDED_FILES}}
+            "code_added": {p: blob_sha(os.path.join(root, p)) for p in ADDED_FILES},
+            "code_dso29_basis": DSO29_BASIS,
+            "code_dso29": {p: blob_sha(os.path.join(root, p)) for p in DSO29_FILES}}
 
 
 def load_spec(path=SPEC_PATH, expect_sha=None):
@@ -137,18 +145,36 @@ def load_spec(path=SPEC_PATH, expect_sha=None):
 
 
 def verify_code(spec, root=ROOT):
-    for key, basis in (("code", spec["code_basis"]), ("code_added", spec.get("code_added_basis"))):
+    for key, basis in (("code", spec["code_basis"]), ("code_added", spec.get("code_added_basis")),
+                       ("code_dso29", spec.get("code_dso29_basis"))):
         bad = [p for p, h in spec.get(key, {}).items()
                if not os.path.exists(os.path.join(root, p)) or blob_sha(os.path.join(root, p)) != h]
         if bad:
             raise RuntimeError(f"计算代码与冻结的 {basis} 不一致：{bad}；停下，不读数据")
     if set(spec.get("code_added", {})) != set(ADDED_FILES):
         raise RuntimeError("SPEC 里没有冻结基准模块的哈希：停下，不读数据")
+    if set(spec.get("code_dso29", {})) != set(DSO29_FILES):
+        raise RuntimeError("SPEC 里没有冻结 D-SO2-9 数据路径的哈希：停下，不读数据")
     for c in spec["candidates"]:
         g = next((x for x in C.grid() if x.cid == c["cid"]), None)
         if g is None or g.as_dict() != c:
             raise RuntimeError(f"候选 {c['cid']} 的配置与预登记网格不一致：停下")
     return True
+
+
+def check_universe_report(path=UNIVERSE_CHECK, spec_sha=None):
+    """D-SO2-9：封存段检验之前，必须已有本机 2020–2023 一致性核对（scripts/holdout_verify_universe.py）的通过报告，
+    且报告对应的就是这份 SPEC。没有、没通过或对不上就停下，不读数据。"""
+    want = SPEC_SHA256 if spec_sha is None else spec_sha
+    if not os.path.exists(path):
+        raise RuntimeError(f"没有 2020–2023 一致性核对报告 {path}：先在本机运行 scripts/holdout_verify_universe.py；没有读数据")
+    with open(path, encoding="utf-8") as fh:
+        rep = json.load(fh)
+    if rep.get("ok") is not True:
+        raise RuntimeError("2020–2023 一致性核对没有通过：停下，没有读数据")
+    if rep.get("spec_sha256") != want:
+        raise RuntimeError(f"一致性核对报告对应的 SPEC {rep.get('spec_sha256')} 不是当前的 {want}：重新核对；没有读数据")
+    return rep
 
 
 def check_registry(reg, family=FAMILY):
@@ -249,15 +275,17 @@ def _quarter(x):
 def run(base, spec, *, trials_path=None, register=True):
     """在已读入的 base（20200102..20251231）上算 3 个候选；每个候选登记 1 次试验（family = combo_holdout_2425）。"""
     from . import trials
+    from . import holdout_data as HD
+    meta = HD.strip_meta(base)
     d = check_dates(base)
-    feats, cats = build_features(base, spec)
     out = {"family": FAMILY, "window": [HOLDOUT_FROM, HOLDOUT_TO], "data": [d[0], d[-1]], "T": int(base["T"]),
-           "N": int(base["N"]), "code_basis": spec["code_basis"], "nw_lags": NW_LAGS, "candidates": {},
+           "N": int(base["N"]), "N_before_universe": meta.get("_n_before_universe"),
+           "code_basis": spec["code_basis"], "nw_lags": NW_LAGS, "candidates": {},
            "cost_model": C.cost_model(), "n_features": len(spec["features"])}
     with patch_window():
         U = C.E.default_universe(base)
-        X, _ = C.build_tensor(feats, U)
-        feats.clear()
+        X, cats = HD.stream_tensor(base, spec, U)          # D-SO2-9：逐个特征转排名（与 build_tensor 逐元素相同）
+        out["peak_gb_after_features"] = HD.peak_gb()
         Y = C.targets(base, U)
         fwd = {h: C.E.forward_returns(base, h, seal_to=C.LAST_TEST) for h in (1, 5, 10, 20)}
         s0, s1 = B.window_idx(base["dates"], C.FIRST_TEST, C.LAST_TEST)
@@ -293,6 +321,7 @@ def run(base, spec, *, trials_path=None, register=True):
                                  "benchmark_ann": ex["benchmark"]["ann_return"], "ann_excess": ex["ann_excess"],
                                  "nw_t": ex["nw_t"], "verdict": ex["verdict"]},
                                 note="D-SO2-7 封存段一次性检验", n_configs=1, _fallback_path=trials_path)
+    out["peak_gb"] = HD.peak_gb()
     return out
 
 
@@ -313,6 +342,9 @@ def to_markdown(out):
          f"计算代码与 {out['code_basis']} 的哈希一致（基准模块与 " + ADDED_BASIS + " 一致；运行前已核对）。",
          f"- 数据 {out['data'][0]}..{out['data'][1]}（T={out['T']}，N={out['N']}）；封存段 {out['window'][0]}..{out['window'][1]}；"
          "不读 2026 年。训练：季度滚动、扩展窗口从 20200102 起，purge + embargo 与第五阶段相同。",
+         f"- 股票范围（D-SO2-9）：本机读入 {out.get('N_before_universe')} 只，按快照导出端的规则（主板、窗口内有过成交、含已退市）"
+         f"保留 {out['N']} 只；2020–2023 一致性核对已通过（运行前核对）。峰值内存 {_f(out.get('peak_gb'))} GB"
+         f"（特征全部转成排名后 {_f(out.get('peak_gb_after_features'))} GB）。",
          "- 基准（D-SO2-8）：同一股票池（红线 7）的主板等权组合，开盘到开盘的后复权收益，股票池按入场前一交易日判定，"
          f"持有期内退市记 −1，不扣费。超额 NW t 滞后 {out['nw_lags']} 天。",
          "- 每个候选登记 1 次试验。判定只用“存活 / 淘汰 / 无法评估”；结论由审查方裁定。", "",

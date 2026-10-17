@@ -51,6 +51,13 @@ def _registry(**kw):
     return {"entries": [e]}
 
 
+def _check(tmp_path, sha, ok=True):
+    """D-SO2-9：2020–2023 一致性核对报告（合成）。"""
+    p = tmp_path / "check.json"
+    p.write_text(json.dumps({"ok": ok, "spec_sha256": sha}), encoding="utf-8")
+    return str(p)
+
+
 def _no_load(family):
     raise AssertionError("前置核对没通过时不应读数据")
 
@@ -195,7 +202,7 @@ def test_full_run_on_synthetic(tmp_path, base):
     out = tmp_path / "outbox" / "COMBO_HOLDOUT_RESULTS.md"
     tp = tmp_path / "t.jsonl"
     rc = holdout_run.main(["--data", "local", "--trials", str(tp), "--out", str(out)], loader=loader, registry=reg,
-                          spec_path=sp, spec_sha=sha)
+                          spec_path=sp, spec_sha=sha, check_path=_check(tmp_path, sha))
     assert rc == 0 and calls == [HO.FAMILY] and reg == reg_before            # 只读一次；核对时不改注册表
     recs = [json.loads(x) for x in tp.read_text(encoding="utf-8").splitlines()]
     assert len(recs) == 3 and [r["factor"] for r in recs] == list(HO.CANDIDATES)
