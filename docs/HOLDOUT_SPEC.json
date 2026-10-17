@@ -775,5 +775,13 @@
  "code_added_basis": "b29929c",
  "code_added": {
   "vinf/alpha/benchmark.py": "ea9a469673a906317b46971955192809f90d74b8"
+ },
+ "code_dso29_basis": "62ccaee",
+ "code_dso29": {
+  "vinf/alpha/holdout_data.py": "49f2be7ca51524a2ec772bb690a5f939404fc344",
+  "vinf/data/snapshot_export.py": "de4fbbe60aee1accfb0d76f40d8991458563e1e2",
+  "vinf/data/pit_grids.py": "712b44cca4e7d6063a2eef1fd2970c70634eb5b7",
+  "scripts/research_engine.py": "64e789f12ff8851a08277c5d6016d854ed7dd082",
+  "scripts/research_run.py": "90b84535af252f013f56c8904557dfa8d6e4068a"
  }
 }

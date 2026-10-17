@@ -45,12 +45,12 @@ ADDED_BASIS = "b29929c"
 # D-SO2-9：本机数据路径（股票范围与快照一致、逐个特征转排名）。这些文件的哈希写在 SPEC 的 code_dso29，以 DSO29_BASIS 为准
 DSO29_FILES = ("vinf/alpha/holdout_data.py", "vinf/data/snapshot_export.py", "vinf/data/pit_grids.py",
                "scripts/research_engine.py", "scripts/research_run.py")
-DSO29_BASIS = "__DSO29_BASIS__"
+DSO29_BASIS = "62ccaee"
 UNIVERSE_CHECK = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                               "review", "outbox", "HOLDOUT_UNIVERSE_CHECK.json")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SPEC_PATH = os.path.join(ROOT, "docs", "HOLDOUT_SPEC.json")
-SPEC_SHA256 = "bc1303b46dd9d24cbb1d4775488a3ac1187a0f7044039f957750d979bfb36977"
+SPEC_SHA256 = "6d8bf9671e9907b75cf9c6cea941489d99835d427f2f057b474466f73dfdecbf"
 
 
 # ---------------- 冻结与核对 ----------------

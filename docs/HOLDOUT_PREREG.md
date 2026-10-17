@@ -68,3 +68,33 @@
 - 只在本机由 Zcode 运行：`python scripts/holdout_run.py --data local`；结果写到 `review/outbox/COMBO_HOLDOUT_RESULTS.md`
   （另有同名 .json）。云端只用合成数据测试过脚本（`tests/test_holdout.py`），没有读过任何 2024 年以后的数据。
 - 只报原始统计量；结论由审查方裁定。
+
+## D-SO2-9 修订（审查方 2026-10-13 23:25；SO-20261018-01 第〇条）
+> 本节是追加的修订，上面第 1–8 节的条文一字未改。**候选、判定条件、基准口径都不变。**
+
+- **修改原因**：Zcode 在本机第一次运行 `holdout_run.py` 时，读入 T = 1455、N = 5558，在构建特征 a101_088 时内存耗尽
+  （`_ArrayMemoryError`），没有产生任何统计量，台账没有写入，输出文件没有生成。原因有两个：
+  1. **股票范围与设计期不一致**：本机 `research_engine.load_base` 读入全部非北交所股票（含创业板、科创板）；设计期快照 v2
+     只含 3,295 只“窗口内有过成交的主板股票（含已退市）”。截面算子（rank 等）的结果依赖股票范围，所以不过滤时算出的特征
+     与设计期的口径不同；
+  2. **内存**：99 个原始特征（float64，T × 5558）先全部存下来，再统一转成排名张量。
+- **修改内容**：
+  1. 本机加载路径（`vinf/alpha/holdout_data.py`）：`load_base` + `augment_base` 之后，用快照导出端的同一个函数
+     `snapshot_export.universe_mask`（主板、窗口内有过成交、含已退市，point-in-time 的股票列表本来就含已退市股票）过滤股票，
+     再计算 PIT 扩展网格和特征——与快照的构造顺序相同。窗口 = 本次读入的 [20200102, 20251231]。
+  2. 特征逐个计算 → 乘方向 → 截面排名 → 写进预分配的 float32 张量 → 立即释放原始数组。结果与
+     `combo.build_tensor` 逐元素相同（`build_tensor` 存的本来就是 float32 的排名）。**不把原始特征先转成 float32**：
+     那样会把 float64 下不同的值并成并列、改变排名，即改变冻结的计算。峰值内存在运行报告里给出。
+  3. 一致性核对（`scripts/holdout_verify_universe.py`，Zcode 在本机运行）：只读 20200102..20231229（不经过封存段守卫，
+     不读 2024 年以后的任何数据，不登记试验），用修复后的路径算出 99 个特征，与快照 v2 上算出的逐元素比对：交易日、
+     股票列表、股票池必须完全相同，特征的缺失位置必须相同、其余元素差异 < 1e-9；否则停下。核对报告写到
+     `review/outbox/HOLDOUT_UNIVERSE_CHECK.json`，封存段检验运行前要求这份报告通过、且对应当前的 SPEC，否则不读数据。
+  4. SPEC 新增 `code_dso29`：上述数据路径涉及的 5 个文件（`vinf/alpha/holdout_data.py`、`vinf/data/snapshot_export.py`、
+     `vinf/data/pit_grids.py`、`scripts/research_engine.py`、`scripts/research_run.py`）的 git blob 哈希，以提交 62ccaee 为准；
+     运行前逐个核对。SPEC 原有的内容（候选、99 个特征、`code`、`code_added`）一个字节都没变。
+- **SPEC 的 sha256 改为** `6d8bf9671e9907b75cf9c6cea941489d99835d427f2f057b474466f73dfdecbf`（原值 `bc1303b46dd9d24cbb1d4775488a3ac1187a0f7044039f957750d979bfb36977`
+  作废），写死在 `vinf/alpha/holdout.py` 的 `SPEC_SHA256`。
+- **注册表**：第一次运行经过了两道守卫，原条目大概率已是 used = 2；脚本要求“恰好一条 open、max_uses = 2、used = 0”的条目，
+  所以重跑前需要用户把原条目关闭（status = closed）并另签一条新条目（同样 max_uses = 2）。第一次运行读入了数据但没有产生
+  任何统计量，2024–2025 年对三个候选仍是干净的样本外。
+- **运行顺序**：先运行一致性核对，通过后再运行封存段检验；核对不通过就停下，把报告交审查方。
