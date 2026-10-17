@@ -7,11 +7,12 @@ margin_rzmre_lag@沪滞后1深滞后2) —— 原始表直读会丢披露滞后�
 仅龙虎榜事件旗标为净新增: attach_grids(base) 从 top_list 挂 3 个网格
 (bb_flag/bb_net/bb_sell_dom, 20:00/22:00盘后更新→归t收盘, PIT安全)。
 
+REVIEW_126 红线9修复: attach_grids 改为只通过 vinf.data.core.connect_ro
+守卫接口读取, 不再直接 sqlite3.connect。调用方必须显式传 family。
+
 因子 19 条: mf_*10 + mt_*5 + bb_*3(与s3的lhb净额类语义去重)。
 符号先验烤进 compute 输出。
 """
-import sqlite3
-
 import numpy as np
 import pandas as pd
 
@@ -45,15 +46,18 @@ def _pivot(df, base, col):
     return out
 
 
-def attach_grids(base):
+def attach_grids(base, family="zscan_v1"):
     """top_list → bb_flag/bb_net/bb_sell_dom。幂等。
+    REVIEW_126 红线9修复: 通过 vinf.data.core.connect_ro 守卫接口读取,
+    调用方必须显式传 family(默认 zscan_v1, 调用时按需覆盖)。
     日期取 min/max 自防乱序(PDR实测: trade_cal 无 ORDER BY 可能倒序,
     倒序下 lo>hi → SQL空集。生产 base 为正序, 此处双保险)。"""
     if "bb_flag" in base:
         return
+    from ..data.core import connect_ro as _connect_ro
     ds = sorted(str(d) for d in base["dates"])
     lo, hi = ds[0], ds[-1]
-    con = sqlite3.connect(r"file:D:/stockdb/tushare_relay.db?mode=ro", uri=True)
+    con = _connect_ro()  # 守卫接口, 只读
     try:
         tl = pd.read_sql(
             "SELECT ts_code, trade_date, net_amount, amount FROM top_list "
