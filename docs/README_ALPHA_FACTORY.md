@@ -6,7 +6,7 @@
 | 路径 | 作用 |
 | --- | --- |
 | `vinf/alpha/__init__.py` | 包说明 |
-| `vinf/alpha/registry.py` | W1 特征登记：元数据 + 计算函数；重名报错；导出登记表 |
+| `vinf/alpha/registry.py` | W1 特征登记：元数据 + 计算函数；重名报错；输入白名单（C0b，见下）；导出登记表 |
 | `vinf/alpha/features_basic.py` | 首批 17 个量价特征（只依赖 load_base + augment_base 的网格） |
 | `vinf/alpha/truncation.py` | W1 截断一致性测试（防未来函数的硬门槛） |
 | `vinf/alpha/evaluate.py` | W2 统一检验：远期收益、Rank IC、Newey-West t、衰减、十分组、换手、扣成本、相关矩阵、淘汰规则 |
@@ -15,14 +15,16 @@
 | `vinf/alpha/monitor.py` | W5 衰减监控 |
 | `vinf/alpha/trials.py` | 试验登记（family 必填）和每周预算检查 |
 | `scripts/alpha_factory_run.py` | 真实数据入口：`--mode integrity` / `--mode evaluate` |
-| `tests/test_alpha_factory.py`、`tests/alpha_synth.py` | 22 个单元测试和合成数据生成器 |
-| `FEATURE_REGISTRY.md` | 首批特征登记表（自动生成） |
+| `tests/test_alpha_factory.py`、`tests/alpha_synth.py` | 单元测试（交付时 22 个，仓库现为 26 个）和带真信号的合成数据入口 |
+| `tests/synth_base.py`、`tests/test_synth_base.py` | C2 合成 base：键、单位、旗标口径与真实 load_base + augment_base 一致，含停牌、涨跌停、ST、退市、新股、S 前缀、除权；`alpha_synth.make_base` 底层用它 |
+| `FEATURE_REGISTRY.md` | 特征登记表，由 `python scripts/export_registry.py` 自动生成（C1）；CI 用 `--check` 核对没有过期 |
+| `.github/workflows/tests.yml` | CI（C1）：Python 3.12，跑 `pytest -q` 和 `pytest -q -W error`，并检查登记表未过期、跑完工作区干净 |
 
 **交付里没有 `vinf/__init__.py`**，接入时沿用仓库现有的那个，不要覆盖。
 
 ## 二、接入步骤（Zcode）
 1. 把 `vinf/alpha/`、`scripts/alpha_factory_run.py`、两个测试文件复制进仓库 `D:\stockdb\vinf_factors` 的对应位置。
-2. 在本机 venv 里跑 `pytest tests/test_alpha_factory.py -q`，要求 22/22 通过，贴出原文。
+2. 在本机 venv 里跑 `pytest tests/test_alpha_factory.py -q`，要求全部通过（仓库现为 26 个），贴出原文。
    - 本机是 Python 3.14 和 pandas 3.x。如果有兼容问题，**只改框架代码，不改测试的判定标准**，改动附 DIFF。
 3. 真实数据完整性检查（**现在就可以跑**，不计算收益）：
    `python scripts/alpha_factory_run.py --mode integrity`
@@ -78,4 +80,5 @@
 
 **留给 Zcode 在真实数据上确认的事项**：
 - `delist`、`st_kind`、`s_prefix`、`board` 这几个网格是不是 point-in-time 的。截断一致性测试只能保证特征函数本身不用未来数据，**保证不了这些输入网格**。
+- 输入白名单（C0b）：特征只能读 `registry.ALLOWED_INPUTS` 里的 point-in-time (T, N) 网格，并且只能读自己在 `sources` 里声明过的键。`dl_map`（未来退市日）、`dividends`（未来除权事件）等键不随截断变化，截断测试查不出读它们的特征，所以在 `register` 和 `Feature.compute` 两处都直接拒绝，理由列在 `registry.FORBIDDEN_INPUTS`。新增网格进白名单前，先在 `docs/SCHEMA.md` 写清口径并确认它是 PIT 的。
 - `register_experiment` 写入记录的格式，是否和 `trials.week_usage` 解析的格式一致（`ts` 字段是 `YYYY-MM-DD HH:MM:SS`，`params` 里要有 `family` 和 `n_configs`）。

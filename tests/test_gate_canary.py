@@ -59,7 +59,8 @@ def test_canary2_cheating_factor_blocked(tmp_path):
     # 报告文件带 BLOCKED 标记（不出数值结果）
     blocked = [f for f in os.listdir(gate.GATE_DIR) if "BLOCKED" in f]
     assert blocked
-    j = json.load(open(os.path.join(gate.GATE_DIR, blocked[0]), encoding="utf-8"))
+    with open(os.path.join(gate.GATE_DIR, blocked[0]), encoding="utf-8") as _fh:
+        j = json.load(_fh)
     assert "l1" not in j                        # 无任何门结果
 
 
@@ -94,7 +95,8 @@ def test_canary4_trial_counting(tmp_path):
     assert rep2["trial_seq"] == rep1["trial_seq"] + 1   # 当次 study 计数递增
     # 累计口径 = 台账全量（含 1B/HEXT 登记；A8 合并后如有散落再补差值）
     import vinf.research.protocol as P
-    total = sum(1 for ln in open(P.EXPERIMENTS_P, encoding="utf-8") if ln.strip())
+    with open(P.EXPERIMENTS_P, encoding="utf-8") as _fh:
+        total = sum(1 for ln in _fh if ln.strip())
     assert after == total
 
 
@@ -112,7 +114,8 @@ def test_canary5_one_command_report(tmp_path):
     assert rep["status"] == "OK_L1" and rep["segment"] == "design"
     assert rep["range"] == ["20200101", "20231231"]          # 数据段标注
     assert os.path.isfile(rep["_report"])
-    j = json.load(open(rep["_report"], encoding="utf-8"))
+    with open(rep["_report"], encoding="utf-8") as _fh:
+        j = json.load(_fh)
     assert j["l1"]["ic_mean"] > 0.05                          # 信号被识别
     # 纯噪声对照
     rep0 = run_gate(FactorSpec(name="noise", builder=None),

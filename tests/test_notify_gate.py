@@ -69,9 +69,10 @@ class TestGateWhitelist:
 
     def test_single_whitelist_source(self):
         """白名单只有一份：_send_email 里不再有第二份漂移清单。"""
-        src = open(os.path.join(os.path.dirname(os.path.dirname(
+        with open(os.path.join(os.path.dirname(os.path.dirname(
             os.path.abspath(__file__))), "vinf", "ops", "notify.py"),
-            encoding="utf-8").read()
+            encoding="utf-8") as _fh:
+            src = _fh.read()
         assert "_wl" not in src, "_send_email 内仍有第二份白名单 _wl"
         for s in N._EMAIL_SENDERS:
             assert isinstance(s, str)
@@ -91,7 +92,8 @@ class TestDisclaimer:
 
     def test_no_stale_hardcoded_lines(self):
         """早报/晚报不再写死"周日上线"。"""
-        src = open(os.path.join(os.path.dirname(os.path.dirname(
+        with open(os.path.join(os.path.dirname(os.path.dirname(
             os.path.abspath(__file__))), "vinf", "ops", "notify.py"),
-            encoding="utf-8").read()
+            encoding="utf-8") as _fh:
+            src = _fh.read()
         assert "模拟账户周日上线" not in src

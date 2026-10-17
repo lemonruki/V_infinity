@@ -8,6 +8,7 @@ import os
 import sqlite3
 import sys
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -153,14 +154,16 @@ def test_full_run_csv_and_selfchecks_ok(monkeypatch, tmp_path):
     assert by["spot_check_pending"]["ok"] and len(by["spot_check_pending"]["codes"]) == 5
     csvs = list(outdir.glob("auction_full_20261008_0926.csv"))
     assert len(csvs) == 1 and not list(outdir.glob("*.tmp"))    # 临时文件已改名
-    rows = list(csvmod.reader(open(csvs[0], encoding="utf-8")))
+    with open(csvs[0], encoding="utf-8") as _fh:
+        rows = list(csvmod.reader(_fh))
     assert rows[0][:5] == ["code", "name", "prev_close", "auction_px", "auction_vol"]
     assert len(rows) == 4601
     r1 = dict(zip(rows[0], rows[1]))
     assert float(r1["prev_close"]) == 9.9 and float(r1["auction_px"]) == 10.0
     assert int(r1["auction_vol"]) == 12300
     assert r1["limit_src"].startswith("est:")            # 当日 stk_limit 无行 → 推算并标明
-    rc = json.load(open(outdir / "auction_full_20261008_recheck.json", encoding="utf-8"))
+    with open(outdir / "auction_full_20261008_recheck.json", encoding="utf-8") as _fh:
+        rc = json.load(_fh)
     assert rc["status"] == "pending" and len(rc["samples"]) == 5
     assert all(s["auction_px"] > 0 for s in rc["samples"])   # 抽样自有竞价成交的股票
     assert len(requested) == 4600
@@ -193,8 +196,9 @@ def test_suspended_excluded_from_zero_rate(monkeypatch, tmp_path):
     outdir, _ = _setup(monkeypatch, tmp_path, uni, q, _at(9, 26))
     by = {s["name"]: s for s in job_auction_full({})["steps"]}
     assert by["zero_px_rate"]["ok"] and by["zero_px_rate"]["n_suspended"] == 460
-    rows = list(csvmod.reader(open(outdir / "auction_full_20261008_0926.csv",
-                                   encoding="utf-8")))
+    with open(outdir / "auction_full_20261008_0926.csv",
+                                   encoding="utf-8") as _fh:
+        rows = list(csvmod.reader(_fh))
     susp = [r for r in rows[1:] if r[15] == "1"]
     assert len(susp) == 460 and all(r[3] == "0.0" for r in susp)
 
@@ -207,8 +211,9 @@ def test_limit_from_stk_limit_and_at_limit_flags(monkeypatch, tmp_path):
     stk = {"000001": (22.0, 18.0), "300001": (13.0, 9.0)}
     outdir, _ = _setup(monkeypatch, tmp_path, uni, q, _at(9, 26), stk_limit=stk)
     job_auction_full({})
-    rows = {r[0]: r for r in csvmod.reader(
-        open(outdir / "auction_full_20261008_0926.csv", encoding="utf-8")) if r[0] != "code"}
+    with open(outdir / "auction_full_20261008_0926.csv", encoding="utf-8") as _fh:
+        rows = {r[0]: r for r in csvmod.reader(
+            _fh) if r[0] != "code"}
     assert rows["600000"][11] == "0"                        # at_limit_down idx11
     assert rows["600000"][10] == "1" and rows["600000"][14] == "est:10%"
     assert rows["000001"][11] == "1" and rows["000001"][14] == "stk_limit:relay"
@@ -223,8 +228,9 @@ def test_holdings_marked_in_csv(monkeypatch, tmp_path):
     monkeypatch.setattr(jobs, "_auction_universe",
                         lambda: (["600000"], {"600000"}))
     job_auction_full({})
-    rows = list(csvmod.reader(open(outdir / "auction_full_20261008_0926.csv",
-                                   encoding="utf-8")))
+    with open(outdir / "auction_full_20261008_0926.csv",
+                                   encoding="utf-8") as _fh:
+        rows = list(csvmod.reader(_fh))
     assert rows[1][16] == "1"                               # is_holding 列
 
 
@@ -262,14 +268,16 @@ def test_spot_check_recheck_ok_and_fail(monkeypatch, tmp_path):
     outdir, _ = _setup(monkeypatch, tmp_path, uni, {}, _at(9, 26))
     job_auction_full({})
     rc_path = outdir / "auction_full_20261008_recheck.json"
-    sampled = [s["code"] for s in json.load(open(rc_path, encoding="utf-8"))["samples"]]
+    with open(rc_path, encoding="utf-8") as _fh:
+        sampled = [s["code"] for s in json.load(_fh)["samples"]]
     assert len(sampled) == 5
 
     # 09:32 重跑：开盘价与撮合价一致 → done
     _setup(monkeypatch, tmp_path, uni, {}, _at(9, 32))
     res = job_auction_full({})
     assert res["steps"][0]["name"] == "spot_check" and res["steps"][0]["ok"]
-    rc = json.load(open(rc_path, encoding="utf-8"))
+    with open(rc_path, encoding="utf-8") as _fh:
+        rc = json.load(_fh)
     assert rc["status"] == "done" and all(r["match"] for r in rc["result"])
 
     # 重造 pending，开盘价不一致 → failed
@@ -279,7 +287,7 @@ def test_spot_check_recheck_ok_and_fail(monkeypatch, tmp_path):
     _setup(monkeypatch, tmp_path, uni, bad, _at(9, 33))
     res = job_auction_full({})
     assert res["steps"][0]["ok"] is False
-    assert json.load(open(rc_path, encoding="utf-8"))["status"] == "failed"
+    assert json.loads(Path(rc_path).read_text(encoding="utf-8"))["status"] == "failed"
 
 
 def test_recheck_not_before_0931(monkeypatch, tmp_path):
@@ -289,8 +297,9 @@ def test_recheck_not_before_0931(monkeypatch, tmp_path):
     _setup(monkeypatch, tmp_path, uni, {}, _at(9, 29, 45))   # 窗口外但 <09:31
     res = job_auction_full({})
     assert res["steps"][0]["name"] == "window"               # 仍按窗口跳过
-    rc = json.load(open(outdir / "auction_full_20261008_recheck.json",
-                        encoding="utf-8"))
+    with open(outdir / "auction_full_20261008_recheck.json",
+                        encoding="utf-8") as _fh:
+        rc = json.load(_fh)
     assert rc["status"] == "pending"                         # 补核未提前触发
 
 

@@ -83,12 +83,13 @@ def _mirror_plan_to_dryrun(account, decision_date, real_root=None, dryrun_root=N
                 f"dryrun 被污染（REVIEW_094 一.2），拒绝镜像，需人工隔离")
         return plan
     raw = None
-    for ln in open(real.plan_file, encoding="utf-8"):
-        try:
-            if json.loads(ln.strip()).get("date") == decision_date:
-                raw = ln if ln.endswith("\n") else ln + "\n"
-        except json.JSONDecodeError:
-            continue
+    with open(real.plan_file, encoding="utf-8") as _fh:
+        for ln in _fh:
+            try:
+                if json.loads(ln.strip()).get("date") == decision_date:
+                    raw = ln if ln.endswith("\n") else ln + "\n"
+            except json.JSONDecodeError:
+                continue
     if raw is None:
         return None
     prev = dry._last_hash(dry.plan_file)
@@ -252,11 +253,12 @@ def _am_exec_line_exists(ledger, date8):
     if not os.path.isfile(ledger.fill_file):
         return False
     last = None
-    for ln in open(ledger.fill_file, encoding="utf-8"):
-        try:
-            last = _j.loads(ln)
-        except Exception:
-            continue
+    with open(ledger.fill_file, encoding="utf-8") as _fh:
+        for ln in _fh:
+            try:
+                last = _j.loads(ln)
+            except Exception:
+                continue
     if not last or last.get("date") != str(date8):
         return False
     st = last.get("state") or {}
@@ -276,11 +278,12 @@ def _day_already_marked(ledger, date8, mode):
     if not os.path.isfile(ledger.fill_file):
         return False
     last = None
-    for ln in open(ledger.fill_file, encoding="utf-8"):
-        try:
-            last = _j.loads(ln)
-        except Exception:
-            continue
+    with open(ledger.fill_file, encoding="utf-8") as _fh:
+        for ln in _fh:
+            try:
+                last = _j.loads(ln)
+            except Exception:
+                continue
     if not last or last.get("date") != str(date8):
         return False
     st = last.get("state") or {}
@@ -379,13 +382,14 @@ def _first_plan_date(ledger):
     """账本首份计划的决策日（相位锚）。无计划返回 None。"""
     first = None
     if ledger.plan_file and os.path.isfile(ledger.plan_file):
-        for ln in open(ledger.plan_file, encoding="utf-8"):
-            try:
-                d = json.loads(ln.strip()).get("date")
-                if d and (first is None or d < first):
-                    first = d
-            except json.JSONDecodeError:
-                continue
+        with open(ledger.plan_file, encoding="utf-8") as _fh:
+            for ln in _fh:
+                try:
+                    d = json.loads(ln.strip()).get("date")
+                    if d and (first is None or d < first):
+                        first = d
+                except json.JSONDecodeError:
+                    continue
     return first
 
 
@@ -433,15 +437,16 @@ def fill_from_auction(account_name, decision_date, auction_csv, root=None):
     if not os.path.isfile(auction_csv):
         return None, {"error": "no_auction_csv", "path": auction_csv}
     quotes = {}
-    for row in csv.DictReader(open(auction_csv, encoding="utf-8")):
-        quotes[row["code"]] = {
-            "auction_px": float(row["auction_px"] or 0),
-            "auction_vol": int(row["auction_vol"] or 0),
-            "suspended": row.get("suspended") == "1",
-            "at_limit_up": row.get("at_limit_up") == "1",
-            "at_limit_down": row.get("at_limit_down") == "1",
-            "limit_up": float(row.get("limit_up") or 0),
-        }
+    with open(auction_csv, encoding="utf-8") as _fh:
+        for row in csv.DictReader(_fh):
+            quotes[row["code"]] = {
+                "auction_px": float(row["auction_px"] or 0),
+                "auction_vol": int(row["auction_vol"] or 0),
+                "suspended": row.get("suspended") == "1",
+                "at_limit_up": row.get("at_limit_up") == "1",
+                "at_limit_down": row.get("at_limit_down") == "1",
+                "limit_up": float(row.get("limit_up") or 0),
+            }
 
     meta = plan.get("metadata", {})
     K = meta.get("K", 10)

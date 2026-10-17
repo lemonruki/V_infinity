@@ -102,11 +102,17 @@ class TestPlanNextDay:
                 f"target {tgt['code']} 不在 top2k——分数快照与计划不一致"
 
     def test_production_channel_used(self):
-        """验证 unseal_registry 里有 production_planfill 条目且 status=open。"""
+        """验证 unseal_registry 里有 production_planfill 条目且 status=open。
+        这是主仓环境的事实（out/ 不进版本库），只在主仓执行；主仓里文件缺失照样失败。"""
         import json
-        reg = json.load(open(
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from _checkout import NOT_MAIN_REASON, is_main_checkout
+        if not is_main_checkout():
+            pytest.skip(NOT_MAIN_REASON)
+        with open(
             os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                         "out", "research", "unseal_registry.json"), encoding="utf-8"))
+                         "out", "research", "unseal_registry.json"), encoding="utf-8") as _fh:
+            reg = json.load(_fh)
         prod = [e for e in reg["entries"]
                 if e.get("study") == "production_planfill"
                 and e.get("status") == "open"]

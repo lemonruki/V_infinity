@@ -45,8 +45,19 @@ def test_schema_creates_and_migrates(tmp_path):
 
 
 # ---------------- 时段/交易日规则（含午休 REVIEW_036 三.4） ----------------
+_OPEN_CONS = []   # 本模块辅助函数建的内存库，每个测试结束统一关闭
+
+
+@pytest.fixture(autouse=True)
+def _close_helper_cons():
+    yield
+    while _OPEN_CONS:
+        _OPEN_CONS.pop().close()
+
+
 def _cal():
     con = sqlite3.connect(":memory:")
+    _OPEN_CONS.append(con)
     con.execute("CREATE TABLE trade_cal (exchange TEXT, cal_date TEXT, is_open INTEGER)")
     for d, o in [("20261007", 0), ("20261008", 1), ("20261009", 1),
                  ("20261010", 0), ("20261011", 0), ("20261012", 1)]:
@@ -57,6 +68,7 @@ def _cal():
 
 def _cal_con():
     con = sqlite3.connect(":memory:")
+    _OPEN_CONS.append(con)
     con.execute("CREATE TABLE trade_cal (exchange TEXT, cal_date TEXT, is_open INTEGER)")
     for d, o in [("20261007", 0), ("20261008", 1), ("20261009", 1),
                  ("20261010", 0), ("20261011", 0), ("20261012", 1)]:
@@ -153,6 +165,7 @@ def inj_names(monkeypatch):
     con.close()
 
 
+@pytest.mark.usefixtures("fake_relay")   # C0：relay 写死路径 → 合成临时库
 def test_entities_guards(inj_names):
     e = extract_entities({"title": "编号2000001的设备"})          # 000001 前是数字 → 不认
     assert all(s["code"] != "000001" for s in e["stocks"])
@@ -194,6 +207,7 @@ class _FakeSource(BaseSource):
         return self._items
 
 
+@pytest.mark.usefixtures("fake_relay")   # C0：relay 写死路径 → 合成临时库
 def test_collector_review036(tmp_path):
     p = str(tmp_path / "news.db")
     run_slot("2100", [

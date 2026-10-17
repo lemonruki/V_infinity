@@ -11,6 +11,8 @@ import json
 import os
 import sys
 import types
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -20,16 +22,25 @@ from vinf.ops import jobs as J
 from vinf.bt import planfill as PF
 import vinf.ops.notify as N
 
+# C0：本模块写死读 D:/stockdb/tushare_relay.db 的路径一律走合成临时库（tests/fake_relay.py）
+pytestmark = pytest.mark.usefixtures("fake_relay")
+
 PLAN_TS = "2026-10-09T21:45:00+08:00"   # 满足 R5：< 执行日 20261012 09:15
 DECISION, EXEC_DATE = "20261009", "20261012"
 
 
-def _make_plan_entry(root, acc="main_300k", date=DECISION):
+def _count_lines(path):
+    """逐行计数（与 sum(1 for _ in open(path)) 同口径，但会关闭文件）。"""
+    with open(path) as f:
+        return sum(1 for _ in f)
+
+
+def _make_plan_entry(root, acc="main_300k", date=DECISION, now=None):
     """在 root/acc 建一条合法计划（手工构造与 append_plan 等价的行）。"""
     from vinf.bt.frozen import FrozenLedger
     lg = FrozenLedger(acc, root=root, board_permission="main")
     return lg.append_plan(date, ["600000", "600001", "600002"],
-                          metadata={"K": 10, "candidates": []})
+                          metadata={"K": 10, "candidates": []}, now=now)
 
 
 def _auction_csv(tmp, codes):
@@ -71,9 +82,12 @@ class TestDryrunRouting:
         2026-10-11 起生产标志已置 True（等价测试通过），本测试显式压回
         False 验证 dryrun 路由本身仍然正确。"""
         monkeypatch.setattr(PF, "EXECUTION_LAYER_READY", False)
-        _make_plan_entry(routed.real)
+        # C0：计划生成时刻固定为 PLAN_TS——原先取真实时钟，2026-10-12 09:15
+        # 以后运行会被 R5（计划须早于成交日 09:15）拒绝
+        _make_plan_entry(routed.real, now=datetime.fromisoformat(PLAN_TS))
         real_plans = os.path.join(routed.real, "main_300k", "plans.jsonl")
-        before = open(real_plans, "rb").read()
+        with open(real_plans, "rb") as _fh:
+            before = _fh.read()
         assert not os.path.isfile(os.path.join(routed.real, "main_300k", "fills.jsonl"))
         csv = _auction_csv(tmp_path, ["600000", "600001", "600002"])
 
@@ -81,12 +95,13 @@ class TestDryrunRouting:
         assert out["steps"][0]["ok"] is True
         assert out["metrics"]["ledger"] == routed.dry
         # 正式账本：plans 字节不变、fills 仍然不存在
-        assert open(real_plans, "rb").read() == before
+        assert Path(real_plans).read_bytes() == before
         assert not os.path.isfile(os.path.join(routed.real, "main_300k", "fills.jsonl"))
         # dryrun：计划已镜像（1 行）+ fills 已写（1 行），链完整
         dry_acc = os.path.join(routed.dry, "main_300k")
-        assert sum(1 for _ in open(os.path.join(dry_acc, "plans.jsonl"))) == 1
-        fills = [json.loads(ln) for ln in open(os.path.join(dry_acc, "fills.jsonl"))]
+        assert _count_lines(os.path.join(dry_acc, "plans.jsonl")) == 1
+        with open(os.path.join(dry_acc, "fills.jsonl")) as _fh:
+            fills = [json.loads(ln) for ln in _fh]
         assert len(fills) == 1 and fills[0]["date"] == EXEC_DATE
         from vinf.bt.frozen import FrozenLedger
         lg = FrozenLedger("main_300k", root=routed.dry)
@@ -100,7 +115,8 @@ class TestDryrunRouting:
                                   routed.real, routed.dry)
         PF._mirror_plan_to_dryrun("main_300k", DECISION,
                                   routed.real, routed.dry)
-        n = sum(1 for _ in open(os.path.join(dry_acc, "plans.jsonl")))
+        with open(os.path.join(dry_acc, "plans.jsonl")) as _fh:
+            n = sum(1 for _ in _fh)
         assert n == 1
 
     def test_flag_on_writes_real_ledger(self, routed, tmp_path, monkeypatch):

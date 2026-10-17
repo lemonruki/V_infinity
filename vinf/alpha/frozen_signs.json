@@ -1,1 +1,83 @@
-{"top10_conc": 1, "top10_conc_chg": 1}
+{
+  "e14_cost_dev": {
+    "sign": 1,
+    "ic_mean": 0.007997,
+    "n_days": 474,
+    "window": [
+      "20200102",
+      "20211231"
+    ],
+    "family": "w2_screen_2020_2021",
+    "h": 10,
+    "frozen_at": "2026-10-12 16:43:50",
+    "trial": "W2 试验（SO-20261012-01）"
+  },
+  "e14_dense_dist": {
+    "sign": 1,
+    "ic_mean": 0.009142,
+    "n_days": 474,
+    "window": [
+      "20200102",
+      "20211231"
+    ],
+    "family": "w2_screen_2020_2021",
+    "h": 10,
+    "frozen_at": "2026-10-12 16:43:51",
+    "trial": "W2 试验（SO-20261012-01）"
+  },
+  "e14_winner_rate": {
+    "sign": -1,
+    "ic_mean": -0.010483,
+    "n_days": 474,
+    "window": [
+      "20200102",
+      "20211231"
+    ],
+    "family": "w2_screen_2020_2021",
+    "h": 10,
+    "frozen_at": "2026-10-12 16:43:49",
+    "trial": "W2 试验（SO-20261012-01）"
+  },
+  "intraday_20": {
+    "sign": -1,
+    "ic_mean": -0.051271,
+    "n_days": 460,
+    "window": [
+      "20200102",
+      "20211231"
+    ],
+    "family": "w2_screen_2020_2021",
+    "h": 10,
+    "frozen_at": "2026-10-12 16:43:48",
+    "trial": "W2 试验（SO-20261012-01）"
+  },
+  "price_pos_60": {
+    "sign": -1,
+    "ic_mean": -0.027684,
+    "n_days": 428,
+    "window": [
+      "20200102",
+      "20211231"
+    ],
+    "family": "w2_screen_2020_2021",
+    "h": 10,
+    "frozen_at": "2026-10-12 16:43:49",
+    "trial": "W2 试验（SO-20261012-01）"
+  },
+  "top10_conc": {
+    "sign": 1,
+    "ic_mean": 0.0017,
+    "t": 0.17,
+    "family": "alpha_factory_v0",
+    "frozen_at": "2026-10-12 15:58:29",
+    "source": "本机冻结（main 提交 aa336c0，提交说明里的 IC 原文 10:50:24）；合并 PR #28 时由 {name: sign} 转成本登记表的记录格式，方向不变"
+  },
+  "top10_conc_chg": {
+    "sign": 1,
+    "ic_mean": 0.0211,
+    "t": 4.08,
+    "family": "alpha_factory_v0",
+    "frozen_at": "2026-10-12 15:58:29",
+    "source": "本机冻结（main 提交 aa336c0，提交说明里的 IC 原文 10:50:24）；合并 PR #28 时由 {name: sign} 转成本登记表的记录格式，方向不变"
+  }
+}

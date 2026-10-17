@@ -28,6 +28,7 @@
 7. 股票池：主板、非 ST、非 S 前缀、当天有成交、价格 ≥ 2 元、总市值 ≥ 10 亿；名单必须是 point-in-time 的，**要包含已退市股票**（防幸存者偏差）。
 8. 不用北交所。竞彩、足球与本项目无关。
 9. 只通过仓库里带 S10 守卫的数据接口读数据。不写任何连接本机其他数据服务的代码，例如 127.0.0.1:8799 的 StockDB 服务：它不经过封存守卫，里面有 2025 年以后的数据。
+10. 设计期快照（`vinf/data/snapshot.py`；数据在私有仓库 `lemonruki/V_infinity_data`，由 Zcode 用 `scripts/export_research_snapshot.py` 导出）只到 20231229，**只用于设计期研究**；2024 年以后的任何检验仍然只在本机做。加载时必须通过 MANIFEST 校验（sha256、日期上限），不通过就不用。代码仓库不放任何数据文件。
 
 ## 4. 代码结构（以实际仓库为准）
 - `vinf/alpha/`：研究工厂，包括 registry、features_*、truncation、evaluate、model、overfit、monitor、trials。设计说明在 `docs/README_ALPHA_FACTORY.md`。

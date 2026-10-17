@@ -27,7 +27,8 @@ def test_seal_guard(tmp_path, monkeypatch):
         P.guard_range("20250101", "20260630")
     # 显式解封：通过 + 记日志
     P.guard_range("20250101", "20260630", unseal=True, purpose="最终验收", study="X")
-    logs = [json.loads(l) for l in open(str(tmp_path / "unseal.jsonl"), encoding="utf-8")]
+    with open(str(tmp_path / "unseal.jsonl"), encoding="utf-8") as _fh:
+        logs = [json.loads(l) for l in _fh]
     assert len(logs) == 1 and logs[0]["purpose"] == "最终验收" and logs[0]["range"] == ["20250101", "20260630"]
 
 
@@ -88,11 +89,13 @@ def test_frozen_ledger_chain(tmp_path):
         led.append_plan("20261008", [{"code": "600002", "board": "main"}])
     # 篡改计划行 → 断链
     p = str(tmp_path / "acc_test" / "plans.jsonl")
-    rows = open(p, encoding="utf-8").readlines()
+    with open(p, encoding="utf-8") as _fh:
+        rows = _fh.readlines()
     r = json.loads(rows[0])
     r["targets"] = []                            # 篡改目标名单
     rows[0] = json.dumps(r, ensure_ascii=False) + "\n"
-    open(p, "w", encoding="utf-8").writelines(rows)
+    with open(p, "w", encoding="utf-8") as _fh:
+        _fh.writelines(rows)
     led2 = FrozenLedger("acc_test", root=str(tmp_path))
     ok2, bad2 = led2.verify_chain()
     assert not ok2 and bad2 == 1

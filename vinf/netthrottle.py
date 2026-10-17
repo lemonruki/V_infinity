@@ -40,7 +40,8 @@ def _load():
     global _state
     if _state is None:
         try:
-            _state = json.load(open(STATE_FILE, encoding="utf-8"))
+            with open(STATE_FILE, encoding="utf-8") as _fh:
+                _state = json.load(_fh)
         except Exception:
             _state = {}
     return _state
@@ -48,8 +49,8 @@ def _load():
 
 def _save():
     os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
-    json.dump(_state, open(STATE_FILE, "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
+    with open(STATE_FILE, "w", encoding="utf-8") as _fh:
+        json.dump(_state, _fh, ensure_ascii=False, indent=1)
 
 
 def _rule(host, table):

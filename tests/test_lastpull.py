@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """中转快照库 L0 读取层测试（内存夹具，不触真实库）。"""
 import sys, os, sqlite3, warnings
+from contextlib import closing
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest
 import pandas as pd
@@ -42,16 +43,18 @@ def _con(p):
     return sqlite3.connect(f"file:{p}?mode=ro", uri=True)
 
 
+@pytest.mark.usefixtures("fake_relay")   # C0：relay 写死路径 → 合成临时库
 def test_dc_members_dedup_and_bj(lp_db):
-    with _con(lp_db) as con:
+    with closing(_con(lp_db)) as con:
         m = LP.dc_members("20260930", con=con)
     assert len(m) == 1                                # 双快照去重 + 北交所排除
     assert m.iloc[0]["board"] == "BK0153" and m.iloc[0]["code"] == "000001"
     assert m.iloc[0]["con_name"] == "平安银行"
 
 
+@pytest.mark.usefixtures("fake_relay")   # C0：relay 写死路径 → 合成临时库
 def test_board_filter_strips_suffix(lp_db):
-    with _con(lp_db) as con:
+    with closing(_con(lp_db)) as con:
         dd = LP.read("dc_daily", "20260901", "20260930", board=["BK0153"], con=con)
         td = LP.read("ths_daily", "20260901", "20260930", board=["700001"], con=con)
     assert len(dd) == 1 and dd.iloc[0]["board"] == "BK0153"
@@ -60,7 +63,7 @@ def test_board_filter_strips_suffix(lp_db):
 
 
 def test_ths_members_warns_lookahead(lp_db):
-    with _con(lp_db) as con:
+    with closing(_con(lp_db)) as con:
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
             tm = LP.ths_members(con=con)
@@ -70,8 +73,9 @@ def test_ths_members_warns_lookahead(lp_db):
     assert len(tm2) == 1
 
 
+@pytest.mark.usefixtures("fake_relay")   # C0：relay 写死路径 → 合成临时库
 def test_moneyflow_numeric_and_bj(lp_db):
-    with _con(lp_db) as con:
+    with closing(_con(lp_db)) as con:
         mf = LP.moneyflow_ths(start="20260930", end="20260930", con=con)
     assert len(mf) == 1                                # 北交所排除
     assert mf.iloc[0]["net_amount"] == pytest.approx(34828.35)
@@ -102,7 +106,7 @@ def test_open_only_filter(lp_db, monkeypatch):
     relay.execute("CREATE TABLE trade_cal (exchange TEXT, cal_date TEXT, is_open INTEGER)")
     relay.execute("INSERT INTO trade_cal VALUES ('SSE','20260930',1)")   # 1010 不在开市日
     relay.commit()
-    with _con(lp_db) as con:
+    with closing(_con(lp_db)) as con:
         got = LP.read("ths_daily", con=con, cal_con=relay)               # 默认 open_only
         raw = LP.read("ths_daily", con=con, open_only=False, cal_con=relay)
     assert "20261010" not in set(got.trade_date) and len(raw) == 2

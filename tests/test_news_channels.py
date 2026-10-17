@@ -15,7 +15,8 @@ pytestmark = pytest.mark.skipif(not os.path.exists(PROBE_P), reason="probe æ ·æœ
 
 
 def _probe():
-    return json.load(open(PROBE_P, encoding="utf-8"))
+    with open(PROBE_P, encoding="utf-8") as _fh:
+        return json.load(_fh)
 
 
 def _repair_json(s):

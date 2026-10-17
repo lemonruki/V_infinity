@@ -70,3 +70,31 @@ T=交易日数（升序 YYYYMMDD），N=股票数（6 位裸码升序）。除 `
 - t+1 停牌或开盘涨停 → 标签缺失；持有期内退市 → −1；出场日停牌 → 持有期内最后有效开盘价。
 - 池：主板（board==2）、st_kind==0、非 S 前缀、traded、未退市、raw_close ≥ 2 元、total_mv ≥ 10 亿（万元口径 1e5）。
 - S10 封存：设计段 ≤20231229；2024–2025 须 `check_holdout_access`（一次性）；2026 年 1–9 月已暴露不用于研究。
+
+## 六、PIT 扩展网格（C3a：`vinf/data/pit_grids.py` 的 `PITGrids` 构造，T×N）
+决策 t 日收盘后（约 21:35 出计划）。第 t 行只含该时刻已发布的信息；每类的规则写在代码里，并有按时点重放测试。
+| 键 | 来源表.列 | 单位 | PIT 规则（第 t 行用到的数据） |
+|---|---|---|---|
+| turnover_rate / volume_ratio / pe_ttm / pb / circ_mv | daily_basic | % / 倍 / 倍 / 倍 / 万元 | close_t：trade_date = t（假设收盘后入库早于 21:35，待 Zcode 核对） |
+| margin_rzye_lag | margin_detail.rzye | 元 | 沪市 trade_date = t 的前 1 个交易日，深市前 2 个交易日（t 日数据 t+1 起发布，深市更晚） |
+| margin_rzmre_lag | margin_detail.rzmre（融资买入额；Tushare 官方字段名，待 Zcode 核对） | 元 | 同 margin_rzye_lag |
+| mf_buy_sm_amount / mf_sell_sm_amount / mf_buy_lg_amount / mf_sell_lg_amount / mf_buy_elg_amount / mf_sell_elg_amount | moneyflow 同名列（Tushare 官方字段名，待 Zcode 核对并补表结构） | 万元 | close_t：trade_date = t（假设收盘后入库早于 21:35，待 Zcode 核对） |
+| top10_ratio / top10_ratio_chg | top10_holders.hold_ratio | % / 百分点 | 报告期首次公告日 ann_date < t（公告日的下一个交易日起）；chg 只和公告时已公告的上一期比 |
+| fin_ni_yoy / fin_rev_yoy | income.n_income_attr_p / revenue（`PITGrids.fin_metrics`） | 比例 | 公告日 < t 的最新状态下，最新已知报告期 L 的累计同比 (YTD(L)−YTD(L−4))/\|YTD(L−4)\|；只用当时已公告的数值，更正从更正公告的下一交易日起进入 |
+| fin_ni_sue / fin_rev_sue | 同上 | 标准差倍数 | 同上时点；季节性随机游走：单季 sq，d(q)=sq(q)−sq(q−4)，SUE=d(L)/std(d(L−1..L−8))，分母只用公告时已知的历史季度且至少 4 个 |
+| touch_lu | daily.high、stk_limit.up_limit（`PITGrids.limit_touch`） | 1/0 | close_t：t 日最高价 ≥ t 日涨停价（原价、按分比较）；与 close_lu 合用得“炸板” |
+| ll_fd_amount | limit_list_d.fd_amount（`PITGrids.limit_list`；Tushare 官方表名与字段名，待 Zcode 核对并补表结构） | 元 | close_t：trade_date = t 且 limit='U' 的行（收盘后发布，21:35 前入库的假设待核对）；非涨停股为 NaN。limit 字段 U 涨停 / Z 炸板 / D 跌停分开读，不混用（2026-10-12 裁定；`limit_list(kind="Z"/"D")` 给 ll_z_* / ll_d_*，未进白名单）；炸板类特征用 touch_lu 与 close_lu（价格口径），不用跌停行 |
+| ev_fcst_up | forecast.p_change_min / p_change_max（`PITGrids.info_event_grids`；R1b，Tushare 官方表名与字段名，待 Zcode 核对并补表结构） | 百分点 | 只在事件行有值：预告公告日 ann_date 的下一个交易日 = t；值 = 本次预告区间中点 − 同一报告期**更早公告**的上一次预告中点；其余 NaN |
+| ev_yoy_ann | express.yoy_net_profit；没有快报时用 forecast.p_change_min（R1b，同上待核对） | % | 只在事件行有值：公告日的下一个交易日 = t；同一天两者都有时用快报 |
+| ev_insider_net | stk_holdertrade.change_ratio × (IN +1 / DE −1)（R1b，同上待核对） | 占流通股本 % | 只在事件行有值：公告日的下一个交易日 = t；同一股票同一天多条相加 |
+| unlock_ahead_ratio | share_float.float_share ÷ 公告前一交易日的 daily_basic.float_share（均为万股，R1b，待核对；裁定 D-R1b-3；窗口前公告的解禁用 2017 年起窗口前的 float_share 这一列，D-R1b-8） | 占流通盘 % | 已公告（ann_date < t）且解禁日 float_date 落在 [dates[t] − 7 天, dates[t] + 30 天]（自然日）的解禁比例之和；没有为 0 |
+| raw_high / raw_low | daily.high / low（`PITGrids.daily_hl`；R1c） | 元（未复权） | close_t：trade_date = t（与 touch_lu 同源） |
+| raw_vol | daily.vol（`PITGrids.daily_vol`；因子库，SO-20261012-02；设计期快照 v2 起才有） | 手（未复权） | close_t：trade_date = t（与 raw_high / raw_low 同源）；停牌日 NaN |
+| holder_num_chg | stk_holdernumber.holder_num（`PITGrids.holder_number`；R1c，Tushare 官方表名与字段名，待 Zcode 核对并补表结构） | 比例 | 报告期首次公告日 ann_date < t（公告日的下一个交易日起，延续）；= 本期户数 / 公告时已公告的上一期户数 − 1 |
+| lhb_inst_net / lhb_hot_net | top_inst.net_buy（exalter = “机构专用” 为机构，其余为游资；`PITGrids.lhb`；R1c，同上待核对） | 元 | 只在事件行有值：上榜日 trade_date 的下一个交易日 = t；同一席位因多个上榜理由重复列出时只算一次 |
+| surv_inst_n | stk_surv（每行一个来访机构；`PITGrids.survey`；R1c2，Tushare 官方表名与字段名，待 Zcode 核对并补表结构） | 家 | 只在事件行有值：调研日 surv_date 的下一个交易日再往后 5 个交易日 = t（没有发布日期，保守滞后） |
+| ev_repurchase_amt | repurchase.amount（缺失时 high_limit × vol；只取 proc 含“预案”的公告；R1c2，同上待核对） | 元 | 只在事件行有值：公告日 ann_date 的下一个交易日 = t |
+| ev_block_deep_amt（ev_block_deep_n 未进白名单） | block_trade.price / amount 与 daily.close（R1c2，同上待核对） | 元（笔） | 只在事件行有值：交易日 trade_date 的下一个交易日 = t；只计折价 = 成交价 / 当天收盘价 − 1 ≤ −5% 的成交 |
+| cyq_winner_rate_lag / cyq_weight_avg_lag / cyq_cost_15pct_lag / cyq_cost_50pct_lag / cyq_cost_85pct_lag | cyq_perf 同名列（R1c2，同上待核对） | % / 元 | trade_date = t 的前 1 个交易日（Tushare 盘后计算、次日才可得） |
+| pledge_ratio_lag（未进白名单，只作 E7 事件属性） | pledge_stat.pledge_ratio（R1b，同上待核对） | % | 截止日 end_date 的下一个交易日再往后 5 个交易日起可用，向后延续（没有发布日期，按保守滞后） |
+| fin_<字段>、fin_end_date（未进白名单） | income 等 | 原表单位 | 公告日（f_ann_date 优先）< t 的最新一次公告；更正从更正公告的下一个交易日起替换，之前保留首次值，严禁回填；晚到的旧报告期不覆盖新报告期 |
