@@ -677,6 +677,8 @@ def _write_raw(con, family, tmp, universe, tables, chunk_rows, max_bytes, rank_o
         cols, rule = specs[t]
         r = iter_select(con, t, cols, rule, family, chunk_rows)
         if r is None:
+            if t in (extra_specs or {}):                     # v3 新增表的列已由 Zcode 确认存在：缺表说明库不对，不导出
+                raise SnapshotError(f"v3 表 {t} 在本机库里不存在（列已确认，缺表不静默跳过）")
             missing.append(t)
             continue
         use, it = r
@@ -946,6 +948,7 @@ def check_only(con, *, family=FAMILY, loader=None, tables=None, chunk_rows=CHUNK
         extra, pending = load_v3_tables(v3_tables_path)
         rep["base"]["n_rank_only"] = len(rank_only)
         rep["v3_tables_pending"] = pending
+        rep["v3_tables_missing"] = []
     suf = set(_suffix(universe))
     suf_rank = set(_suffix(rank_only)) if rank_only else set()
     allowed = list(universe) + rank_only
@@ -955,6 +958,8 @@ def check_only(con, *, family=FAMILY, loader=None, tables=None, chunk_rows=CHUNK
         r = iter_select(con, t, cols, rule, family, chunk_rows)
         if r is None:
             rep["missing_tables"].append(t)
+            if t in extra:                                   # 与导出一致：列已确认的 v3 表缺表 → 不能导出
+                rep["v3_tables_missing"].append(t)
             continue
         _, it = r
         st = {"rows_read": 0, "rows_in_universe": 0, "dropped": 0, "kept": 0, "drop_rule": None,
@@ -986,7 +991,8 @@ def check_only(con, *, family=FAMILY, loader=None, tables=None, chunk_rows=CHUNK
                     take(pre.reindex(columns=list(cols)))
         rep["tables"][t] = st
     rep["fin_early_ann"] = fin_early_ann_stats(con, family, universe, chunk_rows)
-    rep["ok"] = rep["base"]["error"] is None and not any(x["errors"] for x in rep["tables"].values())
+    rep["ok"] = rep["base"]["error"] is None and not any(x["errors"] for x in rep["tables"].values()) \
+        and not rep.get("v3_tables_missing")
     return rep
 
 

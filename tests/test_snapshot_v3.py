@@ -59,11 +59,20 @@ def _export(world, out, **kw):
         con.close()
 
 
+def _pending_tables(d):
+    """四张 v3 新增表全是占位的清单（仓库里的清单已填好列名，测试占位行为用这个）。"""
+    spec = {"balancesheet": {"rule": "fin", "columns": None}, "cashflow": {"rule": "fin", "columns": None},
+            "fina_indicator": {"rule": "fin", "columns": None}, "index_weight": {"rule": "trade", "columns": ["待贴"]}}
+    p = d / "pending_tables.json"
+    p.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    return str(p)
+
+
 @pytest.fixture(scope="module")
 def snaps(world, tmp_path_factory):
     root = tmp_path_factory.mktemp("v3")
     m2 = _export(world, root / "v2")
-    m3 = _export(world, root / "v3", version=3, skip_extra_tables=True)
+    m3 = _export(world, root / "v3", version=3, v3_tables_path=_pending_tables(root), skip_extra_tables=True)
     return root, m2, m3
 
 
@@ -108,7 +117,7 @@ def test_v3_manifest_and_rank_only_rows(snaps, world):
 
 def test_v3_refuses_placeholder_columns(world, tmp_path):
     with pytest.raises(X.SnapshotError, match="占位"):
-        _export(world, tmp_path / "x", version=3)
+        _export(world, tmp_path / "x", version=3, v3_tables_path=_pending_tables(tmp_path))
     assert not os.path.exists(tmp_path / "x") and not os.path.exists(str(tmp_path / "x") + ".partial")
     with pytest.raises(ValueError, match="格式"):
         _export(world, tmp_path / "y", version=4)
@@ -162,8 +171,18 @@ def test_v3_tables_spec_rejects_bad_entries(tmp_path):
         X.load_v3_tables(str(p))
     p.write_text(json.dumps({"x_tbl": {"rule": "ann", "columns": ["待贴"]}}), encoding="utf-8")
     assert X.load_v3_tables(str(p)) == ({}, ["x_tbl"])
-    specs, pending = X.load_v3_tables()                                       # 仓库里的清单：目前全是占位
-    assert specs == {} and set(pending) == {"balancesheet", "cashflow", "fina_indicator", "index_weight"}
+    specs, pending = X.load_v3_tables()                                       # 仓库里的清单：列名已按 Zcode 清单填好
+    assert pending == [] and set(specs) == {"balancesheet", "cashflow", "fina_indicator", "index_weight"}
+    assert specs["index_weight"] == (("index_code", "con_code", "trade_date", "weight"), "trade")
+    assert all(specs[t][1] == "fin" and specs[t][0][:2] == ("ts_code", "ann_date")
+               for t in ("balancesheet", "cashflow", "fina_indicator"))
+
+
+def test_v3_confirmed_table_missing_from_db_refuses(world, tmp_path):
+    """列已确认的 v3 表在库里不存在 → 拒绝导出（不像 v2 那样只记进 missing_tables）。"""
+    with pytest.raises(X.SnapshotError, match="不存在"):
+        _export(world, tmp_path / "s", version=3)                           # 合成库里没有这四张表
+    assert not os.path.exists(tmp_path / "s") and not os.path.exists(str(tmp_path / "s") + ".partial")
 
 
 def test_guard_observation_dates(world):
@@ -229,16 +248,23 @@ def test_guard_rank_only_never_selected(snaps, world):
     assert S.check_main_only(b, held)
 
 
-def test_check_only_v3(world, monkeypatch):
+def test_check_only_v3(world, tmp_path):
     b, tables = world
     con = _con(tables)
     try:
-        rep = X.check_only(con, loader=lambda c, f: b, version=3)
+        rep = X.check_only(con, loader=lambda c, f: b, version=3, v3_tables_path=_pending_tables(tmp_path))
     finally:
         con.close()
     assert rep["format"] == 3 and rep["base"]["n_rank_only"] == 18 and rep["ok"]
     assert set(rep["v3_tables_pending"]) == {"balancesheet", "cashflow", "fina_indicator", "index_weight"}
     assert rep["tables"]["daily"]["rows_in_universe"] > 0 and not rep["tables"]["daily"]["errors"]
+    con = _con(tables)
+    try:
+        rep = X.check_only(con, loader=lambda c, f: b, version=3)            # 仓库里的清单，合成库里没有这四张表
+    finally:
+        con.close()
+    assert not rep["ok"] and set(rep["v3_tables_missing"]) == {"balancesheet", "cashflow", "fina_indicator",
+                                                               "index_weight"}
 
 
 def test_v3_date_columns_are_classified_explicitly():
