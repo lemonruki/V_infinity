@@ -61,7 +61,23 @@ WARMUP_START = START                            # 价格类数据的预热段起
 DECISION_START = START                          # 决策日下限：标签、IC 与一切统计只用决策日 ≥ 这一天
 WARMUP_PURPOSE = "pit_history"                  # 预热段读取在 unseal_registry 里的 purpose（与 s10_guard 一致）
 WARMUP_FRAMES = ("base_grids", "trade_cal", "dividends", "daily", "adj_factor")   # 允许有预热段行的表
-FORMAT_VERSION = 2
+FORMAT_VERSION = 2                              # 默认导出 v2（与已发布的快照相同）；export(version=3) / --format 3 导出 v3
+FORMATS = (2, 3)
+# v3（SO-20261018-01 补充 10-18 02:55）：为复现 ZSCAN 的排名口径（全 A 股、不含北交所），另导出创业板、科创板的行情网格，
+# **只用于横截面排名，不进交易股票池**。board 编码同 engine2.augment_base：0 = 科创板（68）、1 = 创业板（30）、2 = 主板。
+MAIN_BOARD = 2
+RANK_ONLY_BOARDS = (0, 1)
+# 只用于排名的股票只导出这几张原始表的这些列（Zcode SNAPSHOT_V3_CHECKLIST.md 第一节）；其余列置空，其余原始表不导出
+RANK_ONLY_TABLES = {
+    "daily": ("ts_code", "trade_date", "open", "close", "high", "low", "pre_close", "vol", "amount"),
+    "daily_basic": ("ts_code", "trade_date", "turnover_rate", "volume_ratio", "total_mv", "circ_mv"),
+    "stk_limit": ("ts_code", "trade_date", "up_limit", "down_limit"),
+    "adj_factor": ("ts_code", "trade_date", "adj_factor"),
+}
+# v3 新增的表（E20、E26）：列名以 Zcode 从本机库确认的为准（SNAPSHOT_V3_CHECKLIST.md 第二节），写在这个 JSON 里；
+# 还是占位（columns 为空）时 v3 导出拒绝执行，除非显式 skip_extra_tables=True（MANIFEST 记下跳过了哪些表）
+V3_TABLES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "snapshot_v3_tables.json")
+V3_RULES = ("fin", "ann", "trade")
 FIN_FLOOR = "20170101"
 PRE_KEYS_FROM = "20170102"                      # top10 窗口前 3 年（只导出键和日期）
 FAMILY = "research_snapshot"
@@ -72,7 +88,7 @@ COMPRESSION = "zstd"
 FORBIDDEN_COLUMNS = {"delist_date", "dl_map", "list_status", "is_new", "name", "list_date",
                      "delist_src", "fullname", "enname"}
 FORBIDDEN_TABLES = {"namechange", "stock_basic", "stock_basic_L", "stock_basic_D", "stock_basic_P"}
-FIN_TABLES = ("income", "balancesheet", "cashflow")
+FIN_TABLES = ("income", "balancesheet", "cashflow", "fina_indicator")
 
 # base 里的网格（load_base + augment_base）；dl_map 是未来静态字段，dividends / codes / board 另存
 GRID_FLOAT = ("ohfq", "chfq", "dn_h", "raw_open", "raw_close", "amount", "total_mv")
@@ -147,11 +163,19 @@ DATE_KINDS = {
     "pledge_stat": {"end_date": OBS},          # 没有公告日：以 end_date 作为观测日期
     "stk_surv": {"surv_date": OBS},
 }
+# v3 新增的表（E20、E26）的日期列，单独登记（v2 的登记表不变）
+V3_DATE_KINDS = {
+    "balancesheet": {"ann_date": OBS, "f_ann_date": OBS, "end_date": PERIOD},
+    "cashflow": {"ann_date": OBS, "f_ann_date": OBS, "end_date": PERIOD},
+    "fina_indicator": {"ann_date": OBS, "end_date": PERIOD},
+    "index_weight": {"trade_date": OBS},
+}
 
 
 def date_kind(table, col):
     """日期列的类别：显式登记的按登记；没有登记的按观测日期（从严）。"""
-    return DATE_KINDS.get(table.split("/")[-1], {}).get(col, OBS)
+    name = table.split("/")[-1]
+    return DATE_KINDS.get(name, V3_DATE_KINDS.get(name, {})).get(col, OBS)
 
 
 def date_limit(table, col):
@@ -256,7 +280,7 @@ def validate_frame(table, df, universe=None):
         early = (a != "") & (a < FIN_FLOOR)
         if early.any() and ((f[early] == "") | (f[early] < FIN_FLOOR)).any():
             raise SnapshotError(f"{table} 有 ann_date 早于 {FIN_FLOOR} 的行，其 f_ann_date 为空或也早于 {FIN_FLOOR}")
-    elif name in TABLE_SPECS or table == "base_grids":
+    elif name in TABLE_SPECS or name == "index_weight" or table == "base_grids":     # index_weight：v3 新增
         # 窗口前的行：只有 PRE_ALLOWED 里的表允许（top10_holders 只能有键和日期列、不早于 PRE_KEYS_FROM；
         # daily_basic 只能有 float_share、不早于 FIN_FLOOR）；share_float 的公告日可以早于窗口
         # （解禁安排，D-R1b-7），按 float_date 选行
@@ -303,7 +327,7 @@ def _queries(con, table, cols, rule):
     if not have:
         return None
     use = [c for c in cols if c in have]
-    if table == "income" and "f_ann_date" not in have:
+    if table in FIN_TABLES and "f_ann_date" not in have:
         use = [c for c in use if c != "f_ann_date"]
     miss = [c for c in cols if c not in have and not (c == "f_ann_date" and table in FIN_TABLES)]
     if miss:
@@ -438,12 +462,45 @@ def universe_mask(base):
     return (board == 2) & np.asarray(base["traded"], bool)[t0:].any(axis=0)
 
 
+def rank_only_mask(base):
+    """v3：决策窗口内有过成交的创业板、科创板股票（含已退市）——只用于横截面排名，不进交易股票池。"""
+    board = np.asarray(base["board"])
+    t0 = int(np.searchsorted(np.asarray([str(d) for d in base["dates"]], dtype=object), START))
+    return np.isin(board, RANK_ONLY_BOARDS) & np.asarray(base["traded"], bool)[t0:].any(axis=0)
+
+
+def load_v3_tables(path=None):
+    """v3 新增表的清单 → {表: (列, 规则)}。占位（columns 为空或含“待”）返回 (清单, 占位的表)。规则只能是 V3_RULES。"""
+    path = path or V3_TABLES_PATH
+    with open(path, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    specs, pending = {}, []
+    for t, x in raw.items():
+        if t.startswith("_"):
+            continue
+        cols = x.get("columns")
+        if not cols or any("待" in str(c) for c in cols):
+            pending.append(t)
+            continue
+        if x.get("rule") not in V3_RULES:
+            raise SnapshotError(f"v3 表 {t} 的规则 {x.get('rule')!r} 不在 {V3_RULES} 里")
+        if t in TABLE_SPECS or t in FORBIDDEN_TABLES:
+            raise SnapshotError(f"v3 表 {t} 与已有表重名或是禁止导出的表")
+        bad = sorted(set(cols) & FORBIDDEN_COLUMNS)
+        if bad:
+            raise SnapshotError(f"v3 表 {t} 含禁止导出的列 {bad}")
+        specs[t] = (tuple(cols), x["rule"])
+    return specs, pending
+
+
 def _suffix(codes):
     return np.array([c + (".SH" if c.startswith(("6", "9")) else ".SZ") for c in codes], dtype=object)
 
 
-def base_meta(base):
-    """base 的检查与小表（dividends、codes、trade_cal）；返回 (小表, 股票范围, 保留的列号)。"""
+def base_meta(base, rank_only=False):
+    """base 的检查与小表（dividends、codes、trade_cal）；返回 (小表, 股票范围, 保留的列号)。
+    股票范围始终只是可交易的主板股票；rank_only=True（v3）时保留的列另含只用于排名的创业板、科创板股票，
+    codes 表多一列 role（main / rank_only）。"""
     dates = [str(d) for d in base["dates"]]
     if dates and dates[-1] > END:
         raise SnapshotError(f"base 的最后一个交易日 {dates[-1]} 晚于封存线 {END}")
@@ -453,7 +510,8 @@ def base_meta(base):
         - {"dates", "codes", "T", "N", "dividends", "board"}
     if extra:
         raise SnapshotError(f"base 含未登记的键 {sorted(extra)}（新增网格要先登记导出口径）")
-    keep = np.flatnonzero(universe_mask(base))
+    main = universe_mask(base)
+    keep = np.flatnonzero(main | rank_only_mask(base)) if rank_only else np.flatnonzero(main)
     codes = np.asarray(base["codes"]).astype(str)[keep]
     suf = _suffix(codes)
     kpos = {int(j): n for n, j in enumerate(keep)}
@@ -461,6 +519,9 @@ def base_meta(base):
     frames = {"dividends": pd.DataFrame(div, columns=["ts_code", "ex_date", "cash", "bo", "co"]),
               "codes": pd.DataFrame({"ts_code": suf, "board": np.asarray(base["board"])[keep].astype(int)}),
               "trade_cal": pd.DataFrame({"cal_date": dates})}
+    if rank_only:
+        frames["codes"]["role"] = np.where(main[keep], "main", "rank_only")
+        return frames, [c for c, m in zip(codes, main[keep]) if m], keep
     return frames, [c for c in codes], keep
 
 
@@ -585,29 +646,51 @@ class PartWriter:
         return self.files
 
 
-def _write_raw(con, family, tmp, universe, tables, chunk_rows, max_bytes):
+def _keep_rows(t, df, suf, suf_rank):
+    """股票范围过滤：主板股票的行全部保留；v3 只用于排名的股票只在 RANK_ONLY_TABLES 里保留，且只保留登记的列（其余置空）；
+    没有 ts_code 的表（index_weight）按 con_code 过滤到全部股票（主板 + 只用于排名的）。"""
+    if "ts_code" not in df.columns:
+        if "con_code" in df.columns:
+            return df[df["con_code"].astype(str).isin(suf | suf_rank)].reset_index(drop=True)
+        return df
+    code = df["ts_code"].astype(str)
+    main = df[code.isin(suf)]
+    if not suf_rank or t not in RANK_ONLY_TABLES:
+        return main.reset_index(drop=True)
+    rk = df[code.isin(suf_rank)].copy()
+    for c in rk.columns:
+        if c not in RANK_ONLY_TABLES[t]:
+            rk[c] = None
+    return pd.concat([main, rk], ignore_index=True) if len(rk) else main.reset_index(drop=True)
+
+
+def _write_raw(con, family, tmp, universe, tables, chunk_rows, max_bytes, rank_only=(), extra_specs=None):
     """原始表逐张、逐批读取 → 股票范围过滤 → 登记的剔除规则 → 封存校验 → 分片写出。
+    rank_only（v3）：只用于排名的股票，按 RANK_ONLY_TABLES 只导出 4 张行情表的登记列；extra_specs（v3）：新增的表。
     返回 (清单文件条目, 缺表, 剔除记录)。"""
     files, missing, dropped = [], [], {}
     suf = set(_suffix(universe))
-    for t in (tables or TABLE_SPECS):
-        cols, rule = TABLE_SPECS[t]
+    suf_rank = set(_suffix(list(rank_only))) if len(rank_only) else set()
+    allowed = list(universe) + list(rank_only)
+    specs = {**TABLE_SPECS, **(extra_specs or {})}
+    for t in (tables or specs):
+        cols, rule = specs[t]
         r = iter_select(con, t, cols, rule, family, chunk_rows)
         if r is None:
             missing.append(t)
             continue
         use, it = r
-        w = PartWriter(tmp, f"raw/{t}", universe, columns=use, chunk_rows=chunk_rows, max_bytes=max_bytes)
+        w = PartWriter(tmp, f"raw/{t}", allowed, columns=use, chunk_rows=chunk_rows, max_bytes=max_bytes)
         n_drop = n_kept = 0
         for df in it:
-            df = df[df["ts_code"].astype(str).isin(suf)].reset_index(drop=True)
+            df = _keep_rows(t, df, suf, suf_rank)
             df, n = apply_drop_rules(t, df)
             n_drop += n
             n_kept += len(df)
             w.add(df)
         if t == "daily_basic":                               # D-R1b-8：窗口前公告的解禁所需的 float_share
             sf = _select(con, "share_float", *TABLE_SPECS["share_float"], family, chunk_rows) \
-                if "share_float" in (tables or TABLE_SPECS) else None
+                if "share_float" in (tables or specs) else None
             if sf is not None:
                 sf = sf[sf["ts_code"].astype(str).isin(suf)]
                 pre = float_base_pre(con, family, sf)
@@ -631,8 +714,14 @@ def git_commit():
         return None, None
 
 
+def manifest_codes(manifest):
+    """清单里允许出现的全部股票：可交易的主板股票 + v3 只用于排名的股票。"""
+    return list(manifest.get("universe") or []) + list(manifest.get("rank_only_universe") or [])
+
+
 def validate_dir(out_dir, manifest):
     """写完以后逐个文件重读复核：sha256、行数、日期上限、禁止字段。"""
+    codes = manifest_codes(manifest)
     for f in manifest["files"]:
         p = os.path.join(out_dir, f["path"])
         if _sha256(p) != f["sha256"]:
@@ -640,13 +729,27 @@ def validate_dir(out_dir, manifest):
         df = pd.read_parquet(p)
         if len(df) != f["rows"]:
             raise SnapshotError(f"{f['path']} 行数与清单不符")
-        validate_frame(f["table"], df, manifest.get("universe"))
+        validate_frame(f["table"], df, codes)
 
 
 def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=MAX_FILE_BYTES,
-           pilot_bytes=PILOT_BYTES, tables=None, chunk_rows=CHUNK_ROWS, block_days=BASE_BLOCK_DAYS):
+           pilot_bytes=PILOT_BYTES, tables=None, chunk_rows=CHUNK_ROWS, block_days=BASE_BLOCK_DAYS,
+           version=FORMAT_VERSION, v3_tables_path=None, skip_extra_tables=False):
     """导出快照到 out_dir（不能已存在）。先在 out_dir.partial 里写，全部校验通过后改名；任何失败都删掉临时目录。
-    内存：原始表按 chunk_rows 行一批读取、分片写出；base_grids 按 block_days 个交易日一批展开，都不整表进内存。"""
+    内存：原始表按 chunk_rows 行一批读取、分片写出；base_grids 按 block_days 个交易日一批展开，都不整表进内存。
+    version=3：另导出只用于横截面排名的创业板、科创板股票（base_grids 与 RANK_ONLY_TABLES），以及 v3 新增的表
+    （列名在 snapshot_v3_tables.json，以 Zcode 确认的为准；还是占位时拒绝，除非 skip_extra_tables=True）。"""
+    if version not in FORMATS:
+        raise ValueError(f"快照格式只能是 {FORMATS}")
+    extra_specs, skipped = {}, []
+    if version == 3:
+        extra_specs, pending = load_v3_tables(v3_tables_path)
+        if pending and not skip_extra_tables:
+            raise SnapshotError(f"v3 新增表 {pending} 的列名还是占位（以 Zcode 从本机库确认的为准，写进 "
+                                f"{os.path.basename(V3_TABLES_PATH)}）；要先只导出行情部分，显式传 skip_extra_tables=True")
+        skipped = list(pending)
+        if tables is not None:
+            extra_specs = {t: v for t, v in extra_specs.items() if t in tables}
     from vinf.timeutil import now_cn                 # 统一的北京时间时钟（禁裸 datetime.now）
     if not family:
         raise ValueError("export 需要显式传 family（S10）")
@@ -662,7 +765,10 @@ def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=M
     try:
         _guard(family)
         base = (loader or default_loader)(con, family)
-        small, universe, keep = base_meta(base)
+        small, universe, keep = base_meta(base, rank_only=version == 3)
+        rank_only = [str(c) for c in np.asarray(base["codes"]).astype(str)[rank_only_mask(base)]] \
+            if version == 3 else []
+        allowed = list(universe) + rank_only
         os.makedirs(tmp, exist_ok=True)
         files, missing, dropped, fin_early = [], [], {}, {}
         blocks = base_grid_blocks(base, keep, block_days)
@@ -677,20 +783,21 @@ def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=M
                 got += len(parts[-1])
                 if got >= want:
                     break
-            w = PartWriter(tmp, "base_grids", universe, chunk_rows=10 ** 12, max_bytes=max_bytes)
+            w = PartWriter(tmp, "base_grids", allowed, chunk_rows=10 ** 12, max_bytes=max_bytes)
             w.add(pd.concat(parts, ignore_index=True))
             files += w.close()
         else:
-            w = PartWriter(tmp, "base_grids", universe, chunk_rows=chunk_rows, max_bytes=max_bytes)
+            w = PartWriter(tmp, "base_grids", allowed, chunk_rows=chunk_rows, max_bytes=max_bytes)
             for g in blocks:
                 w.add(g)
             files += w.close()
             for name, df in small.items():
-                files += _write_small(tmp, name, df, universe, max_bytes)
-            raw_files, missing, dropped = _write_raw(con, family, tmp, universe, tables, chunk_rows, max_bytes)
+                files += _write_small(tmp, name, df, allowed, max_bytes)
+            raw_files, missing, dropped = _write_raw(con, family, tmp, universe, tables, chunk_rows, max_bytes,
+                                                     rank_only=rank_only, extra_specs=extra_specs)
             files += raw_files
             fin_early = fin_early_ann_stats(con, family, universe, chunk_rows)
-        manifest = {"kind": "V_infinity research snapshot", "format": FORMAT_VERSION, "family": family,
+        manifest = {"kind": "V_infinity research snapshot", "format": version, "family": family,
                     "start": START, "end": END, "warmup_start": WARMUP_START, "decision_start": DECISION_START,
                     "fin_floor": FIN_FLOOR, "pilot": bool(pilot), "commit": commit, "dirty": dirty,
                     "created_at": now_cn().strftime("%Y-%m-%d %H:%M:%S"),
@@ -698,6 +805,11 @@ def export(con, out_dir, *, family=FAMILY, loader=None, pilot=False, max_bytes=M
                     "universe": universe, "missing_tables": missing, "dropped_rows": dropped,
                     "fin_early_ann": fin_early,
                     "chunk_rows": chunk_rows, "max_file_bytes": max_bytes, "files": files}
+        if version == 3:
+            manifest.update({"rank_only_universe": rank_only, "rank_only_boards": list(RANK_ONLY_BOARDS),
+                             "rank_only_tables": {t: list(c) for t, c in RANK_ONLY_TABLES.items()},
+                             "v3_tables": {t: {"columns": list(c), "rule": rl} for t, (c, rl) in extra_specs.items()},
+                             "v3_tables_skipped": skipped})
         with open(os.path.join(tmp, "MANIFEST.json"), "w", encoding="utf-8") as fh:
             json.dump(manifest, fh, ensure_ascii=False, indent=1)
         validate_dir(tmp, manifest)
@@ -805,7 +917,8 @@ def _merge_scan(acc, new):
             a["max"] = x["max"]
 
 
-def check_only(con, *, family=FAMILY, loader=None, tables=None, chunk_rows=CHUNK_ROWS):
+def check_only(con, *, family=FAMILY, loader=None, tables=None, chunk_rows=CHUNK_ROWS, version=FORMAT_VERSION,
+               v3_tables_path=None):
     """按导出时同样的读取、股票范围过滤、剔除规则和封存校验，一次性扫描所有表、所有日期列，**不写任何文件**。
     返回报告：每张表各日期列的最大值和越线行数（剔除前 / 剔除后）、会被剔除的行数、validate_frame 会报的错。
     ok = True 表示照现在的规则导出不会被封存校验拦下。"""
@@ -818,15 +931,27 @@ def check_only(con, *, family=FAMILY, loader=None, tables=None, chunk_rows=CHUNK
            "base": {"n_dates": len(dates), "date_min": dates[0] if dates else None,
                     "date_max": dates[-1] if dates else None, "error": None},
            "tables": {}, "missing_tables": []}
+    if version not in FORMATS:
+        raise ValueError(f"快照格式只能是 {FORMATS}")
     try:
-        _, universe, _ = base_meta(base)
+        _, universe, _ = base_meta(base, rank_only=version == 3)
     except SnapshotError as e:
         rep["base"]["error"] = str(e)
         universe = [str(c) for c in np.asarray(base["codes"]).astype(str)[universe_mask(base)]]
+    rank_only = [str(c) for c in np.asarray(base["codes"]).astype(str)[rank_only_mask(base)]] if version == 3 else []
     rep["base"]["n_codes"] = len(universe)
+    rep["format"] = version
+    extra = {}
+    if version == 3:
+        extra, pending = load_v3_tables(v3_tables_path)
+        rep["base"]["n_rank_only"] = len(rank_only)
+        rep["v3_tables_pending"] = pending
     suf = set(_suffix(universe))
-    for t in (tables or TABLE_SPECS):
-        cols, rule = TABLE_SPECS[t]
+    suf_rank = set(_suffix(rank_only)) if rank_only else set()
+    allowed = list(universe) + rank_only
+    specs = {**TABLE_SPECS, **extra}
+    for t in (tables or specs):
+        cols, rule = specs[t]
         r = iter_select(con, t, cols, rule, family, chunk_rows)
         if r is None:
             rep["missing_tables"].append(t)
@@ -844,16 +969,16 @@ def check_only(con, *, family=FAMILY, loader=None, tables=None, chunk_rows=CHUNK
             st["kept"] += len(df)
             _merge_scan(st["dates_after_drop"], _scan_dates(t, df))
             try:
-                validate_frame(f"raw/{t}", df, universe)
+                validate_frame(f"raw/{t}", df, allowed)
             except SnapshotError as e:
                 if str(e) not in st["errors"] and len(st["errors"]) < 5:
                     st["errors"].append(str(e))
         for df in it:
             st["rows_read"] += len(df)
-            df = df[df["ts_code"].astype(str).isin(suf)].reset_index(drop=True)
+            df = _keep_rows(t, df, suf, suf_rank)
             st["rows_in_universe"] += len(df)
             take(df)
-        if t == "daily_basic" and "share_float" in (tables or TABLE_SPECS):
+        if t == "daily_basic" and "share_float" in (tables or specs):
             sf = _select(con, "share_float", *TABLE_SPECS["share_float"], family, chunk_rows)
             if sf is not None:
                 pre = float_base_pre(con, family, sf[sf["ts_code"].astype(str).isin(suf)])

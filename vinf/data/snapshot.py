@@ -15,6 +15,11 @@
 3. 清单的 end 不晚于 S10 设计期终点；试点快照（pilot）默认拒绝用于研究。
 
 快照只用于设计期研究；2024 年以后的检验仍然只在本机做（CLAUDE.md）。
+
+v3（SO-20261018-01 补充 10-18 02:55）：另含只用于横截面排名的创业板、科创板股票（codes.role = rank_only）。
+load_base 默认不加载它们（与 v2 完全相同）；include_rank_only=True 时加载，但它们的 board 不是 2，
+evaluate.default_universe 与组合引擎（pool = "main"）都会把它们排除——**非主板股票不能出现在任何选股结果和组合里**，
+check_main_only 另做显式检查。
 """
 import hashlib
 import json
@@ -71,7 +76,7 @@ def verify(path, *, allow_pilot=False):
         if len(df) != f["rows"]:
             raise SnapshotRejected(f"{f['path']} 行数与清单不符")
         try:
-            X.validate_frame(f["table"], df, m.get("universe"))
+            X.validate_frame(f["table"], df, X.manifest_codes(m))
         except X.SnapshotError as e:
             raise SnapshotRejected(f"{f['path']}：{e}") from e
     return m
@@ -89,17 +94,50 @@ def _check_family(family):
         raise ValueError("需要显式传 family（S10）")
 
 
-def load_base(path, family, *, manifest=None):
-    """快照 → base dict（与本机 load_base + augment_base 的键一致，不含 dl_map）。"""
+def check_main_only(base, mask):
+    """守卫：mask（T×N 或 N 的布尔数组，例如股票池、选股结果、持仓）里不能有非主板股票（v3 只用于排名的股票）。"""
+    mk = np.asarray(mask, bool)
+    bad = np.asarray(base["board"]) != X.MAIN_BOARD
+    if "rank_only" in base:
+        bad = bad | np.asarray(base["rank_only"], bool)
+    hit = mk[..., bad] if mk.ndim > 1 else mk[bad]
+    if hit.any():
+        codes = np.asarray(base["codes"]).astype(str)[bad]
+        cols = np.flatnonzero(hit.any(axis=tuple(range(hit.ndim - 1)))) if hit.ndim > 1 else np.flatnonzero(hit)
+        raise X.SnapshotError(f"非主板股票出现在选股结果或组合里：{list(codes[cols][:5])}")
+    return True
+
+
+def load_base(path, family, *, manifest=None, include_rank_only=False):
+    """快照 → base dict（与本机 load_base + augment_base 的键一致，不含 dl_map）。
+    v3：include_rank_only=False（默认）只加载可交易的主板股票，与 v2 相同；True 时另加载只用于排名的股票，
+    base["rank_only"] 标出它们（N 的布尔数组）。"""
     _check_family(family)
     m = manifest or verify(path)
     dates = [str(d) for d in _table(path, m, "trade_cal")["cal_date"]]
     codes_df = _table(path, m, "codes")
+    role = None
+    if "role" in codes_df.columns:
+        role = codes_df["role"].astype(str).to_numpy()
+        if set(role) - {"main", "rank_only"}:
+            raise SnapshotRejected(f"codes.role 只能是 main / rank_only：{sorted(set(role))}")
+        bd = codes_df["board"].to_numpy(int)
+        if ((role == "main") != (bd == X.MAIN_BOARD)).any():
+            raise SnapshotRejected("codes 里 role 与 board 对不上：main 必须是主板（board = 2），rank_only 必须不是")
+        if not include_rank_only:
+            codes_df = codes_df[role == "main"].reset_index(drop=True)
+            role = role[role == "main"]
     codes = codes_df["ts_code"].astype(str).str[:6].to_numpy()
     T, N = len(dates), len(codes)
     di = {d: t for t, d in enumerate(dates)}
     ci = {c: j for j, c in enumerate(codes)}
     g = _table(path, m, "base_grids")
+    if role is not None and not include_rank_only:
+        allowed = set(X.manifest_codes(m))
+        gc6 = g["ts_code"].astype(str).str[:6]
+        if (~gc6.isin(allowed)).any():
+            raise SnapshotRejected("base_grids 里有股票范围以外的行")
+        g = g[gc6.isin(set(codes))].reset_index(drop=True)            # 只用于排名的股票不加载
     tt = g["trade_date"].astype(str).map(di).to_numpy()
     jj = g["ts_code"].astype(str).str[:6].map(ci).to_numpy()
     if pd.isna(tt).any() or pd.isna(jj).any():
@@ -107,6 +145,8 @@ def load_base(path, family, *, manifest=None):
     tt, jj = tt.astype(int), jj.astype(int)
     base = {"dates": dates, "codes": codes, "T": T, "N": N,
             "board": codes_df["board"].to_numpy(int)}
+    if include_rank_only and role is not None:
+        base["rank_only"] = role == "rank_only"
     for k in X.GRID_FLOAT:
         a = np.full((T, N), np.nan)
         a[tt, jj] = g[k].to_numpy(float)

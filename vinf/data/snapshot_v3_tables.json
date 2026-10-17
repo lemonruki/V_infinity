@@ -1,0 +1,7 @@
+{
+ "_说明": "快照 v3 新增的表（E20 指数调入调出、E26 盈利质量）。列名和单位以 Zcode 从本机库确认的为准（docs/zscan/SNAPSHOT_V3_CHECKLIST.md 第二节，PRAGMA table_info 原文），云端不猜。columns 为 null 时 v3 导出拒绝执行（除非 skip_extra_tables=True，MANIFEST 记下跳过的表）。rule：fin = 财报类（COALESCE(f_ann_date, ann_date) 在 [20170101, 20231229]，ann_date ≤ 20231229）；ann = 按 ann_date；trade = 按 trade_date ∈ [20200102, 20231229]。",
+ "balancesheet": {"rule": "fin", "columns": null},
+ "cashflow": {"rule": "fin", "columns": null},
+ "fina_indicator": {"rule": "fin", "columns": null},
+ "index_weight": {"rule": "trade", "columns": null}
+}
