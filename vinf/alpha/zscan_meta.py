@@ -29,33 +29,30 @@ def _rank_pct(x):
     return pd.DataFrame(x).rank(axis=1, pct=True).to_numpy() - 0.5
 
 
-def _sub_ranks(base):
-    """计算并缓存全部IC>0库因子的rank矩阵。返回 (names, ranks dict)"""
+def _sub_ranks(base, frozen=None, ic_data=None):
+    """计算并缓存全部IC>0库因子的rank矩阵。返回 (names, ranks dict)
+
+    REVIEW_127: frozen和ic_data改为函数参数传入(原先读out/research/下的5个中间结果文件)。
+    生成这些中间结果的脚本和命令:
+      - zscan_frozen_signs.json: python scripts/zscan_lib_run.py --family zscan_v1 --stage w2
+      - zscan_strata_frozen_signs.json: python scripts/zscan_lib_run.py --family zscan_v1 --stage w2 (strata部分)
+      - zscan_lib_w2.jsonl: 同上 (因子IC输出)
+      - zscan_strata_w2.jsonl: 同上
+      - zscan_tech_w2.jsonl: python scripts/zscan_lib_run.py --family zscan_v1 --stage w2 (tech部分)
+    """
     cache = base.get("_meta_rank_cache")
     key = id(base)
     if cache is not None and cache.get("_key") == key:
         return cache["names"], cache["ranks"]
-    import json
-    import os
     from vinf.alpha.library import LIB_REGISTRY
     from vinf.alpha.zscan_strata import STRATA_REGISTRY
     from vinf.alpha.zscan_technical import TECH_REGISTRY
     reg = {**LIB_REGISTRY, **STRATA_REGISTRY, **TECH_REGISTRY}
-    OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__)))), "out", "research")
-    frozen = {}
-    for fn in ("zscan_frozen_signs.json", "zscan_strata_frozen_signs.json"):
-        fp = os.path.join(OUT, fn)
-        if os.path.exists(fp):
-            frozen.update(json.load(open(fp, encoding="utf-8")))
-    w2 = {}
-    for fn in ("zscan_lib_w2.jsonl", "zscan_strata_w2.jsonl", "zscan_tech_w2.jsonl"):
-        fp = os.path.join(OUT, fn)
-        if os.path.exists(fp):
-            for l in open(fp, encoding="utf-8"):
-                r = json.loads(l)
-                w2[r["name"]] = r
-    names = [n for n, r in w2.items()
+    if frozen is None:
+        frozen = {}
+    if ic_data is None:
+        ic_data = {}
+    names = [n for n, r in ic_data.items()
              if r.get("ic_mean", 0) > 0 and n in reg and r.get("status") != "error"]
     T, N = base["T"], base["N"]
     ranks = {}
@@ -75,8 +72,8 @@ def _sub_ranks(base):
 
 
 @register("meta_consensus", ("_meta",), -1, "多因子共识计数(高=拥挤, 方向为负)")
-def _consensus(base):
-    names, ranks = _sub_ranks(base)
+def _consensus(base, frozen=None, ic_data=None):
+    names, ranks = _sub_ranks(base, frozen=frozen, ic_data=ic_data)
     T, N = base["T"], base["N"]
     count = np.zeros((T, N), np.float32)
     covered = np.zeros((T, N), np.int16)
@@ -100,8 +97,8 @@ def _consensus(base):
 
 
 @register("meta_disagree", ("_meta",), 0, "因子群分歧度(rank截面std, 高=争议票)")
-def _disagree(base):
-    names, ranks = _sub_ranks(base)
+def _disagree(base, frozen=None, ic_data=None):
+    names, ranks = _sub_ranks(base, frozen=frozen, ic_data=ic_data)
     T, N = base["T"], base["N"]
     sum2 = np.zeros((T, N), np.float64)
     sum1 = np.zeros((T, N), np.float64)

@@ -46,18 +46,22 @@ def _pivot(df, base, col):
     return out
 
 
-def attach_grids(base, family="zscan_v1"):
+def attach_grids(base, family):
     """top_list → bb_flag/bb_net/bb_sell_dom。幂等。
-    REVIEW_126 红线9修复: 通过 vinf.data.core.connect_ro 守卫接口读取,
-    调用方必须显式传 family(默认 zscan_v1, 调用时按需覆盖)。
+    REVIEW_127 红线9真正修复:
+    - family 为必填参数(无默认值), 调用方必须显式传入
+    - 查询前调用 vinf.research.protocol.guard_range(lo, hi, family=family) 做封存守卫
+    - connect_ro 使用 vinf.data.core 的只读连接(RELAY常量已含 mode=ro)
     日期取 min/max 自防乱序(PDR实测: trade_cal 无 ORDER BY 可能倒序,
     倒序下 lo>hi → SQL空集。生产 base 为正序, 此处双保险)。"""
     if "bb_flag" in base:
         return
     from ..data.core import connect_ro as _connect_ro
+    from ..research.protocol import guard_range as _guard_range
     ds = sorted(str(d) for d in base["dates"])
     lo, hi = ds[0], ds[-1]
-    con = _connect_ro()  # 守卫接口, 只读
+    _guard_range(lo, hi, family=family)  # 封存守卫: 日期范围+family检查
+    con = _connect_ro()  # 只读连接(RELAY=file:...?mode=ro)
     try:
         tl = pd.read_sql(
             "SELECT ts_code, trade_date, net_amount, amount FROM top_list "
