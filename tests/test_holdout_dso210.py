@@ -422,7 +422,8 @@ def test_dso210_disclosure_section(tmp_path):
     x = {"ruling": "DSO210-R1-20261018", "features_differ": ["e2_holder_drop", "top10_conc_chg"], "fingerprint": FP,
          "candidates": {c: {"overlap_mean": v, "ann_diff": d} for c, v, d in
                         zip(HO.CANDIDATES, (1.0, 0.962, 1.0), (0.0, 0.0018, 0.0))}}
-    sec = "\n".join(HO.dso210_disclosure(x))
+    import holdout_render as R
+    sec = "\n".join(R.dso210_disclosure(x))
     for s in ("DSO210-R1-20261018", "AUTH:DSO210-PROCEED", "第 1 条", "按原文不成立", "由用户裁定继续", "差异来源已查明",
               "不是代码不一致", "量级可以忽略", "导出规则过滤", "源数据日期错误", "导出后的更新", "20241130", "20241208",
               "20240104", "446", "公告日早于报告期", "轻微前视", "96.2%", "0.18 个百分点", "e2_holder_drop"):
@@ -436,3 +437,17 @@ def test_render_from_json_keeps_original(tmp_path):
     p.write_text("{}", encoding="utf-8")
     with pytest.raises(SystemExit, match="不覆盖"):
         R.main(["--json", str(p), "--out", str(tmp_path / "COMBO_HOLDOUT_RESULTS.md")])
+
+
+def test_render_fixes_peak_placeholder_and_appends_disclosure(monkeypatch):
+    """补充九第 1 条 b：冻结模板里“峰值内存”一处漏了 f 前缀，原样输出占位符；render 换成实际数值，冻结文件不动。"""
+    import holdout_render as R
+    with open(os.path.join(ROOT, "vinf", "alpha", "holdout.py"), encoding="utf-8") as fh:
+        assert R.PEAK_PLACEHOLDER in fh.read()                                # 冻结文件里确实是这串字面量
+    monkeypatch.setattr(HO, "to_markdown", lambda out: "x " + R.PEAK_PLACEHOLDER + "（特征全部转成排名后 1.00 GB）\n")
+    md = R.render({"peak_gb": 3.456})
+    assert "峰值内存 3.46 GB" in md and "{_f(" not in md and "D-SO2-10 披露" not in md
+    x = {"ruling": "DSO210-R1-20261018", "features_differ": [], "fingerprint": FP,
+         "candidates": {c: {"overlap_mean": 1.0, "ann_diff": 0.0} for c in HO.CANDIDATES}}
+    md2 = R.render({"peak_gb": None, "dso210": x})
+    assert "峰值内存 — GB" in md2 and md2.rstrip().endswith("。") and "## D-SO2-10 披露" in md2
