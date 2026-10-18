@@ -22,7 +22,7 @@ DATES = ["20260105", "20260106", "20260107"]
 
 
 def _entry(**kw):
-    e = {"study": FAM, "purpose": "oneshot_2026", "status": "open", "max_uses": 2, "used": 0,
+    e = {"id": "Y2026-01", "study": FAM, "purpose": "oneshot_2026", "status": "open", "max_uses": 2, "used": 0,
          "approved_by": "user AUTH:Y2026-ONESHOT; prereg abc1234"}
     e.update(kw)
     return e
@@ -76,6 +76,13 @@ def test_entry_requirements(reg):
     reg(_entry())
     with pytest.raises(P.ResearchSealedError):
         P.check_holdout_access(FAM)
+    # 补充十四：两条 open → 拒绝；旧的 closed 条目排在前面也不被碰
+    reg(_entry(), _entry(id="Y2026-02"))
+    with pytest.raises(P.ResearchSealedError, match="不止一条"):
+        P.check_oneshot_2026_access(FAM, "20260102", "20261016")
+    reg(_entry(id="OLD", status="closed", used=2), _entry())
+    assert P.check_oneshot_2026_access(FAM, "20260102", "20261016") is True
+    assert reg.used() == [2, 1]
 
 
 def test_write_back_failure_denies(reg, monkeypatch):
@@ -136,8 +143,15 @@ class _Stop(Exception):
 
 @pytest.fixture
 def no_db(monkeypatch):
-    """守卫之后的第一步（读股票列表）直接停下：只测守卫，不需要数据库。"""
-    import research_engine as RE
+    """守卫之后的第一步（读股票列表）直接停下：只测守卫，不需要数据库。
+    research_engine 按文件路径从本检出加载、用独立的模块名（不取 sys.modules 里可能来自别的目录的同名模块：
+    本机全量运行时，需要数据库的测试可能先从另一份检出导入了旧版 research_engine）。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_research_engine_oneshot_test",
+                                                  os.path.join(ROOT, "scripts", "research_engine.py"))
+    RE = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(RE)
+    assert "seal_purpose" in RE.load_base.__code__.co_varnames
 
     def stop(con):
         raise _Stop()
