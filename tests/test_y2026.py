@@ -39,8 +39,17 @@ def _cfg(**over):
     for s in cfg["strategies"]:
         s["status"] = "frozen"
     cfg["rules"] = [dict(cfg["rules"][0], status="frozen", factors=[["a158_QTLU20", 1], ["a191_046", 1]])]
+    cfg["final_strategies"] = ["zscan_a191_095", "composite_drop_top_x"]
+    cfg["max_holdings"] = 10
     cfg.update(over)
     return cfg
+
+
+def _registry(**kw):
+    e = {"study": "y2026_oneshot", "purpose": "oneshot_2026", "status": "open", "max_uses": 1, "used": 0,
+         "approved_by": "user AUTH:Y2026-ONESHOT, prereg abc1234"}
+    e.update(kw)
+    return {"entries": [e]}
 
 
 def test_repo_config_is_not_runnable_yet_and_x_is_fixed():
@@ -55,7 +64,10 @@ def test_repo_config_is_not_runnable_yet_and_x_is_fixed():
     c = cfg["criteria"]
     assert c["strategy"] == {"ann_excess_gt": 0.0, "nw_t_ge": 2.0, "quarter_excess_ge": -0.08, "nw_lags": 10}
     assert c["rule"] == {"bottom_excess_lt": 0.0, "nw_t_le": -2.0}
-    with pytest.raises(RuntimeError, match="没冻结"):
+    assert cfg["final_strategies"] is None and cfg["max_holdings"] is None                # 名额留空，由用户定
+    assert len(cfg["strategies"]) == 4                                                     # 现在不砍掉任何一个
+    assert "让出名额" in s["so02_candidate_1"]["source"]
+    with pytest.raises(RuntimeError, match="final_strategies"):
         Y.active(cfg)
 
 
@@ -74,12 +86,24 @@ def test_config_validation(tmp_path):
         Y.load_config(str(p))
     too_many = _cfg()
     too_many["strategies"] += [dict(too_many["strategies"][0], id=f"x{i}") for i in range(2)]
+    too_many["final_strategies"] += ["x0", "x1"]
     with pytest.raises(RuntimeError, match="最多 3 个策略"):
         Y.active(too_many)
+    with pytest.raises(RuntimeError, match="max_holdings"):
+        Y.active(_cfg(max_holdings=None))
+    with pytest.raises(RuntimeError, match="超过持股上限"):
+        Y.active(_cfg(max_holdings=5))
     c = _cfg()
-    c["strategies"].append({"id": "so02", "status": "conditional", "kind": "holdout_candidate", "cid": "x"})
+    c["strategies"].append({"id": "so02", "status": "conditional", "kind": "holdout_candidate", "cid": "x", "K": 10})
     assert [s["id"] for s in Y.active(c)[0]] == ["zscan_a191_095", "composite_drop_top_x"]
+    c["final_strategies"].append("so02")
+    with pytest.raises(RuntimeError, match="封存段检验"):                                  # 没通过：不能入选
+        Y.active(c)
     assert len(Y.active(c, holdout_passed=True)[0]) == 3
+    p2 = _cfg()
+    p2["strategies"][1]["status"] = "pending"
+    with pytest.raises(RuntimeError, match="还没冻结"):
+        Y.active(p2)
 
 
 def test_drop_top_mines_and_bottom():
@@ -152,21 +176,25 @@ def test_runner_preflight_and_full_run(tmp_path, base):
     pend["rules"][0]["status"] = "pending"
     p3, sha3 = _write_cfg(tmp_path, pend, "cfg3.json")
     with pytest.raises(RuntimeError, match="没冻结"):
-        R.main(args, loader=_no_load, config_path=p3, config_sha=sha3)
+        R.main(args, loader=_no_load, config_path=p3, config_sha=sha3, registry=_registry())
+    for reg, msg in ((_registry(approved_by="user AUTH:Y2026-ONESHOT"), "预登记提交号"),     # 补充六第 2 条
+                     (_registry(approved_by=None), "预登记提交号"),
+                     (_registry(max_uses=2), "守卫调用次数"), (_registry(used=1), "used"),
+                     (_registry(purpose="holdout_2425"), "应为 1"), ({"entries": []}, "应为 1")):
+        with pytest.raises(RuntimeError, match=msg):
+            R.main(args, loader=_no_load, config_path=p, config_sha=sha, registry=reg)
     (tmp_path / "t.jsonl").write_text(json.dumps({"params": {"family": "y2026_oneshot"}}) + "\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="只检验一次"):
-        R.main(args, loader=_no_load, config_path=p, config_sha=sha)
+        R.main(args, loader=_no_load, config_path=p, config_sha=sha, registry=_registry())
     (tmp_path / "t.jsonl").unlink()
-    with pytest.raises(NotImplementedError, match="审查方裁定"):                       # 读取方式等裁定
-        R.load_local("y2026_oneshot", ["20260102", "20261016"])
     calls = []
 
-    def loader(family, window):
-        calls.append((family, tuple(window)))
+    def loader(family, window, pit):
+        calls.append((family, tuple(window), pit))
         return base
     comp = np.random.default_rng(1).normal(size=(base["T"], base["N"]))
-    rc = R.main(args, loader=loader, config_path=p, config_sha=sha, scores={"composite": comp})
-    assert rc == 0 and calls == [("y2026_oneshot", ("20260102", "20261016"))]
+    rc = R.main(args, loader=loader, config_path=p, config_sha=sha, scores={"composite": comp}, registry=_registry())
+    assert rc == 0 and calls == [("y2026_oneshot", ("20260102", "20261016"), ())]
     recs = [json.loads(x) for x in (tmp_path / "t.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [r["factor"] for r in recs] == ["zscan_a191_095", "composite_drop_top_x", "L1_bottom10"]
     assert all(r["params"]["family"] == "y2026_oneshot" and r["range"] == ["20260102", "20261016"] for r in recs)
@@ -175,7 +203,40 @@ def test_runner_preflight_and_full_run(tmp_path, base):
     assert js["config_sha256"] == sha and js["holdout_candidate_kept"] is False
     assert "zscan_a191_095" in md and "显著" not in md and "有效" not in md
     with pytest.raises(RuntimeError, match="已存在|只检验一次"):
-        R.main(args, loader=loader, config_path=p, config_sha=sha, scores={"composite": comp})
+        R.main(args, loader=loader, config_path=p, config_sha=sha, scores={"composite": comp}, registry=_registry())
+
+
+def test_load_local_goes_through_oneshot_guard(monkeypatch):
+    """读数据接上 oneshot_2026 守卫：load_base 带 seal_purpose = oneshot_2026；用 PIT 网格时 PITGrids 也带上，守卫调用 2 次。"""
+    import research_engine as RE
+    import y2026_run as R
+    from vinf.bt import engine2
+    from vinf.data import core
+    from vinf.data import pit_grids as PG
+    seen = {}
+
+    class Con:
+        def close(self):
+            seen["closed"] = True
+    monkeypatch.setattr(core, "connect_ro", lambda: Con())
+
+    def lb(con, start, end, family, seal_purpose):
+        seen["load_base"] = (start, end, family, seal_purpose)
+        return {"dates": ["20260105"], "codes": ["600000"], "T": 1, "N": 1}
+    monkeypatch.setattr(RE, "load_base", lb)
+    monkeypatch.setattr(engine2, "augment_base", lambda b, con: b)
+
+    class G:
+        def __init__(self, con, dates, codes, *, family, seal_purpose):
+            seen["pit"] = (family, seal_purpose)
+
+        def top10(self):
+            return {"top10_ratio": "g"}
+    monkeypatch.setattr(PG, "PITGrids", G)
+    b = R.load_local("y2026_oneshot", ["20260102", "20261016"], ("top10",))
+    assert seen["load_base"] == ("20260102", "20261016", "y2026_oneshot", "oneshot_2026")
+    assert seen["pit"] == ("y2026_oneshot", "oneshot_2026") and b["top10_ratio"] == "g" and seen["closed"]
+    assert R.guard_calls(()) == 1 and R.guard_calls(("top10",)) == 2
 
 
 def test_holdout_candidate_kept_only_if_survived(tmp_path):

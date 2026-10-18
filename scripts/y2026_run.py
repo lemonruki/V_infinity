@@ -7,15 +7,15 @@
 运行前依次核对（任何一项不通过就停下，不读数据）：
 1. docs/Y2026_CONFIG.json 的 sha256 与预登记写死的 CONFIG_SHA256 一致（预登记之前 CONFIG_SHA256 为空 → 拒绝），
    配置里的 prereg_commit 不为空；
-2. --auth 等于配置里的授权号（用户另签 AUTH:Y2026-ONESHOT）；
-3. 候选：没有 pending 的条目；最多 3 个策略 + 2 条规则；SO-02 候选 ① 只在 --holdout-results 里它的判定为“存活”时保留；
+2. --auth 等于配置里的授权号（用户已签发 AUTH:Y2026-ONESHOT）；
+3. 候选：最终名单（最多 3 个）和持股上限由用户定好；名单里没有 pending；SO-02 组合候选 ① 只在 --holdout-results 里
+   它的判定为“存活”时才能入选；规则（最多 2 条）都已冻结；
 4. 输出文件还不存在、台账里还没有 family = y2026_oneshot 的记录（只检验一次）；
-5. 用到 SO-02 候选 ① 时 LightGBM 已安装（没装直接报错，不降级）。
-然后读一次本机 2026-01-02..2026-10-16，算统计量，每个策略、每条规则各登记 1 次试验，写出 Markdown 与同名 JSON。
-
-**数据读取还没接上（需要审查方裁定，红线 4 不改守卫）**：现有守卫下，非 A1016 家族读 2023-12-29 以后要过
-check_holdout_access（只认 purpose = holdout_2425 的条目），读 2026 年还要过 guard_range(unseal=True)；PITGrids 的 s10_guard
-对 2026 年不提供解封参数，所以 PIT 类网格（排雷名单里的资金流等因子要用）目前读不了 2026 年。load_local 在裁定之前直接报错。
+5. 注册表（只读核对，不改）：有且只有一条 study = y2026_oneshot、purpose = oneshot_2026、status = open 的条目，
+   max_uses = 本次读取的守卫调用次数、used = 0，approved_by 里带有预登记提交号（补充六第 2 条）；
+6. 用到 SO-02 候选 ① 时 LightGBM 已安装（没装直接报错，不降级）。
+然后经 oneshot_2026 守卫读一次本机 2026-01-02..2026-10-16（[守卫] PR：load_base 一次；要用 PIT 网格时 PITGrids 再一次，
+都不读窗口前），算统计量，每个策略、每条规则各登记 1 次试验，写出 Markdown 与同名 JSON。
 """
 import argparse
 import json
@@ -30,10 +30,50 @@ CONFIG_SHA256 = None                    # 预登记推送时写死（docs/Y2026_
 STUDY = "y2026_oneshot"
 
 
-def load_local(family, window):
-    raise NotImplementedError(
-        "2026 年的本机读取还没接上：现有守卫要求 holdout_2425 条目、PITGrids 不能解封 2026 年。"
-        "需要审查方裁定读取方式（守卫不改，红线 4），预登记里写明后再接上")
+PURPOSE = "oneshot_2026"
+
+
+def guard_calls(pit_tables=()):
+    """本次读取经过的 oneshot_2026 守卫次数：load_base 一次，用到 PIT 网格时 PITGrids 构造再一次。"""
+    return 1 + (1 if pit_tables else 0)
+
+
+def load_local(family, window, pit_tables=()):
+    """本机库经 oneshot_2026 守卫读 window（[守卫] PR）。不读窗口前：特征的回看期在窗口内，开头几天算不出来。
+    pit_tables：要用的 PIT 网格（PITGrids 的方法名），预登记定稿时按最终候选的特征填；默认不读。"""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    from research_engine import load_base
+    from vinf.bt.engine2 import augment_base
+    from vinf.data.core import connect_ro
+    con = connect_ro()
+    try:
+        base = augment_base(load_base(con, start=window[0], end=window[1], family=family, seal_purpose=PURPOSE), con)
+        if pit_tables:
+            from vinf.data.pit_grids import PITGrids
+            g = PITGrids(con, [str(d) for d in base["dates"]], base["codes"], family=family, seal_purpose=PURPOSE)
+            for name in pit_tables:
+                base.update(getattr(g, name)())
+    finally:
+        con.close()
+    return base
+
+
+def check_registry(reg, family, prereg_commit, n_calls):
+    """读之前核对注册表（只读，不改）：一条 open 的 oneshot_2026 条目，max_uses = 守卫调用次数、used = 0，
+    approved_by 里带有预登记提交号。"""
+    es = [e for e in reg.get("entries", []) if e.get("study") == family and e.get("purpose") == PURPOSE
+          and e.get("status") == "open"]
+    if len(es) != 1:
+        raise RuntimeError(f"注册表里 study={family}、purpose={PURPOSE}、status=open 的条目有 {len(es)} 条（应为 1）："
+                           "等预登记定稿后由用户登记；没有读数据")
+    e = es[0]
+    if int(e.get("max_uses", 1)) != n_calls or int(e.get("used", 0)) != 0:
+        raise RuntimeError(f"oneshot_2026 条目 max_uses={e.get('max_uses', 1)}、used={e.get('used', 0)}；应为 "
+                           f"max_uses={n_calls}（本次读取的守卫调用次数）、used=0：没有读数据")
+    ab = e.get("approved_by")
+    if not isinstance(ab, str) or not prereg_commit or str(prereg_commit) not in ab:
+        raise RuntimeError(f"oneshot_2026 条目的 approved_by（{ab!r}）里没有预登记提交号 {prereg_commit}：没有读数据")
+    return e
 
 
 def check_ledger(path, family):
@@ -79,7 +119,7 @@ def to_markdown(out, cfg, sha):
     return "\n".join(L) + "\n"
 
 
-def main(argv=None, loader=None, config_path=None, config_sha=None, scores=None, rule_masks=None):
+def main(argv=None, loader=None, config_path=None, config_sha=None, scores=None, rule_masks=None, registry=None):
     ap = argparse.ArgumentParser(description="2026 年一次性检验（只在本机运行）")
     ap.add_argument("--data", required=True, help="只接受 local")
     ap.add_argument("--auth", required=True, help="用户签发的授权号（AUTH:Y2026-ONESHOT）")
@@ -113,9 +153,14 @@ def main(argv=None, loader=None, config_path=None, config_sha=None, scores=None,
         check_ledger(EXPERIMENTS_P, cfg["family"])
     else:
         check_ledger(trials_path, cfg["family"])
-    if any(s["kind"] == "holdout_candidate" for s in strategies):                               # 5
+    pit = tuple(cfg.get("pit_tables") or ())
+    if registry is None:                                                                        # 5
+        from vinf.research.protocol import _load_registry
+        registry = _load_registry()
+    check_registry(registry, cfg["family"], cfg["prereg_commit"], guard_calls(pit))
+    if any(s["kind"] == "holdout_candidate" for s in strategies):                               # 6
         import lightgbm  # noqa: F401
-    base = (loader or load_local)(cfg["family"], cfg["window"])
+    base = (loader or load_local)(cfg["family"], cfg["window"], pit)
     out = Y.run(base, cfg, strategies, rules, scores=scores, rule_masks=rule_masks)
     out.update({"config_sha256": sha, "prereg_commit": cfg["prereg_commit"], "holdout_candidate_kept": passed})
     from vinf.alpha import trials

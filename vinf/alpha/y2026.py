@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """2026 年一次性检验（SO-20261018-01 第三节 4）：候选配置、打分、判定。**预登记延后**；只在本机由 Zcode 运行（scripts/y2026_run.py）。
 
-- 配置：docs/Y2026_CONFIG.json。正式候选最多 3 个策略 + 2 条规则；运行时只用 status = frozen 的条目，pending 的条目
-  在预登记前必须冻结或删掉（还有 pending 的就不运行），conditional 的条目（SO-02 候选 ①）只在封存段检验通过时保留。
+- 配置：docs/Y2026_CONFIG.json。正式候选最多 3 个策略 + 2 条规则。策略名额（final_strategies）和持股上限（max_holdings）
+  由用户在封存段检验和合成器结果出来后决定，留空就不运行；选中的策略必须是 frozen，conditional 的（SO-02 组合候选 ①）
+  只有通过 2024–2025 封存段检验才能入选，没通过就让出名额；规则必须是 frozen；每个选中策略的 K ≤ max_holdings。
 - 数据：2026-01-02..2026-10-16，只读一次（窗口前的数据一律不读：2024–2025 是封存段）。特征的回看期全部落在窗口内，
   所以第一个调仓日 = 窗口内第一个所有用到的特征都算得出来的交易日（按配置里因子的 lookback 计算，结果写进报告）。
 - 策略判定（三条都满足 → 存活，否则淘汰，算不出 → 无法评估）：扣费后年化超额 > 0；逐日超额的 Newey-West t ≥ 2.0；
@@ -52,17 +53,36 @@ def load_config(path=CONFIG_PATH):
 
 
 def active(cfg, holdout_passed=False):
-    """运行时用到的策略和规则：frozen 的全部；conditional 的只在封存段检验通过时保留。还有 pending 的就报错。"""
-    pend = [x["id"] for x in cfg["strategies"] + cfg["rules"] if x["status"] == "pending"]
+    """运行时用到的策略和规则（补充五第 3 条）：
+    - final_strategies：用户定的最终名单（最多 3 个），留空就不运行；名单里的策略必须是 frozen，
+      conditional 的（SO-02 组合候选 ①）只有封存段检验通过才能入选，没通过就拒绝（名额让出，由用户重定名单）；
+    - max_holdings：用户定的持股上限，留空就不运行；每个入选策略的 K ≤ max_holdings；
+    - 规则全部用上（最多 2 条），必须是 frozen。"""
+    final = cfg.get("final_strategies")
+    if not final:
+        raise RuntimeError("最终策略名单（final_strategies）还没定：由用户在封存段检验和合成器结果出来后决定；不运行")
+    cap = cfg.get("max_holdings")
+    if not isinstance(cap, int) or isinstance(cap, bool) or cap < 1:
+        raise RuntimeError("持股上限（max_holdings）还没定：由用户决定；不运行")
+    if len(final) != len(set(final)) or len(final) > MAX_STRATEGIES or len(cfg["rules"]) > MAX_RULES:
+        raise RuntimeError(f"正式候选最多 {MAX_STRATEGIES} 个策略 + {MAX_RULES} 条规则（现在 {len(final)} + {len(cfg['rules'])}）：不运行")
+    by = {s["id"]: s for s in cfg["strategies"]}
+    strat = []
+    for sid in final:
+        s = by.get(sid)
+        if s is None:
+            raise RuntimeError(f"名单里的 {sid} 不在配置里：不运行")
+        if s["status"] == "pending":
+            raise RuntimeError(f"名单里的 {sid} 还没冻结：不运行")
+        if s["status"] == "conditional" and not holdout_passed:
+            raise RuntimeError(f"{sid} 没有通过 2024–2025 封存段检验，不能入选（名额让出，由用户重定名单）：不运行")
+        if int(s.get("K", 0)) > cap:
+            raise RuntimeError(f"{sid} 的 K = {s.get('K')} 超过持股上限 {cap}：不运行")
+        strat.append(s)
+    pend = [r["id"] for r in cfg["rules"] if r["status"] != "frozen"]
     if pend:
-        raise RuntimeError(f"还有没冻结的候选 / 规则 {pend}：预登记前必须冻结或删掉；不运行")
-    strat = [s for s in cfg["strategies"] if s["status"] == "frozen" or (s["status"] == "conditional" and holdout_passed)]
-    rules = [r for r in cfg["rules"] if r["status"] == "frozen"]
-    if len(strat) > MAX_STRATEGIES or len(rules) > MAX_RULES:
-        raise RuntimeError(f"正式候选最多 {MAX_STRATEGIES} 个策略 + {MAX_RULES} 条规则（现在 {len(strat)} + {len(rules)}）：不运行")
-    if not strat and not rules:
-        raise RuntimeError("没有可运行的候选")
-    return strat, rules
+        raise RuntimeError(f"规则 {pend} 还没冻结：不运行")
+    return strat, list(cfg["rules"])
 
 
 # ---------------- 打分 ----------------
