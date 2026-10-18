@@ -41,7 +41,8 @@ SCORE = [6.0, 5.0, 4.0, 3.0, 9.0, 1.0]
 
 def _hand_base(T=10):
     N = len(CODES)
-    dates = [f"202601{d:02d}" for d in (5, 6, 7, 8, 9, 12, 13, 14, 15, 16)][:T]
+    import pandas as pd
+    dates = [d.strftime("%Y%m%d") for d in pd.bdate_range("2026-01-05", periods=T)]
     one = np.ones((T, N))
     b = dict(dates=dates, T=T, N=N, codes=np.array(CODES),
              board=np.array([2, 2, 2, 2, 1, 2]),
@@ -196,6 +197,64 @@ def test_r2_exit_suspension_deferred_and_delist(feats):
     b2 = _hand_base()
     b2["delist"][4:, 0] = True
     assert SH.slot_path(b2, 0, t, H, 9)["ret"] == -1.0
+
+
+def test_r7_stale_exit_symmetric(feats, env):
+    """R-20261019-07 七：顺延满 20 个交易日仍停牌 → 最近收盘价结算、stale_exit，不追溯；
+    候选与对照池同一规则；两者都卖完才结算。"""
+    b = _hand_base(T=32)
+    t, H = 2, 2                                # 退出日 x=5
+    b["chfq"][4, 1] = 11.0
+    b["traded"][5:28, 1] = False               # 600002 从 5 停到 27，28 复牌
+    b["ohfq"][5:28, 1] = np.nan
+    b["chfq"][5:28, 1] = np.nan
+    b["ohfq"][28, 1] = 30.0                    # 复牌价不得被追溯
+    assert SH.slot_path(b, 1, t, H, 24)["exit_t"] is None          # 顺延 19 日：仍挂着
+    s = SH.slot_path(b, 1, t, H, 31)
+    assert (s["flag"], s["exit_t"], s["defer_days"]) == ("stale_exit", 25, 20)
+    assert s["ret"] == pytest.approx(_gain(11.0), abs=1e-12)
+    cand = SH.cohort_path(b, t, H, ["600002"], 1, 31)
+    bench = SH.bench_path(b, t, H, 31)
+    row = [p for p in bench["per_stock"] if p["code"] == "600002"][0]
+    assert row == cand["per_stock"][0]                              # 同一规则、同一结果
+    assert bench["exit_t"] == cand["exit_t"] == 25
+    # 候选（600001）在 5 日卖完，但对照池里 600002 未结 → 批次不结算，直到 25 日
+    with open(env["plans"], "a", encoding="utf-8") as f:
+        for d in b["dates"][10:]:
+            f.write(json.dumps({"date": d, "hash": "h" + d, "targets": []}) + "\n")
+    env["base"] = b
+    cfg = os.path.join(os.path.dirname(env["cfg"]), "c7.json")
+    with open(cfg, "w", encoding="utf-8") as f:
+        json.dump({"channel": "production_planfill",
+                   "candidates": [_cand(K=1, H=2, feats=(("shd_amt", 1),))]}, f)
+    _run(env, b["dates"][2], cfg=cfg)          # 选中 600001（amount 最大的主板股）
+    assert _run(env, b["dates"][24], cfg=cfg)["metrics"]["n_settled"] == 0
+    assert _run(env, b["dates"][25], cfg=cfg)["metrics"]["n_settled"] == 1
+    rets = SH._read_jsonl(os.path.join(env["out"], "S01", "returns.jsonl"))
+    assert rets[0]["decision_date"] == b["dates"][2] and rets[0]["exit_date"] == b["dates"][5]
+
+
+def test_r8_multi_feature_min_coverage(feats, monkeypatch):
+    """R-20261019-07 八：至少一半特征有值才参与排名，按有值特征平均。"""
+    nan = np.nan
+    f2 = np.array([1.0, nan, 3.0, nan, 0.0, 5.0])
+    f3 = np.array([2.0, nan, nan, 1.0, 0.0, 4.0])
+    monkeypatch.setitem(registry.REGISTRY, "shd_f2",
+                        _feat("shd_f2", lambda v: np.tile(f2, (v["T"], 1))))
+    monkeypatch.setitem(registry.REGISTRY, "shd_f3",
+                        _feat("shd_f3", lambda v: np.tile(f3, (v["T"], 1))))
+    b = _hand_base()
+    # 三个特征：600002 只有 1 个有值（<1.5）→ 不排名；600003、000004 各 2 个 → 排名
+    p3 = SH.pick(b, 2, _cand(K=6, feats=(("shd_amt", 1), ("shd_f2", 1), ("shd_f3", 1))))[0]
+    assert sorted(p["code"] for p in p3) == ["000004", "600001", "600003", "600006"]
+    sc = {p["code"]: p["score"] for p in p3}
+    # 股票池 5 只：amt 百分位 600001 1.0, 600003 .6, 000004 .4, 600006 .2；
+    # f2 有值 3 只（600001 1/3, 600003 2/3, 600006 1）；f3 有值 3 只（000004 1/3, 600001 2/3, 600006 1）
+    assert sc == pytest.approx({"600001": (1.0 + 1 / 3 + 2 / 3) / 3, "600003": (.6 + 2 / 3) / 2,
+                                "000004": (.4 + 1 / 3) / 2, "600006": (.2 + 1 + 1) / 3})
+    # 两个特征：1 个有值即达一半 → 600002 参与（只按 amt 百分位）
+    p2 = SH.pick(b, 2, _cand(K=6, feats=(("shd_amt", 1), ("shd_f2", 1))))[0]
+    assert {p["code"]: p["score"] for p in p2}["600002"] == pytest.approx(.8)
 
 
 def test_r4_daily_path_compounds_to_cohort_return(feats):

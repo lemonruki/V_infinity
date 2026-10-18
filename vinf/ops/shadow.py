@@ -11,17 +11,18 @@
   t 日有成交、t 日未退市、未复权收盘价 ≥ 2 元、总市值 ≥ 10 亿（ExecConfig 默认值）。
 - 一.未成交（t+1 开盘涨停、停牌、已退市）：该名额当期按现金计、收益 0，不从均值剔除；
   批次收益 = 各名额等权（每个 1/K）之和（名单不足 K 只，空名额也按现金）。另报成交率。
-- 二.退出日（t+1+H）停牌：顺延到第一个可交易日的开盘价卖出，记录顺延天数；
-  持有期内（含顺延期）退市 → −1。
-- 三.多特征：只复现已登记的策略定义（registry 特征，如 zscan_strata），不新造合成；
-  需要合成时 = 冻结方向（sign）下的股票池内截面百分位等权平均（不接受 weight）。
+- 二/七.退出日（t+1+H）停牌：顺延到第一个可交易日的开盘价卖出，记录顺延天数；顺延满
+  20 个开市日仍停牌 → 按最近收盘价结算（扣卖出费）并标记 stale_exit，复牌后不追溯。
+  候选与对照池同一规则（同一函数）；两者都卖完才结算。持有期内（含顺延期）退市 → −1。
+- 三/八.多特征：只复现已登记的策略定义（registry 特征，如 zscan_strata），不新造合成；
+  需要合成时 = 冻结方向（sign）下的股票池内截面百分位等权平均（不接受 weight）；
+  当天至少一半特征有值才参与排名，按有值特征平均。
 - 四.重叠批次：每个决策日一批独立记账；某日组合收益 = 当日所有在持批次日收益的等权平均；
   另报各起始相位（相位 = 距该候选首个决策日的开市日数 mod H）的复利结果。
 - 费率 = A1016：佣金 FEE（万 2.5）+ 按日期的印花税/过户费（engine2.fees_at）+ 滑点
   ExecConfig.slip，买卖两侧都收。没有名义本金，最低佣金 5 元不计（30 万/10 只时
   单笔佣金 7.5 元，本来就不触发）。
-- 对照 = 同日同口径主板股票池等权（规则同上，K = 池内股票数）。对照里仍在顺延的股票
-  按最近收盘价计价（bench_n_open 记数），不阻塞结算。
+- 对照 = 同日同口径主板股票池等权（规则同上，K = 池内股票数）。
 - 批次内逐日按收盘价（chfq）盯市，退出日按卖出净值；逐日收益连乘 = 批次净收益。
 
 隔离：只读 A1016 账本（确认当日计划已入账），不实例化 FrozenLedger（它会建目录），
@@ -39,6 +40,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 CONFIG_PATH = os.path.join(REPO_ROOT, "config", "shadow_v1.json")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 WINDOW_MIN_DAYS = 120                    # 与 plan_next_day 相同的最短窗口
+MAX_DEFER_DAYS = 20                      # R-20261019-07 七：退出顺延上限（开市日）
 
 
 # ---------- 配置 ----------
@@ -128,8 +130,9 @@ def _pct_rank(x, mask):
 
 
 def candidate_score(base, t, feats, elig):
-    """t 日综合分：单特征 = sign×值；多特征 = 各特征 sign×值 在股票池内的百分位等权平均
-    （某特征缺失的股票按其余特征平均）。股票池外为 NaN。"""
+    """t 日综合分：单特征 = sign×值；多特征 = 各特征 sign×值 在股票池内的百分位等权平均。
+    R-20261019-07 八：当天至少一半特征有值才参与排名（按有值特征平均），不足一半为 NaN。
+    （特征自身对缺值的规定在 registry 定义里，原样复现。）股票池外为 NaN。"""
     if len(feats) == 1:
         f, s = feats[0]
         v = s * f.compute(base)[t]
@@ -142,7 +145,8 @@ def candidate_score(base, t, feats, elig):
         ok = np.isfinite(r)
         num[ok] += r[ok]
         den[ok] += 1
-    out = np.where(den > 0, num / np.where(den > 0, den, 1), np.nan)
+    enough = (den > 0) & (2 * den >= len(feats))
+    out = np.where(enough, num / np.where(den > 0, den, 1), np.nan)
     out = np.round(out, 12)                 # 浮点求和次序造成的伪差异不影响并列判定
     out[~elig] = np.nan
     return out
@@ -202,6 +206,13 @@ def slot_path(base, j, t, H, t_end):
         c = float(base["chfq"][d, j])
         if np.isfinite(c) and c > 0:
             v = c / cost
+        if d - x >= MAX_DEFER_DAYS:
+            # R-20261019-07 七：顺延满 20 个交易日仍停牌 → 按最近收盘价结算（扣卖出费），
+            # 标记 stale_exit，复牌后不追溯
+            _, fs = _fee_rates(base["dates"][e], base["dates"][d])
+            vals[d] = v * (1 - fs)
+            return {"filled": True, "flag": "stale_exit", "exit_t": d,
+                    "defer_days": d - x, "ret": vals[d] - 1.0, "values": vals}
         vals[d] = v
     return {"filled": True, "flag": "open", "exit_t": None,
             "defer_days": max(0, t_end - x + 1), "ret": None, "values": vals}
@@ -372,8 +383,8 @@ def _process_candidate(base, cand, sha, decision_date, a_plan, cdir, now_iso):
             by_day.setdefault(tt, []).append((r, bd.get(tt, b_after)))
         if d in done_dates:
             continue
-        if not cp["done"]:
-            n_pending += 1
+        if not cp["done"] or (bp is not None and not bp["done"]):
+            n_pending += 1                                # 候选或对照仍在顺延（≤20 日）
             continue
         bench_ret = bp["value"] - 1.0 if bp else None
         new_rets.append({
