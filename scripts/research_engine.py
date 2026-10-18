@@ -7,7 +7,7 @@
 被 st_study_v2 与任务 1-4 复用。
 """
 import sys, os, time
-sys.path.insert(0, r"D:\stockdb\vinf_factors")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np
 import pandas as pd
