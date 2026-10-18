@@ -93,5 +93,63 @@ def test_unparseable_file_is_never_written(regfile, monkeypatch):
     regfile.write_text("not json", encoding="utf-8")
     reg = P._load_registry()
     assert reg["entries"] == [] and P.registry_for_file(reg) is None
-    P._save_registry_entry(reg, dict(HOLD))                           # 即使有人试图保存也不覆盖
+    with pytest.raises(P.ResearchSealedError, match="认不出"):         # 即使有人试图保存也不覆盖，并且拒绝
+        P._save_registry_entry(reg, dict(HOLD))
     assert regfile.read_text(encoding="utf-8") == "not json"
+
+
+# ---- 写回失败即拒绝（审查方 10-18 12:10 批准；红线 4 的理由写在 PR 里）----
+
+@pytest.mark.parametrize("shape", ["list", "dict"])
+def test_save_failure_denies_access(regfile, monkeypatch, shape):
+    _write(regfile, [dict(HOLD), dict(SEAL)] if shape == "list" else {"entries": [dict(HOLD), dict(SEAL)]})
+    before = regfile.read_text(encoding="utf-8")
+
+    def boom(*a, **k):
+        raise PermissionError("文件被占用")
+    monkeypatch.setattr(P.os, "replace", boom)
+    with pytest.raises(P.ResearchSealedError, match="写回失败"):
+        P.check_holdout_access("fam_h")
+    with pytest.raises(P.ResearchSealedError):
+        P.guard_range("20260101", "20260131", unseal=True, study="s", purpose="p")
+    assert regfile.read_text(encoding="utf-8") == before                      # 注册表原样，没有写了一半的文件
+    assert not os.path.exists(str(regfile) + ".tmp")
+    monkeypatch.undo()
+    monkeypatch.setattr(P, "UNSEAL_REGISTRY", str(regfile))
+    monkeypatch.setattr(P, "UNSEAL_LOG_P", str(regfile.parent / "unseal_log.jsonl"))
+    monkeypatch.setattr(P, "_detect_caller", lambda: CALLER)
+    assert P.check_holdout_access("fam_h") is True                            # 能写回时照常放行，次数没有被白白用掉
+    ent = _read(regfile)[0] if shape == "list" else _read(regfile)["entries"][0]
+    assert ent["used"] == 1
+
+
+def test_save_write_error_denies_access(regfile, monkeypatch):
+    _write(regfile, [dict(HOLD)])
+    real_open = open
+
+    def bad_open(path, mode="r", *a, **k):
+        if str(path).endswith(".tmp") and "w" in mode:
+            raise OSError("磁盘已满")
+        return real_open(path, mode, *a, **k)
+    monkeypatch.setattr("builtins.open", bad_open)
+    with pytest.raises(P.ResearchSealedError, match="磁盘已满"):
+        P.check_holdout_access("fam_h")
+    monkeypatch.setattr("builtins.open", real_open)
+    assert _read(regfile)[0]["used"] == 0
+
+
+def test_readback_mismatch_denies_access(regfile, monkeypatch):
+    _write(regfile, {"entries": [dict(HOLD)]})
+    real = P._load_registry
+    calls = []
+
+    def stale():
+        calls.append(1)
+        r = real()
+        if len(calls) > 1:                                                   # 写回之后读回：模拟别的进程把它改回去了
+            for e in r["entries"]:
+                e["used"] = 0
+        return r
+    monkeypatch.setattr(P, "_load_registry", stale)
+    with pytest.raises(P.ResearchSealedError, match="读回"):
+        P.check_holdout_access("fam_h")

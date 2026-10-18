@@ -277,20 +277,38 @@ def _check_unseal_registry(study, purpose, requested_start="", requested_end="")
 
 
 def _save_registry_entry(reg, modified_entry):
-    """保存修改后的注册表条目（usage count / status 变更）。"""
+    """保存修改后的注册表条目（usage count / status 变更）。
+
+    失败即拒绝（审查方 10-18 12:10，SO-20261018-01 补充三第 2 条）：守卫在交出数据之前调用本函数，
+    使用次数写回注册表并读回确认之后才返回；写不回去（文件被占用、没有权限、原文件格式认不出、读回对不上）
+    → ResearchSealedError，守卫不放行、不交出数据。以前这里吞掉一切异常，写回失败时守卫照样放行，
+    一次性的授权可能被用不止一次。写入先写临时文件再 os.replace，不会留下写了一半的注册表。"""
+    for i, e in enumerate(reg.get("entries", [])):
+        if (e.get("study") == modified_entry.get("study")
+                and e.get("purpose") == modified_entry.get("purpose")):
+            reg["entries"][i] = modified_entry
+            break
+    out = registry_for_file(reg)                     # 按文件原来的顶层格式写回（列表还是列表）
+    if out is None:
+        raise ResearchSealedError("注册表格式认不出：不覆盖原文件，使用次数记不下来，拒绝访问")
+    tmp = UNSEAL_REGISTRY + ".tmp"
     try:
-        for i, e in enumerate(reg.get("entries", [])):
-            if (e.get("study") == modified_entry.get("study")
-                    and e.get("purpose") == modified_entry.get("purpose")):
-                reg["entries"][i] = modified_entry
-                break
-        out = registry_for_file(reg)                 # 按文件原来的顶层格式写回（列表还是列表）
-        if out is None:
-            return                                   # 原文件格式认不出：不覆盖
-        with open(UNSEAL_REGISTRY, "w", encoding="utf-8") as _fh:
+        with open(tmp, "w", encoding="utf-8") as _fh:
             json.dump(out, _fh, ensure_ascii=False, indent=1)
-    except Exception:
-        pass  # 保存失败不阻塞执行
+            _fh.flush()
+            os.fsync(_fh.fileno())
+        os.replace(tmp, UNSEAL_REGISTRY)
+    except Exception as ex:  # noqa: BLE001  任何写回失败都拒绝访问
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        raise ResearchSealedError(f"注册表写回失败（{type(ex).__name__}: {ex}）：使用次数记不下来，拒绝访问") from ex
+    back = [e for e in _load_registry().get("entries", [])
+            if e.get("study") == modified_entry.get("study") and e.get("purpose") == modified_entry.get("purpose")]
+    if not back or back[0].get("used") != modified_entry.get("used") or back[0].get("status") != modified_entry.get("status"):
+        raise ResearchSealedError("注册表写回后读回的使用次数对不上：拒绝访问")
 
 
 def guard_range(start, end, *, unseal=False, purpose="", study=""):
