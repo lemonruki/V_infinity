@@ -1,0 +1,279 @@
+# -*- coding: utf-8 -*-
+"""D-SO2-10：一致性核对没通过时的诊断脚本（差异明细）、影响评估脚本（2022–23 年持仓重合度与年化差）、
+封存段检验在核对没通过时的放行条件（合成数据；不读任何本机数据）。"""
+import copy
+import json
+import os
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from alpha_synth import make_base  # noqa: E402
+
+from vinf.alpha import holdout as HO  # noqa: E402
+from vinf.alpha import holdout_data as HD  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+
+
+@pytest.fixture(scope="module")
+def base():
+    """按快照规则过滤后的合成数据，截到 20231229（两边“相同”的起点）。"""
+    b, _ = make_base(T=1060, N=200, seed=73, ext=False)
+    d = b["dates"]
+    k = sum(1 for x in d if x <= "20231229")
+    b = {key: (v[:k] if isinstance(v, np.ndarray) and v.ndim == 2 and v.shape[0] == len(d) else v)
+         for key, v in b.items()}
+    b["dates"], b["T"] = list(d[:k]), k
+    b["board"] = np.full(b["N"], 2)
+    out, _ = HD.restrict_universe(b)
+    return out
+
+
+@pytest.fixture(scope="module")
+def spec(base):
+    import test_holdout_data as THD
+    HO.load_all()
+    return THD._features(HO.load_spec(), base, n_lib=3)
+
+
+def _write_spec(tmp_path, sp):
+    p = tmp_path / "spec.json"
+    p.write_text(json.dumps(sp, ensure_ascii=False, indent=1), encoding="utf-8")
+    return str(p), HO.file_sha256(str(p))
+
+
+# ---------------- (b) 差异明细 ----------------
+
+def test_diff_detail_counts_months_and_top(base):
+    import holdout_diff_detail as D
+    a = base["chfq"]
+    b = a.copy()
+    T = base["T"]
+    pts = [(T - 5, 3, 0.5), (T - 40, 7, 2.0), (100, 3, 0.01)]
+    for t, j, dv in pts:
+        b[t, j] += dv
+    b[50, 9] = np.nan if np.isfinite(a[50, 9]) else 1.0                      # 一个缺失位置不同
+    r = D.diff_detail(a, b, base["dates"], base["codes"])
+    assert r["n_value_diff"] == 3 and r["n_nan_mismatch"] == 1 and r["n_diff"] == 4
+    assert abs(r["share"] - 4 / a.size) < 1e-15 and r["n_codes"] == 3
+    assert [(x["date"], x["code"]) for x in r["top"]] == [(str(base["dates"][t]), str(base["codes"][j]))
+                                                         for t, j, _ in sorted(pts, key=lambda p: -p[2])]
+    assert abs(r["top"][0]["abs_diff"] - 2.0) < 1e-9 and r["top"][0]["local"] == float(a[T - 40, 7])
+    assert r["max_abs_diff"] == r["top"][0]["abs_diff"]
+    assert sum(r["by_month"].values()) == 4 and r["by_month"][str(base["dates"][T - 5])[:6]] >= 1
+    assert r["top_codes"][0] == {"code": str(base["codes"][3]), "n_diff": 2}
+    assert len(r["nan_examples"]) == 1
+    assert D.diff_detail(a, a.copy(), base["dates"], base["codes"]) is None
+    assert D.diff_detail(a, a + 1e-12, base["dates"], base["codes"]) is None          # 容差以内
+
+
+def test_diff_detail_script(tmp_path, base, spec):
+    import holdout_diff_detail as D
+    sp, sha = _write_spec(tmp_path, spec)
+    snap = dict(base)
+    snap["chfq"] = base["chfq"].copy()
+    snap["chfq"][-30:, 5] *= 1.01
+    fams = []
+
+    def ld(x):
+        def f(family):
+            fams.append(family)
+            return copy.deepcopy(x)
+        return f
+    out = tmp_path / "d.md"
+    rc = D.main(["--snapshot", "/x", "--out", str(out)], local_loader=ld(base), snap_loader=ld(snap), spec_path=sp,
+                spec_sha=sha)
+    rep = json.loads((tmp_path / "d.json").read_text(encoding="utf-8"))
+    md = out.read_text(encoding="utf-8")
+    assert rc == 0 and fams == [D.FAMILY, D.FAMILY] and rep["spec_sha256"] == sha and rep["end"] == "20231229"
+    assert set(rep["grids"]) == {"chfq"} and rep["grids"]["chfq"]["n_value_diff"] == 30
+    assert "mom_20" in rep["features"] and rep["features"]["mom_20"]["n_diff"] > 0
+    assert len(rep["features"]) + len(rep["features_same"]) == len(spec["features"])
+    assert "chfq" in md and "mom_20" in md and "由审查方裁定" in md and "显著" not in md
+    rc = D.main(["--snapshot", "/x", "--out", str(tmp_path / "e.md"), "--features", "mom_20"],
+                local_loader=ld(base), snap_loader=ld(snap), spec_path=sp, spec_sha=sha)
+    rep = json.loads((tmp_path / "e.json").read_text(encoding="utf-8"))
+    assert rc == 0 and list(rep["features"]) == ["mom_20"] and rep["features_same"] == []
+    with pytest.raises(ValueError, match="没有这些特征"):
+        D.main(["--snapshot", "/x", "--out", str(tmp_path / "f.md"), "--features", "nope"],
+               local_loader=ld(base), snap_loader=ld(snap), spec_path=sp, spec_sha=sha)
+
+
+def test_diff_detail_refuses_late_dates_and_other_codes(base, spec):
+    import holdout_diff_detail as D
+    late = dict(base)
+    late["dates"] = list(base["dates"][:-1]) + ["20240102"]
+    with pytest.raises(PermissionError):
+        D.detail(late, base, spec)
+    other = dict(base)
+    other["codes"] = list(base["codes"][::-1])
+    with pytest.raises(RuntimeError, match="股票列表"):
+        D.detail(other, base, spec)
+
+
+# ---------------- (c) 影响评估 ----------------
+
+def test_holdings_from_trades():
+    import holdout_impact_2223 as I
+    trades = [{"code": "A", "buy_t": 2, "sell_t": 5, "kind": "sell"},             # 第 5 天开盘卖出：收盘不再持有
+              {"code": "A", "buy_t": 2, "sell_t": -1, "kind": "buy"}]             # 买入记录不重复计
+    h = I.holdings(trades, [("B", 2), ("C", 4)], 8)                          # 期末还没卖的持仓
+    assert h[2] == set() and h[3] == {"A", "B"} and h[4] == {"A", "B"} and h[5] == {"B", "C"} and h[7] == {"B", "C"}
+
+
+def test_portfolio_mirror_equals_benchmark(base):
+    """影响评估用的组合与封存段检验的 benchmark.portfolio_daily 逐日收益完全相同；持仓与成交记录一致（调仓日继续持有的
+    旧持仓会和新买的 K 只同时在手，所以个别日子会多于 K 只）。"""
+    import holdout_impact_2223 as I
+    from vinf.alpha import benchmark as B
+    rng = np.random.default_rng(3)
+    score = rng.normal(size=(base["T"], base["N"]))
+    s0, s1 = B.window_idx(base["dates"], "20220104", "20231229")
+    ref, _, ref_trades = B.portfolio_daily(base, score, 10, 5, s0, s1)
+    got, trades, open_pos = I.portfolio(base, score, 10, 5, s0, s1)
+    np.testing.assert_array_equal(got, ref)
+    assert len(trades) == len(ref_trades) and open_pos
+    h = I.holdings(trades, open_pos, base["T"])
+    assert max(len(x) for x in h) <= 10 and sum(1 for x in h[s0 + 1:s1] if x) > 0.9 * (s1 - s0 - 1)
+    assert h[-1] == {c for c, _ in open_pos}
+
+
+def _side(held, ann, s0=0, s1=6, K=2):
+    return {"s0": s0, "s1": s1, "dates": [str(i) for i in range(s1)],
+            "candidates": {"c": {"K": K, "H": 2, "ann_return": ann, "held": held, "topk": {t: held[t] for t in range(s0, s1)}}}}
+
+
+def test_overlap_and_criteria():
+    import holdout_impact_2223 as I
+    a = [set(), {"x", "y"}, {"x", "y"}, set(), {"x"}, {"x", "y"}]
+    b = [set(), {"x", "y"}, {"x", "z"}, set(), {"x", "w"}, {"x", "y"}]
+    r = I.compare(_side(a, 0.10), _side(b, 0.095))["c"]
+    assert r["days"] == 4                                                   # t = 1..5，两边都空仓的第 3 天不计入
+    assert abs(r["overlap_mean"] - (1 + 0.5 + 0.5 + 1) / 4) < 1e-12 and r["overlap_min"] == 0.5
+    assert r["days_below_95"] == 2 and not r["ok_overlap"] and r["ok_ann_diff"]
+    same = I.compare(_side(a, 0.10), _side(a, 0.0901))["c"]                  # 差 0.99 个百分点：满足
+    assert same["overlap_mean"] == 1.0 and same["ok_overlap"] and same["ok_ann_diff"]
+    far = I.compare(_side(a, 0.10), _side(a, 0.0889))["c"]
+    assert not far["ok_ann_diff"]
+    with pytest.raises(RuntimeError, match="交易日"):
+        I.compare(_side(a, 0.1), _side(a, 0.1, s1=5))
+
+
+def test_impact_script_identical_and_perturbed(tmp_path, base, spec):
+    pytest.importorskip("lightgbm", reason="LightGBM 没装：lgbm 候选会直接报错（不降级），这里跳过")
+    import holdout_impact_2223 as I
+    from vinf.alpha import combo as C
+    sp, sha = _write_spec(tmp_path, spec)
+    out = tmp_path / "i.md"
+    rc = I.main(["--snapshot", "/x", "--out", str(out)], local_loader=lambda f: copy.deepcopy(base),
+                snap_loader=lambda f: copy.deepcopy(base), spec_path=sp, spec_sha=sha)
+    rep = json.loads((tmp_path / "i.json").read_text(encoding="utf-8"))
+    assert rc == 0 and rep["ok"] is True and set(rep["candidates"]) == set(HO.CANDIDATES)
+    for x in rep["candidates"].values():
+        assert x["overlap_mean"] == 1.0 and x["ann_diff"] == 0.0 and x["days"] > 300 and x["topk_overlap_mean"] == 1.0
+    assert rep["window"] == ["20220104", "20231229"] and rep["spec_sha256"] == sha
+    assert (C.FIRST_TEST, C.LAST_TEST) == ("20220104", "20231229")
+    md = out.read_text(encoding="utf-8")
+    assert "三个候选都满足" in md and "由审查方" in md and "显著" not in md
+    # 快照的价格被打乱 → 持仓大不相同 → 不满足，退出码 1
+    snap = dict(base)
+    rng = np.random.default_rng(0)
+    perm = rng.permutation(base["N"])
+    for k in ("chfq", "ohfq", "amount", "total_mv"):
+        snap[k] = base[k][:, perm].copy()
+    enet = [HO.CANDIDATES[0]]
+    rc2 = I.main(["--snapshot", "/x", "--out", str(tmp_path / "j.md")], local_loader=lambda f: copy.deepcopy(base),
+                 snap_loader=lambda f: copy.deepcopy(snap), spec_path=sp, spec_sha=sha, candidates=enet)
+    rep2 = json.loads((tmp_path / "j.json").read_text(encoding="utf-8"))
+    assert rc2 == 1 and rep2["ok"] is False and list(rep2["candidates"]) == enet
+    assert rep2["candidates"][enet[0]]["overlap_mean"] < 0.95
+
+
+def test_impact_refuses_late_dates(base, spec):
+    import holdout_impact_2223 as I
+    late = dict(base)
+    late["dates"] = list(base["dates"][:-1]) + ["20240102"]
+    with pytest.raises(PermissionError):
+        I.side(late, spec, [HO.CANDIDATES[0]])
+
+
+# ---------------- 封存段检验的放行条件 ----------------
+
+def _check_rep(tmp_path, sha, checks=None, name="check.json"):
+    p = tmp_path / name
+    c = {"dates_equal": True, "codes_equal": True, "universe_equal": True, "features_equal": False}
+    c.update(checks or {})
+    p.write_text(json.dumps({"ok": False, "spec_sha256": sha, "checks": c,
+                             "features": {"e2_holder_drop": {"ok": False}, "mom_20": {"ok": True}}}), encoding="utf-8")
+    return str(p)
+
+
+def _impact(tmp_path, sha, overlap=0.97, diff=-0.004, ok=True, cands=HO.CANDIDATES):
+    p = tmp_path / "impact.json"
+    p.write_text(json.dumps({"ok": ok, "spec_sha256": sha, "time": "t",
+                             "candidates": {c: {"overlap_mean": overlap, "overlap_min": 0.9, "ann_diff": diff}
+                                            for c in cands}}), encoding="utf-8")
+    return str(p)
+
+
+class _Loaded(Exception):
+    pass
+
+
+def _loaded(family):
+    raise _Loaded(family)
+
+
+def test_holdout_run_dso210_gate(tmp_path):
+    import holdout_run
+    import test_holdout as TH
+    _, sp, sha = TH._spec(tmp_path)
+    args = ["--data", "local", "--trials", str(tmp_path / "t.jsonl"), "--out", str(tmp_path / "o.md")]
+    kw = dict(registry=TH._registry(), spec_path=sp, spec_sha=sha, check_path=_check_rep(tmp_path, sha))
+    with pytest.raises(RuntimeError, match="没有通过"):                                   # 没有裁定编号：照旧停下
+        holdout_run.main(args, loader=TH._no_load, impact_path=_impact(tmp_path, sha), **kw)
+    a2 = args + ["--dso210-ruling", "D-SO2-10-R1"]
+    with pytest.raises(RuntimeError, match="影响评估报告"):
+        holdout_run.main(a2, loader=TH._no_load, impact_path=str(tmp_path / "none.json"), **kw)
+    with pytest.raises(RuntimeError, match="重新评估"):
+        holdout_run.main(a2, loader=TH._no_load, impact_path=_impact(tmp_path, "0" * 64), **kw)
+    for bad in (dict(overlap=0.949), dict(diff=0.0101), dict(diff=float("nan")), dict(ok=False)):
+        with pytest.raises(RuntimeError, match="不满足"):
+            holdout_run.main(a2, loader=TH._no_load, impact_path=_impact(tmp_path, sha, **bad), **kw)
+    with pytest.raises(RuntimeError, match="不是冻结的三个"):
+        holdout_run.main(a2, loader=TH._no_load, impact_path=_impact(tmp_path, sha, cands=HO.CANDIDATES[:2]), **kw)
+    kw2 = dict(kw, check_path=_check_rep(tmp_path, sha, {"codes_equal": False}, name="check_codes.json"))
+    with pytest.raises(RuntimeError, match="不适用"):
+        holdout_run.main(a2, loader=TH._no_load, impact_path=_impact(tmp_path, sha), **kw2)
+    with pytest.raises(RuntimeError, match="重新核对"):                                   # 核对报告对不上 SPEC：裁定也不放行
+        holdout_run.main(a2, loader=TH._no_load, impact_path=_impact(tmp_path, sha),
+                         **dict(kw, check_path=_check_rep(tmp_path, "0" * 64, name="check_sha.json")))
+    pytest.importorskip("lightgbm")
+    with pytest.raises(_Loaded):                                                         # 全部满足：才读数据
+        holdout_run.main(a2, loader=_loaded, impact_path=_impact(tmp_path, sha), **kw)
+    assert not (tmp_path / "t.jsonl").exists()
+
+
+def test_dso210_summary_and_report_line(tmp_path):
+    sha = HO.SPEC_SHA256
+    rep = json.loads(open(_check_rep(tmp_path, sha), encoding="utf-8").read())
+    s = HO.check_dso210(rep, " R1 ", _impact(tmp_path, sha), sha)
+    assert s["ruling"] == "R1" and s["features_differ"] == ["e2_holder_drop"] and set(s["candidates"]) == set(HO.CANDIDATES)
+    line = HO._check_line({"dso210": s})
+    assert "D-SO2-10" in line and "R1" in line and "e2_holder_drop" in line and "97.0%" in line
+    assert "已通过" in HO._check_line({})
+    with pytest.raises(RuntimeError, match="裁定编号"):
+        HO.check_dso210(rep, "  ", _impact(tmp_path, sha), sha)
+
+
+def test_prereg_dso210_section():
+    with open(os.path.join(ROOT, "docs", "HOLDOUT_PREREG.md"), encoding="utf-8") as fh:
+        pre = fh.read()
+    sec = pre.split("## D-SO2-10")[1]
+    assert "差异归因于导出后的数据更新；三个候选在 2022–23 年每日 Top-K 持仓平均重合度 ≥ 95%；Top-K 扣费年化差 ≤ 1 个百分点。" in sec
+    assert "不改冻结 SPEC 的特征定义和模型" in sec and HO.SPEC_SHA256 in sec
+    assert HO.DSO210_MIN_OVERLAP == 0.95 and HO.DSO210_MAX_ANN_DIFF == 0.01

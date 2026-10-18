@@ -49,6 +49,8 @@ DSO29_BASIS = "62ccaee"
 UNIVERSE_CHECK = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                               "review", "outbox", "HOLDOUT_UNIVERSE_CHECK.json")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+IMPACT_REPORT = os.path.join(ROOT, "review", "outbox", "HOLDOUT_IMPACT_2223.json")   # D-SO2-10 影响评估报告
+DSO210_MIN_OVERLAP, DSO210_MAX_ANN_DIFF = 0.95, 0.01
 SPEC_PATH = os.path.join(ROOT, "docs", "HOLDOUT_SPEC.json")
 SPEC_SHA256 = "6d8bf9671e9907b75cf9c6cea941489d99835d427f2f057b474466f73dfdecbf"
 
@@ -162,6 +164,14 @@ def verify_code(spec, root=ROOT):
     return True
 
 
+class UniverseCheckFailed(RuntimeError):
+    """一致性核对报告存在、对应当前 SPEC，但没有通过（report 属性是报告本身）。"""
+
+    def __init__(self, msg, report):
+        super().__init__(msg)
+        self.report = report
+
+
 def check_universe_report(path=UNIVERSE_CHECK, spec_sha=None):
     """D-SO2-9：封存段检验之前，必须已有本机 2020–2023 一致性核对（scripts/holdout_verify_universe.py）的通过报告，
     且报告对应的就是这份 SPEC。没有、没通过或对不上就停下，不读数据。"""
@@ -170,11 +180,48 @@ def check_universe_report(path=UNIVERSE_CHECK, spec_sha=None):
         raise RuntimeError(f"没有 2020–2023 一致性核对报告 {path}：先在本机运行 scripts/holdout_verify_universe.py；没有读数据")
     with open(path, encoding="utf-8") as fh:
         rep = json.load(fh)
-    if rep.get("ok") is not True:
-        raise RuntimeError("2020–2023 一致性核对没有通过：停下，没有读数据")
     if rep.get("spec_sha256") != want:
         raise RuntimeError(f"一致性核对报告对应的 SPEC {rep.get('spec_sha256')} 不是当前的 {want}：重新核对；没有读数据")
+    if rep.get("ok") is not True:
+        raise UniverseCheckFailed("2020–2023 一致性核对没有通过：停下，没有读数据", rep)
     return rep
+
+
+def check_dso210(check_rep, ruling, impact_path=IMPACT_REPORT, spec_sha=None):
+    """D-SO2-10（HOLDOUT_PREREG.md 末节）：一致性核对没通过时，以本机数据为准跑封存段检验需要同时有：
+    1. 审查方裁定“差异归因于导出后的数据更新”成立的编号（ruling，写进结果）；
+    2. 一致性核对里交易日、股票列表、股票池都相同（只有特征 / 网格的取值不同）；
+    3. 影响评估报告（scripts/holdout_impact_2223.py）对应当前 SPEC，三个候选都满足：2022–23 年平均持仓重合度 ≥ 0.95、
+       Top-K 扣费年化差的绝对值 ≤ 0.01。
+    缺任何一样就停下，不读数据。返回写进结果的摘要。"""
+    want = SPEC_SHA256 if spec_sha is None else spec_sha
+    if not ruling or not str(ruling).strip():
+        raise RuntimeError("一致性核对没有通过；D-SO2-10 要求审查方的裁定编号（--dso210-ruling）：没有读数据")
+    checks = check_rep.get("checks", {})
+    if not all(checks.get(k) is True for k in ("dates_equal", "codes_equal", "universe_equal")):
+        raise RuntimeError("一致性核对里交易日、股票列表或股票池不同：不适用 D-SO2-10，停下，没有读数据")
+    if not os.path.exists(impact_path):
+        raise RuntimeError(f"没有 D-SO2-10 影响评估报告 {impact_path}：先在本机运行 scripts/holdout_impact_2223.py；没有读数据")
+    with open(impact_path, encoding="utf-8") as fh:
+        imp = json.load(fh)
+    if imp.get("spec_sha256") != want:
+        raise RuntimeError(f"影响评估报告对应的 SPEC {imp.get('spec_sha256')} 不是当前的 {want}：重新评估；没有读数据")
+    cand = imp.get("candidates", {})
+    if set(cand) != set(CANDIDATES):
+        raise RuntimeError(f"影响评估报告的候选 {sorted(cand)} 不是冻结的三个：没有读数据")
+    bad = []
+    for cid, x in cand.items():
+        ov, d = x.get("overlap_mean"), x.get("ann_diff")
+        if not (isinstance(ov, (int, float)) and ov >= DSO210_MIN_OVERLAP):
+            bad.append(f"{cid} 平均持仓重合度 {ov}")
+        if not (isinstance(d, (int, float)) and abs(d) <= DSO210_MAX_ANN_DIFF):
+            bad.append(f"{cid} 年化差 {d}")
+    if bad or imp.get("ok") is not True:
+        raise RuntimeError(f"D-SO2-10 接受标准不满足（{'；'.join(bad) or '报告 ok 不是 true'}）：停下，交用户；没有读数据")
+    return {"ruling": str(ruling).strip(), "impact_time": imp.get("time"),
+            "features_differ": [n for n, x in check_rep.get("features", {}).items() if not x.get("ok")],
+            "candidates": {cid: {"overlap_mean": x["overlap_mean"], "overlap_min": x.get("overlap_min"),
+                                 "ann_diff": x["ann_diff"]} for cid, x in cand.items()}}
 
 
 def check_registry(reg, family=FAMILY):
@@ -335,6 +382,16 @@ def _f(v, k=2):
     return "—" if v is None or not np.isfinite(v) else f"{v:.{k}f}"
 
 
+def _check_line(out):
+    x = out.get("dso210")
+    if not x:
+        return "2020–2023 一致性核对已通过（运行前核对）。"
+    return (f"2020–2023 一致性核对没有通过（不一致的特征：{', '.join(x['features_differ'])}），按 D-SO2-10 以本机数据为准："
+            f"审查方裁定 {x['ruling']}；2022–23 年影响评估三个候选都满足接受标准（" +
+            "，".join(f"{c} 重合度 {v['overlap_mean'] * 100:.1f}%、年化差 {v['ann_diff'] * 100:.2f} 个百分点"
+                     for c, v in x["candidates"].items()) + "）。")
+
+
 def to_markdown(out):
     b = out["benchmark"]
     L = ["# 组合候选的封存段检验（2024–2025，family=combo_holdout_2425，D-SO2-7）", "",
@@ -343,7 +400,7 @@ def to_markdown(out):
          f"- 数据 {out['data'][0]}..{out['data'][1]}（T={out['T']}，N={out['N']}）；封存段 {out['window'][0]}..{out['window'][1]}；"
          "不读 2026 年。训练：季度滚动、扩展窗口从 20200102 起，purge + embargo 与第五阶段相同。",
          f"- 股票范围（D-SO2-9）：本机读入 {out.get('N_before_universe')} 只，按快照导出端的规则（主板、窗口内有过成交、含已退市）"
-         f"保留 {out['N']} 只；2020–2023 一致性核对已通过（运行前核对）。峰值内存 {_f(out.get('peak_gb'))} GB"
+         f"保留 {out['N']} 只；" + _check_line(out) + "峰值内存 {_f(out.get('peak_gb'))} GB"
          f"（特征全部转成排名后 {_f(out.get('peak_gb_after_features'))} GB）。",
          "- 基准（D-SO2-8）：同一股票池（红线 7）的主板等权组合，开盘到开盘的后复权收益，股票池按入场前一交易日判定，"
          f"持有期内退市记 −1，不扣费。超额 NW t 滞后 {out['nw_lags']} 天。",
