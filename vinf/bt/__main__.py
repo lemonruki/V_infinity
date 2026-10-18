@@ -2,8 +2,9 @@
 """vinf.bt 命令行（ZCODE_BRIEF_BT §六）。"""
 import io, sys, os, argparse, time
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True)
-sys.path.insert(0, r"D:\stockdb\vinf_factors")
-sys.path.insert(0, r"D:\stockdb\vinf_factors\scripts")
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _REPO)
+sys.path.insert(0, os.path.join(_REPO, "scripts"))
 
 
 def main():

@@ -14,8 +14,9 @@ import os
 import sys
 import time
 
-sys.path.insert(0, r"D:\stockdb\vinf_factors")
-sys.path.insert(0, r"D:\stockdb\vinf_factors\scripts")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 FAMILY = "alpha_factory_v0"
 START, END = "20200102", "20231229"
