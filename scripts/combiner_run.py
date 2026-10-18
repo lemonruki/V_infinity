@@ -15,7 +15,8 @@
 4. H：对 K = 10、20、30 分别按参数规则在 W2 上选（指标 = 该 K 的最差相位超额），W3 只报告；K = 5 用 K = 10 的 H；
 5. 排雷层：对合成总策略本身按“有益”规则挑 MINE_ROSTER 排雷器（K = 10、H = K10 的 H）；
 6. 报告：W2、W3 上 K = 5、10、20、30 的全相位超额，分段曲线（每 50 名到 1200 名）；
-7. E35–E37（各带对照组）与 E38（只描述），K = 10、H = K10 的 H；E37 的 N 只在 W2 上按参数规则选。
+7. E35–E37（各带对照组）与 E38（只描述，R3 熊市状态分段），K = 10、H = K10 的 H；E37 的 N 只在 W2 上按参数规则选
+   （R-20261018-05：E37 没有持有期上限；E36 买不进的按排名往下替补，前 30 名里找不到就空仓）。
 """
 import argparse
 import json
@@ -73,7 +74,7 @@ def _pick_H(base, score, grid, K, win, bench):
     return {"K": K, "grid": grid, "w2_worst_excess": w2, "picked": H, "rule": why}
 
 
-def run_hooks(base, cfg, final, H, U, win, bench, progress=None):
+def run_hooks(base, cfg, final, H, U, win, bench, progress=None, family=None):
     """E35–E37（各带对照组）、E38（只描述）。final = 排雷层之后的合成分；H = K10 选出的持有期。"""
     from vinf.alpha import combiner as C
     from vinf.alpha import holding_layer as HL
@@ -108,9 +109,10 @@ def run_hooks(base, cfg, final, H, U, win, bench, progress=None):
     if e.get("enabled"):
         picks = HL.e36_picks(base, final, U, s_min, s_max, preselect=e["preselect"], pick=e["pick"],
                              max_corr=e["max_corr"], corr_window=e["corr_window"],
-                             max_per_industry=e["max_per_industry"], min_obs=e["corr_min_obs"])
+                             max_per_industry=e["max_per_industry"], min_obs=e["corr_min_obs"],
+                             buyable=HL.buyable_next(base))
         short = [t for t, v in picks.items() if len(v) < e["pick"]]
-        out["E36"] = {"strategy": stats(HL.pick_grid(final, U, picks), e["pick"]),
+        out["E36"] = {"strategy": stats(HL.pick_grid(final, U, picks, fallback=False), e["pick"]),
                       "control_top10": top10, "control_top30_equal": stats(final, e["preselect"]),
                       "days_short_of_pick": len(short)}
         if progress:
@@ -136,20 +138,26 @@ def run_hooks(base, cfg, final, H, U, win, bench, progress=None):
     if e.get("enabled"):
         d = HL.defense_score(base, U, e.get("vol_window", 60))
         res = {"defense_top10": stats(d)}
-        key = e.get("trigger_key")
-        if isinstance(key, str) and not key.startswith("pending") and key in base:
+        key = e.get("trigger")
+        flag = None
+        if key == "R3_risk_off":
+            flag = HL.r3_bear_flag(base, family)
+        elif isinstance(key, str) and key in base:
             flag = np.asarray(base[key], bool)
+        if flag is not None:
+            res["trigger"] = key
+            res["trigger_days"] = {w: int(flag[win[w][0]:win[w][1]].sum()) for w in windows}
             res["split"] = {w: {"composite": HL.split_by_flag(HL.daily_excess(base, final, H, 10, *win[w], bench), flag, *win[w]),
                                 "defense": HL.split_by_flag(HL.daily_excess(base, d, H, 10, *win[w], bench), flag, *win[w])}
                             for w in windows}
         else:
             res["split"] = None
-            res["note"] = "触发条件未定（trigger_key pending）：只报告防御风格组合的超额"
+            res["note"] = f"触发条件 {key!r} 认不出：只报告防御风格组合的超额"
         out["E38"] = res
     return out
 
 
-def run(base, cfg, *, selectors=None, mines=None, directions=None, progress=None, hooks=True):
+def run(base, cfg, *, selectors=None, mines=None, directions=None, progress=None, hooks=True, family=None):
     from vinf.alpha import benchmark as B
     from vinf.alpha import combiner as C
     from vinf.alpha import eval_v2 as V
@@ -221,7 +229,7 @@ def run(base, cfg, *, selectors=None, mines=None, directions=None, progress=None
         out["report"][w] = {"topk": topk,
                             "segments": C.segment_curve(base, final, H10, U, s0, s1, **cfg["combiner"]["segment_curve"])}
     if hooks:
-        out["hooks"] = run_hooks(base, cfg, final, H10, U, win, bench, progress=progress)
+        out["hooks"] = run_hooks(base, cfg, final, H10, U, win, bench, progress=progress, family=family)
     return out
 
 
@@ -288,6 +296,12 @@ def to_markdown(out):
             _hook_rows(L, "E37 对照：不设缓冲区，扣费前", e["control_no_buffer"]["gross"])
         if "E38" in hk:
             _hook_rows(L, "E38 防御风格前 10 名（只描述）", hk["E38"]["defense_top10"])
+            sp = hk["E38"].get("split")
+            if sp:
+                for side, name in (("on", "R3 熊市（risk_off）"), ("off", "其余")):
+                    L.append(f"| E38 {name}：合成总策略 / 防御风格 逐日超额年化均值（天数） | " + " | ".join(
+                        f"{_p(sp[w]['composite'][side]['ann_mean_excess'])} / {_p(sp[w]['defense'][side]['ann_mean_excess'])}"
+                        f"（{sp[w]['composite'][side]['days']}）" for w in ("W2", "W3")) + " |")
         if "E35" in hk:
             L += ["", f"- E35 最差相位超额高于随机组中位数：{hk['E35']['above_random_median']}（描述，不作淘汰）。"]
         if "E36" in hk:
@@ -330,7 +344,7 @@ def main(argv=None, loader=None, **kw):
     else:
         base = loader(a.snapshot, a.family)
     t0 = time.time()
-    out = run(base, cfg, hooks=not a.skip_hooks,
+    out = run(base, cfg, hooks=not a.skip_hooks, family=a.family,
               progress=lambda s, n: print(f"[combiner] {s} {n} {time.time() - t0:.0f}s", flush=True), **kw)
     out["overrides"] = used
     md = to_markdown(out)

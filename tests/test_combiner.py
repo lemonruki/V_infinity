@@ -89,7 +89,8 @@ def test_config_fixed_by_rulings_before_w3():
         elif isinstance(x, str) and x.startswith("pending"):
             pend.append(".".join(path))
     walk(cfg, [])
-    assert sorted(pend) == ["hooks.E38_defense_switch.trigger_key", "selectors.direction_check"]
+    assert sorted(pend) == ["selectors.direction_check"]
+    assert hk["E38_defense_switch"]["trigger"] == "R3_risk_off"                # R-20261018-05
 
 
 def test_selector_lists_agree_and_l1_list():
@@ -253,10 +254,15 @@ def test_runner_end_to_end_on_synthetic(world, monkeypatch):
         return direction * (sig + 0.5 * rng.normal(size=s.shape))
     monkeypatch.setattr(C, "factor_score", fake_score)
     monkeypatch.setattr(C, "parse_l1", lambda text=None: ("l1a",))
+    from vinf.alpha import holding_layer as HL
+    bear = np.zeros(b["T"], bool)
+    bear[300:360] = True
+    calls = []
+    monkeypatch.setattr(HL, "r3_bear_flag", lambda base, family, thresholds=None: calls.append(family) or bear)
     sel = [("f1", 10), ("f2", 10), ("f3", 10)]
     dirs = {n: 1 for n in names}
     cfg = _small_cfg(b)
-    out = R.run(b, cfg, selectors=sel, mines=[("m1", 10, 20, 0.03)], directions=dirs)
+    out = R.run(b, cfg, selectors=sel, mines=[("m1", 10, 20, 0.03)], directions=dirs, family="combiner_test")
     assert set(out["conflict"]) == {"f1", "f2", "f3"} and set(out["conflict"]["f1"]) == {"L1", "m1"}
     assert set(out["composite_H"]) == {10, 20, 30} and out["composite_H"][10]["picked"] in (5, 10)
     assert set(out["report"]) == {"W2", "W3"} and set(out["report"]["W2"]["topk"]) == {5, 10, 20, 30}
@@ -268,10 +274,12 @@ def test_runner_end_to_end_on_synthetic(world, monkeypatch):
     e37 = hk["E37"]["by_exit_rank"][30]
     assert e37["gross"]["W2"]["mean"] >= e37["net"]["W2"]["mean"]                    # 扣费前不低于扣费后
     assert e37["net"]["W2"]["turnover"] <= hk["E37"]["control_no_buffer"]["net"]["W2"]["turnover"] + 1e-9
-    assert hk["E38"]["split"] is None and "pending" in hk["E38"]["note"]
+    assert calls == ["combiner_test"] and hk["E38"]["trigger"] == "R3_risk_off"
+    assert hk["E38"]["trigger_days"] == {"W2": 60, "W3": 0}                  # W2 = 250..420，熊市标记在 300..359
+    assert set(hk["E38"]["split"]["W2"]) == {"composite", "defense"} and hk["E38"]["split"]["W2"]["composite"]["on"]["days"] > 0
     md = R.to_markdown(out)
     assert "样本内" in md and "显著" not in md and "有效" not in md
-    assert "E35 分层复制" in md and "E37 对照" in md and "当前截面" in md
+    assert "E35 分层复制" in md and "E37 对照" in md and "当前截面" in md and "R3 熊市" in md
     late = dict(b)
     late["dates"] = list(b["dates"][:-1]) + ["20240102"]
     with pytest.raises(PermissionError):

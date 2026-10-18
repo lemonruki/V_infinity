@@ -2,17 +2,20 @@
 """合成器的持股层 E35–E37 与仓位层 E38（描述），规格见 docs/ALPHA_CANDIDATES.md（审查方 R-20261018-03 第 9 条）。
 每个都带对照组；全部是 W2/W3 上的描述性统计，不登记试验。参数事先写在 docs/COMBINER_CONFIG.json（R-20261018-02）。
 
-做法：E35、E36 每个交易日从排雷后的合成分里选出 10 只，转成一张“选股分”网格——选中的 10 只排最前（按选中的顺序），
-其余股票按合成分排在后面，只作 Engine2 的递补名单（执行日停牌、开盘涨停时才用到）——再交给与 EVAL_STANDARD_V2 相同的
-组合引擎（PortfolioEngine，默认执行口径与成本，全相位）。E37 用组合引擎自带的换手缓冲区（buffer = N / K）。
+做法：E35、E36 每个交易日从排雷后的合成分里选出 10 只，转成一张“选股分”网格，再交给与 EVAL_STANDARD_V2 相同的组合引擎
+（PortfolioEngine，默认执行口径与成本，全相位）。E37 用组合引擎自带的换手缓冲区（buffer = N / K）。
 
 - E35 分层复制：剩余股票池按总市值五分位 × 申万一级行业分层，按层内股票数占比分配 10 个名额（最大余数法），每层取合成分
   最高的；对照组 = 同样分层、层内随机选（固定种子，20 次），报告随机组的中位数，超额要高于它。报告跟踪误差、相对股票池超额。
+  选中的 10 只排最前，其余股票按合成分排在后面，只作 Engine2 的递补名单（执行日停牌、开盘涨停时才用到）。
 - E36 前 30 再选 10：合成分前 30 名里按顺序贪心选 10 只——与已选股票过去 60 日收益相关 < 0.7、同一申万一级行业不超过 3 只；
-  对照组 = 前 10 名、前 30 名等权。报告超额与换手。
-- E37 持仓缓冲区：排进前 10 名买入，跌出前 N 名才卖（N 按参数规则只在 W2 上定）；调仓周期沿用策略 H；对照组 = 不设缓冲区。
-  报告换手、扣费前后的超额。
-- E38 防御层开关：只做描述——防御风格组合（市值偏大、低波）与合成总策略按触发条件分段的超额；不切换、不定阈值。
+  替补（R-20261018-05）：选中的股票在执行日（t+1）买不进（停牌、退市、开盘涨停，口径与 Engine2 相同）时，按排名往下找
+  下一只同时满足相关和行业限制的；前 30 名里找不到，该名额空仓（没有递补名单）。对照组 = 前 10 名、前 30 名等权。
+- E37 持仓缓冲区（R-20261018-05）：没有持有期上限。每个调仓日（每 H 天）排名仍在前 N 名以内的持仓保留，空出的名额按排名
+  从高到低补入未持有的股票（N 按参数规则只在 W2 上定）；对照组 = 不设缓冲区。报告换手、扣费前后的超额。
+  Engine2 的候选名单只有前 bench_mult × K 名，保留区要看到前 N 名，所以缓冲区运行时 bench_mult 取 ⌈N / K⌉（至少默认的 2）。
+- E38 防御层开关：只做描述——R3 熊市状态（综合状态 risk_off）触发时与不触发时，防御风格组合（市值偏大、低波）与合成
+  总策略各自的超额；不改持仓、不定阈值。
 
 申万一级行业（base["sw_l1"]）只有当前截面，不是 PIT（D-C8-5）：用到它的结果都标注“行业 = 当前截面”。
 """
@@ -47,7 +50,8 @@ def no_fees():
 def _run(base, score, H, K, start, s1, buffer=1.0, gross=False):
     from vinf.bt.engine2 import ExecConfig
     from .portfolio_engine import PortfolioConfig, PortfolioEngine
-    cfg = ExecConfig(slip=0.0) if gross else ExecConfig()
+    kw = {"bench_mult": max(ExecConfig().bench_mult, int(math.ceil(buffer)))} if buffer > 1 else {}
+    cfg = ExecConfig(slip=0.0, **kw) if gross else ExecConfig(**kw)            # 候选名单要覆盖缓冲区的前 N 名
     pcfg = PortfolioConfig(buffer=float(buffer)) if buffer > 1 else PortfolioConfig()
     with (no_fees() if gross else contextlib.nullcontext()):
         eng = PortfolioEngine(base, cfg, pcfg)
@@ -101,8 +105,9 @@ def phase_stats(base, score, H, K, s0, s1, bench, buffer=1.0, gross=False, phase
 
 # ---------------- 选股分网格 ----------------
 
-def pick_grid(score, U, picks):
-    """picks：{t: [股票下标, ...]}（选中顺序）。选中的排最前，其余池内股票按 score 排在后面（只作递补名单）。"""
+def pick_grid(score, U, picks, fallback=True):
+    """picks：{t: [股票下标, ...]}（选中顺序）。选中的排最前；fallback=True 时其余池内股票按 score 排在后面（只作递补名单），
+    False 时其余全是 NaN（买不进的名额空仓）。"""
     T, N = score.shape
     out = np.full((T, N), np.nan)
     with np.errstate(invalid="ignore"):
@@ -110,7 +115,7 @@ def pick_grid(score, U, picks):
     lo, hi = np.nanmin(rest) if np.isfinite(rest).any() else 0.0, np.nanmax(rest) if np.isfinite(rest).any() else 1.0
     scale = (hi - lo) or 1.0
     for t, idx in picks.items():
-        row = (rest[t] - lo) / scale                          # 0..1
+        row = (rest[t] - lo) / scale if fallback else np.full(N, np.nan)   # 0..1
         n = len(idx)
         row[np.asarray(idx, int)] = 2.0 + (n - np.arange(n)) / max(n, 1)   # 选中的：2..3，按选中顺序
         out[t] = row
@@ -207,15 +212,32 @@ def _corr(a, b, min_obs):
     return float(np.corrcoef(x, y)[0, 1])
 
 
+def buyable_next(base, cfg=None):
+    """T×N 布尔：t 日决策的股票在 t+1 日（执行日）能不能买进——口径与 Engine2 的买入跳过条件相同：执行日有成交、未退市、
+    不是开盘涨停（默认执行口径是一字涨停 one_word_up；ExecConfig.fix_limit_open 时是开盘涨停 limit_up_open）。最后一行全 False。"""
+    from vinf.bt.engine2 import ExecConfig
+    cfg = cfg or ExecConfig()
+    T, N = base["T"], base["N"]
+    ok = np.zeros((T, N), bool)
+    traded = np.asarray(base["traded"], bool)
+    dl = np.asarray(base.get("delist", np.zeros((T, N), bool)), bool)
+    lu = np.asarray(base["limit_up_open"] if cfg.fix_limit_open else base["one_word_up"], bool)
+    ok[:-1] = traded[1:] & ~dl[1:] & ~lu[1:]
+    return ok
+
+
 def e36_picks(base, score, U, s0, s1, preselect=30, pick=10, max_corr=0.7, corr_window=60, max_per_industry=3,
-              min_obs=20, industry_key="sw_l1"):
+              min_obs=20, industry_key="sw_l1", buyable=None):
     """{t: 选中的下标}。前 preselect 名里按合成分从高到低贪心：与已选的每一只过去 corr_window 日收益相关 < max_corr
     （共同有效天数不足 min_obs 时相关视为未知、不拦）、同一行业（缺行业不计）已选不到 max_per_industry 只。
-    满足约束的不足 pick 只就少选（不放宽约束）。"""
+    buyable（T×N，见 buyable_next）给出时，执行日买不进的跳过，由排名更低、同时满足限制的股票替补（R-20261018-05）；
+    前 preselect 名里找不到就少选（空仓），不放宽约束。前 preselect 名按全部池内股票排名，买不进的也占名次。"""
     picks = {}
     for t in range(s0, min(s1, base["T"])):
         idx = np.flatnonzero(U[t] & np.isfinite(score[t]))
         cand = idx[np.argsort(-score[t, idx], kind="stable")[:preselect]]
+        if buyable is not None:
+            cand = cand[np.asarray(buyable[t], bool)[cand]]
         if not len(cand):
             picks[t] = []
             continue
@@ -258,6 +280,14 @@ def defense_score(base, U, vol_window=60):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         return np.nanmean(np.stack([cs_pct(mv, U), cs_pct(-vol, U)]), axis=0)
+
+
+def r3_bear_flag(base, family, thresholds=None):
+    """E38 的触发条件（R-20261018-05）：R3 熊市状态 = 综合状态 risk_off（趋势 down 且涨跌家数 weak 或波动率 high）。
+    用冻结的 R3 阈值（regime_thresholds.json）；预热期（unknown）记 False。长度 T 的布尔，第 t 行只用 t 日收盘以前的数据。"""
+    from . import regime as R3
+    lab = R3.regime_labels(base, family=family, thresholds=thresholds)
+    return np.asarray(lab["regime"].to_numpy(object) == "risk_off", bool)
 
 
 def split_by_flag(daily_excess, flag, s0, s1):

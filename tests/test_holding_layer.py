@@ -138,3 +138,77 @@ def test_split_by_flag():
     out = HL.split_by_flag(x, flag, 0, 6)
     assert out["on"]["days"] == 3 and out["off"]["days"] == 2               # 第 t 日的收益按 t−1 日的状态
     assert out["on"]["ann_mean_excess"] == pytest.approx(np.mean([0.01, 0.02, 0.0]) * B.DAYS_PER_YEAR)
+
+
+# ---------------- R-20261018-05 ----------------
+
+def test_e36_replacement_when_not_buyable(world):
+    """选中的股票执行日买不进：按排名往下找满足限制的替补；前 30 名里找不到就空仓。"""
+    b, s = world
+    U = E.default_universe(b)
+    t = 300
+    kw = dict(preselect=30, pick=10, max_corr=0.7, corr_window=60, max_per_industry=3)
+    base_picks = HL.e36_picks(b, s, U, t, t + 1, **kw)[t]
+    buy = np.ones((b["T"], b["N"]), bool)
+    buy[t, base_picks[0]] = False                                           # 第一名买不进
+    rep = HL.e36_picks(b, s, U, t, t + 1, buyable=buy, **kw)[t]
+    assert base_picks[0] not in rep and len(rep) == len(base_picks)          # 名额由替补补上
+    idx = np.flatnonzero(U[t] & np.isfinite(s[t]))
+    top30 = idx[np.argsort(-s[t, idx], kind="stable")[:30]]
+    assert set(rep) <= set(top30)                                           # 替补也只在前 30 名里
+    buy[t, top30] = False
+    buy[t, top30[:4]] = True                                                # 前 30 名里只剩 4 只买得进
+    few = HL.e36_picks(b, s, U, t, t + 1, buyable=buy, **kw)[t]
+    assert set(few) <= set(top30[:4]) and len(few) <= 4                     # 找不到替补 → 空仓
+    g = HL.pick_grid(s, U, {t: few}, fallback=False)
+    assert np.isfinite(g[t]).sum() == len(few)                              # 没有递补名单
+
+
+def test_buyable_next_matches_engine_skip(world):
+    from vinf.bt.engine2 import ExecConfig
+    b, _ = world
+    ok = HL.buyable_next(b)
+    t = 100
+    want = np.asarray(b["traded"], bool)[t + 1] & ~np.asarray(b["delist"], bool)[t + 1] & \
+        ~np.asarray(b["one_word_up"], bool)[t + 1]
+    assert (ok[t] == want).all() and not ok[-1].any()
+    ok2 = HL.buyable_next(b, ExecConfig(fix_limit_open=True))
+    assert (ok2[t] <= ~np.asarray(b["limit_up_open"], bool)[t + 1]).all()
+
+
+def test_e37_candidate_list_covers_exit_rank(world, monkeypatch):
+    """Engine2 的候选名单只有前 bench_mult × K 名：保留区要看到前 N 名，缓冲区运行时 bench_mult = ⌈N / K⌉。"""
+    from vinf.alpha import portfolio_engine as PE
+    seen = []
+    real = PE.PortfolioEngine
+
+    class Spy(real):
+        def __init__(self, base, cfg=None, pcfg=None):
+            seen.append((cfg.bench_mult, pcfg.buffer))
+            super().__init__(base, cfg, pcfg)
+    monkeypatch.setattr(PE, "PortfolioEngine", Spy)
+    b, s = world
+    U = E.default_universe(b)
+    bench = B.benchmark_daily_open(b, U)
+    HL.phase_stats(b, s, 10, 10, 200, 400, bench, phases=[0], buffer=5.0)
+    HL.phase_stats(b, s, 10, 10, 200, 400, bench, phases=[0])
+    assert seen == [(5, 5.0), (2, 1.0)]
+    monkeypatch.undo()
+    t20 = HL.phase_stats(b, s, 10, 10, 200, 400, bench, phases=[0, 4], buffer=2.0)["turnover"]
+    t50 = HL.phase_stats(b, s, 10, 10, 200, 400, bench, phases=[0, 4], buffer=5.0)["turnover"]
+    assert t50 <= t20 + 1e-9                                                # 前 50 名才卖：换手不高于前 20 名
+
+
+def test_r3_bear_flag_is_risk_off(world, monkeypatch):
+    import pandas as pd
+    from vinf.alpha import regime as R3
+    b, _ = world
+    lab = pd.DataFrame({"regime": ["unknown", "risk_off", "neutral", "risk_on", "risk_off"] + ["neutral"] * (b["T"] - 5)})
+    got = {}
+
+    def fake(base, *, family, thresholds=None, **kw):
+        got["family"] = family
+        return lab
+    monkeypatch.setattr(R3, "regime_labels", fake)
+    f = HL.r3_bear_flag(b, "fam_x")
+    assert got["family"] == "fam_x" and list(f[:5]) == [False, True, False, False, True] and f.sum() == 2
