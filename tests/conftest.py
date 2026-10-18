@@ -11,6 +11,29 @@ import pytest
 RELAY_DB = r"D:\stockdb\tushare_relay.db"
 
 
+# ---------- 补充十二第 3 条：只测本仓库的代码 ----------
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _origin_guard  # noqa: E402
+
+
+def _check_origin(when):
+    bad = _origin_guard.foreign_modules(sys.modules)
+    if bad:
+        pytest.exit(f"[{when}] " + _origin_guard.message(bad), returncode=3)
+
+
+def pytest_sessionstart(session):
+    _check_origin("会话开始")
+
+
+def pytest_collection_finish(session):
+    _check_origin("收集完成")                     # 测试文件顶层的导入
+
+
+def pytest_runtest_teardown(item, nextitem):
+    _check_origin(f"测试 {item.nodeid} 之后")      # 测试函数体内的导入
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "needs_db: 需要本机 tushare_relay.db；数据库不存在时自动跳过")
