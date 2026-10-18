@@ -1,0 +1,8 @@
+{
+  "version": "shadow_v1",
+  "status": "awaiting_freeze",
+  "channel": "production_planfill",
+  "run_after": "plan",
+  "notes": "候选由审查方冻结后填入；口径写在 vinf/ops/shadow.py 模块说明（股票池=Engine2.plan_day t 日口径，t+1 开盘→t+1+H 开盘，后复权，费率=A1016）。候选格式：{\"id\": \"S01\", \"modules\": [\"vinf.alpha.features_daily\"], \"features\": [{\"name\": \"<registry 名>\", \"sign\": 1, \"weight\": 1.0}], \"K\": 10, \"H\": 20}",
+  "candidates": []
+}
