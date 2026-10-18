@@ -1,5 +1,7 @@
 # 合成器（三.1）与冲突矩阵（三.0）——规格草稿（**待审查方确认**）
 
+> **已裁定（审查方 R-20261018-03，main c38dc15 的 docs/review/RULINGS.md）**：第 5 节的 9 个问题全部有了答复，规格以 RULINGS.md 为准；配置见 docs/COMBINER_CONFIG.json。本文件保留作为提问记录。
+
 > 仓库 `docs/` 里没有三.0 / 三.1 的规格原文（只在开工令里）。按补充十第 1 条，这里写下实现所依据的理解，请审查方确认或用原文替换；
 > 第 5 节是需要裁定的问题。实现：`vinf/alpha/combiner.py`、`scripts/combiner_run.py`；配置：`docs/COMBINER_CONFIG.json`
 > （在看任何 W2、W3 结果之前提交）。全部是描述性运行，不登记试验，结果是样本内（ZSCAN 名单在 2020–2025 全样本上挑出）。

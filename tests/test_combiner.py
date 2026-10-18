@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""合成器（三.1）与冲突矩阵（三.0）：名单解析、参数选择规则（补充十一）、相关分组、组内组间等权、排雷层、“有益”判定、
-分段曲线、E35–E38 接口默认关闭，以及描述性运行脚本（合成数据；不读任何真实数据，不登记试验）。"""
+"""合成器（三.1）与冲突矩阵（三.0）：名单解析、参数选择规则（R-20261018-02）、相关分组、组内组间等权、排雷层（L1 + 有益）、
+“有益”判定、分段曲线、排名范围、E35–E38 接口，以及描述性运行脚本（合成数据；不读任何真实数据，不登记试验）。
+规格：docs/review/RULINGS.md R-20261018-03。"""
 import copy
 import json
 import os
@@ -66,11 +67,39 @@ def test_pick_param_rule():
     assert C.pick_param(grid, [-0.1] * 7)[0] is None and C.pick_param(grid, [np.nan] * 7)[0] is None
 
 
-def test_config_records_rule_before_results():
+def test_config_fixed_by_rulings_before_w3():
+    """R-20261018-02/03：所有参数写进配置；只剩要 Zcode 或审查方确认的说明项是 pending。"""
     cfg = C.load_config()
-    assert "补充十一" in cfg["param_rule"]["text"] and "不选峰值" in cfg["param_rule"]["text"]
-    assert cfg["combiner"]["Ks"] == [5, 10, 20, 30] and cfg["conflict_matrix"]["K"] == 10
-    assert all(not v["enabled"] for k, v in cfg["hooks"].items() if not k.startswith("_"))
+    assert "R-20261018-02" in cfg["param_rule"]["text"] and "不选峰值" in cfg["param_rule"]["text"]
+    assert cfg["param_rule"]["flat_frac"] == 0.5
+    assert cfg["combiner"]["corr_threshold"] == 0.6 and cfg["combiner"]["corr_abs"] is True
+    assert cfg["combiner"]["Ks"] == [5, 10, 20, 30] and cfg["combiner"]["composite_H_Ks"] == [10, 20, 30]
+    assert cfg["conflict_matrix"]["K"] == 10 and cfg["conflict_matrix"]["rules"]["L1"]["frac"] == 0.10
+    hk = cfg["hooks"]
+    assert hk["E35_stratified_replication"]["control_seeds"] == list(range(20))
+    assert hk["E36_preselect_then_diversify"]["preselect"] == 30 and hk["E36_preselect_then_diversify"]["max_corr"] == 0.7
+    assert hk["E37_holding_buffer"]["exit_rank_grid"] == [20, 30, 50]
+    assert hk["E38_defense_switch"]["mode"] == "describe"
+    pend = []
+
+    def walk(x, path):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                walk(v, path + [k])
+        elif isinstance(x, str) and x.startswith("pending"):
+            pend.append(".".join(path))
+    walk(cfg, [])
+    assert sorted(pend) == ["hooks.E38_defense_switch.trigger_key", "selectors.direction_check"]
+
+
+def test_selector_lists_agree_and_l1_list():
+    sel = C.parse_selectors()
+    assert C.check_selectors_match(sel) and len(C.survivor_selectors()) == 52
+    with pytest.raises(ValueError, match="不一致"):
+        C.check_selectors_match(sel[:-1])
+    assert C.parse_l1() == C.L1_FACTORS and len(C.L1_FACTORS) == 11
+    for n in C.L1_FACTORS:
+        C.feature(n)
 
 
 # ---------------- 合成层 ----------------
@@ -86,6 +115,9 @@ def test_group_by_corr_and_composite(world):
     assert Cm[names.index("a"), names.index("a2")] > 0.9 and abs(Cm[names.index("a"), names.index("c")]) < 0.2
     groups = C.group_by_corr(names, Cm, 0.6)
     assert sorted(map(sorted, groups)) == [["a", "a2"], ["b", "b2"], ["c"]]
+    neg = dict(scores, an=-s)                                               # 强负相关也算同一组（用 |相关|）
+    n2, C2 = C.rank_corr(neg, U, 300, 500)
+    assert sorted(map(sorted, C.group_by_corr(n2, C2, 0.6)))[0] == ["a", "a2", "an"]
     comp = C.composite(scores, groups, U)
     t = 400
     import warnings
@@ -133,52 +165,120 @@ def test_segment_curve_monotone_on_signal(world):
     assert seg[0]["mean_excess"] > seg[-1]["mean_excess"]                    # 合成信号：头部段超额更高
 
 
-def test_hooks_closed_by_default():
+def test_hooks_rules():
     cfg = C.load_config()
     assert C.check_hooks(cfg["hooks"])
-    on = copy.deepcopy(cfg["hooks"])
-    on["E37_holding_buffer"]["enabled"] = True
-    with pytest.raises(NotImplementedError, match="E35–E38"):
-        C.check_hooks(on)
+    bad = copy.deepcopy(cfg["hooks"])
+    bad["E38_defense_switch"]["mode"] = "switch"
+    with pytest.raises(NotImplementedError, match="E38"):
+        C.check_hooks(bad)
     with pytest.raises(NotImplementedError):
-        C.exposure(10, on)
+        C.exposure(10, bad)
+    with pytest.raises(NotImplementedError, match="认不出"):
+        C.check_hooks({"E39_x": {"enabled": True}})
     assert (C.exposure(10, cfg["hooks"]) == 1).all()
+
+
+def test_rank_universe_full_a_without_bse(world):
+    b, _ = world
+    b = dict(b)
+    board = np.full(b["N"], 2)
+    board[:10], board[10:20], board[20:30] = 1, 0, 3                          # 创业板、科创板、北交所
+    b["board"] = board
+    U, RU = E.default_universe(b), C.rank_universe(b)
+    t = 400
+    assert not U[t, :30].any() and RU[t, :20].any() and not RU[t, 20:30].any()
+    assert (RU[t, 30:] == U[t, 30:]).all()
+    rng = np.random.default_rng(1)
+    sc = {"x": rng.normal(size=U.shape)}
+    comp = C.composite(sc, [["x"]], U, RU)
+    assert np.isnan(comp[:, :30]).all()                                      # 只在主板交易
+    assert not np.allclose(comp[t][U[t]], C.composite(sc, [["x"]], U)[t][U[t]])   # 排名范围不同，百分位不同
+
+
+def test_l1_mask_union_of_bottoms(world):
+    b, _ = world
+    U = E.default_universe(b)
+    names = ("a191_046", "a191_095")
+    m = C.l1_mask(b, U, {}, 0.10, names=names)
+    one = [C.bottom_mask(C.factor_score(b, n, 1), U, 0.10) for n in names]
+    assert (m == (one[0] | one[1])).all() and not (m & ~U).any()
 
 
 # ---------------- 描述性运行脚本 ----------------
 
-def test_runner_requires_pending_values():
+def test_runner_refuses_pending_values():
     import combiner_run as R
-    with pytest.raises(SystemExit, match="pending"):
-        R.resolve(C.load_config(), {"corr_threshold": None})
-    vals, used = R.resolve(C.load_config(), {"corr_threshold": 0.6})
-    assert vals["corr_threshold"] == 0.6 and used["corr_threshold"]["source"].startswith("命令行")
+    cfg = C.load_config()
+    assert R.resolve(cfg) == {"corr_threshold": 0.6, "l1_frac": 0.1}
+    bad = copy.deepcopy(cfg)
+    bad["combiner"]["corr_threshold"] = "pending"
+    with pytest.raises(SystemExit, match="0.6"):
+        R.resolve(bad)
 
 
-def test_runner_end_to_end_on_synthetic(world, tmp_path):
-    import combiner_run as R
-    b, _ = world
-    sel = [("a191_095", 10), ("a101_033", 10), ("a191_065", 10)]
-    dirs = {"a191_095": 1, "a101_033": 1, "a191_065": 1, "a158_QTLU20": 1}
-    mines = [("a158_QTLU20", 10, 20, 0.05)]
+def _small_cfg(b):
     cfg = C.load_config()
     cfg["windows"] = {"W2": [b["dates"][250], b["dates"][420]], "W3": [b["dates"][421], b["dates"][-1]]}
-    cfg["combiner"]["composite_H_grid"] = [5, 10, 20]
+    cfg["combiner"]["composite_H_grid"] = [5, 10]
     cfg["combiner"]["segment_curve"] = {"width": 20, "upto": 60}
-    out = R.run(b, cfg, corr_threshold=0.6, selectors=sel, mines=mines, directions=dirs)
-    assert set(out["conflict"]) == {n for n, _ in sel} and set(out["pairing"]) == {n for n, _ in sel}
-    assert out["composite_H"]["grid"] == [5, 10, 20] and len(out["composite_H"]["w2_worst_excess_k10"]) == 3
-    md = R.to_markdown({**out, "overrides": {"corr_threshold": {"value": 0.6}}})
+    cfg["hooks"]["E35_stratified_replication"]["control_seeds"] = [0, 1, 2]
+    cfg["hooks"]["E37_holding_buffer"]["exit_rank_grid"] = [20, 30]
+    return cfg
+
+
+def test_runner_stops_without_positive_h(world, monkeypatch):
+    """库因子在合成数据上没有正超额：按规则不选 H，后面不算（不静默用默认值）。"""
+    import combiner_run as R
+    b, _ = world
+    sel = [("a191_095", 10), ("a101_033", 10)]
+    dirs = {"a191_095": 1, "a101_033": 1, "a158_QTLU20": 1}
+    monkeypatch.setattr(C, "parse_l1", lambda text=None: ("a191_046",))
+    out = R.run(b, _small_cfg(b), selectors=sel, mines=[("a158_QTLU20", 10, 20, 0.05)], directions=dirs)
+    if out["composite_H"][10]["picked"] is None:
+        assert "report" not in out and "不选 H" in out["verdict_note"] and "不选 H" in R.to_markdown(out)
+
+
+def test_runner_end_to_end_on_synthetic(world, monkeypatch):
+    """因子分数换成合成信号加噪声（保证 W2 有正超额），走完 H 选择、排雷层、报告和 E35–E38。"""
+    import combiner_run as R
+    b, s = world
+    b = dict(b)
+    b["sw_l1"] = np.array([f"80{i % 7}" for i in range(b["N"])], dtype=object)
+    names = ["f1", "f2", "f3", "m1", "l1a"]
+
+    def fake_score(base, name, direction):
+        rng = np.random.default_rng(names.index(name))
+        sig = -s if name in ("m1", "l1a") else s                             # 排雷器：分数低 = 合成信号高
+        return direction * (sig + 0.5 * rng.normal(size=s.shape))
+    monkeypatch.setattr(C, "factor_score", fake_score)
+    monkeypatch.setattr(C, "parse_l1", lambda text=None: ("l1a",))
+    sel = [("f1", 10), ("f2", 10), ("f3", 10)]
+    dirs = {n: 1 for n in names}
+    cfg = _small_cfg(b)
+    out = R.run(b, cfg, selectors=sel, mines=[("m1", 10, 20, 0.03)], directions=dirs)
+    assert set(out["conflict"]) == {"f1", "f2", "f3"} and set(out["conflict"]["f1"]) == {"L1", "m1"}
+    assert set(out["composite_H"]) == {10, 20, 30} and out["composite_H"][10]["picked"] in (5, 10)
+    assert set(out["report"]) == {"W2", "W3"} and set(out["report"]["W2"]["topk"]) == {5, 10, 20, 30}
+    assert out["report"]["W2"]["topk"][5]["H"] == out["composite_H"][10]["picked"]     # K = 5 用 K = 10 的 H
+    hk = out["hooks"]
+    assert {"E35", "E36", "E37", "E38"} <= set(hk)
+    assert len(hk["E35"]["control_random_worst"]["W2"]) == 3
+    assert set(hk["E37"]["by_exit_rank"]) == {20, 30} and hk["E37"]["picked_exit_rank"] in (None, 20, 30)
+    e37 = hk["E37"]["by_exit_rank"][30]
+    assert e37["gross"]["W2"]["mean"] >= e37["net"]["W2"]["mean"]                    # 扣费前不低于扣费后
+    assert e37["net"]["W2"]["turnover"] <= hk["E37"]["control_no_buffer"]["net"]["W2"]["turnover"] + 1e-9
+    assert hk["E38"]["split"] is None and "pending" in hk["E38"]["note"]
+    md = R.to_markdown(out)
     assert "样本内" in md and "显著" not in md and "有效" not in md
-    if out["composite_H"]["picked"] is not None:
-        assert set(out["report"]) == {"W2", "W3"} and set(out["report"]["W2"]["topk"]) == {5, 10, 20, 30}
+    assert "E35 分层复制" in md and "E37 对照" in md and "当前截面" in md
     late = dict(b)
     late["dates"] = list(b["dates"][:-1]) + ["20240102"]
     with pytest.raises(PermissionError):
-        R.run(late, cfg, corr_threshold=0.6, selectors=sel, mines=mines, directions=dirs)
+        R.run(late, cfg, selectors=sel, mines=[("m1", 10, 20, 0.03)], directions=dirs)
 
 
-def test_runner_subset_options(world, tmp_path, monkeypatch):
+def test_runner_subset_options(world, monkeypatch):
     import combiner_run as R
     seen = {}
 
@@ -187,9 +287,9 @@ def test_runner_subset_options(world, tmp_path, monkeypatch):
         raise SystemExit("stop")
     monkeypatch.setattr(R, "run", fake_run)
     with pytest.raises(SystemExit, match="stop"):
-        R.main(["--snapshot", "/x", "--family", "t", "--corr-threshold", "0.6", "--selectors", "a191_095,a101_081",
-                "--mines", "a158_QTLU20"], loader=lambda p, f: world[0])
-    assert [n for n, _ in seen["selectors"]] == ["a191_095", "a101_081"] and [m[0] for m in seen["mines"]] == ["a158_QTLU20"]
-    with pytest.raises(SystemExit, match="名单之外"):
-        R.main(["--snapshot", "/x", "--family", "t", "--corr-threshold", "0.6", "--selectors", "nope"],
+        R.main(["--family", "t", "--selectors", "a191_095,a101_081", "--mines", "a158_QTLU20", "--skip-hooks"],
                loader=lambda p, f: world[0])
+    assert [n for n, _ in seen["selectors"]] == ["a191_095", "a101_081"] and [m[0] for m in seen["mines"]] == ["a158_QTLU20"]
+    assert seen["hooks"] is False
+    with pytest.raises(SystemExit, match="名单之外"):
+        R.main(["--family", "t", "--selectors", "nope"], loader=lambda p, f: world[0])

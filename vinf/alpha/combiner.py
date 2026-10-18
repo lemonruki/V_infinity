@@ -1,13 +1,16 @@
 # -*- coding: utf-8 -*-
-"""合成器（SO-20261018-01 三.1）与选股 / 排雷冲突矩阵（三.0）。配置：docs/COMBINER_CONFIG.json；规格草稿：
-docs/SO-20261018-01/COMBINER_SPEC_DRAFT.md（标 pending 的项等审查方确认）。
+"""合成器（SO-20261018-01 三.1）与选股 / 排雷冲突矩阵（三.0）。配置：docs/COMBINER_CONFIG.json；规格：
+docs/review/RULINGS.md 的 R-20261018-03（审查方裁定，回答 COMBINER_SPEC_DRAFT 第 5 节）。
 
 四层：
-- 排雷层：硬过滤，命中任意一个选中的排雷器就剔除；每个排雷器按自己的稳健比例（中心 K ÷ 主板评估池）切；
-- 合成层：按 W2（2020–21）的截面相关分组（阈值事先定好，average linkage），组内等权、组间等权，不按表现分配权重；
-- 持股层：前 K 名等权，K 是参数（报告 5、10、20、30）；E35–E37 的接口在这里，默认关闭；
-- 仓位层：默认满仓；E38 防御层开关的接口在这里，默认关闭。
-参数按补充十一的规则选（pick_param：平区间中心、朝衰减较慢一侧偏一档、不选峰值），只在 W2 上选。
+- 排雷层：L1（SURVIVORS_SPEC 五 R1：11 条因子各自最低 10% 的并集，固定，裁定第 7 条）+ 对合成总策略本身按“有益”规则
+  挑出的 MINE_ROSTER v2 主列排雷器（裁定第 3 条）；命中任意一个就剔除。每个排雷器按自己的稳健比例切；共识陷阱不进合成器；
+- 合成层：SURVIVORS_SPEC 全部 52 条选股因子，按 W2 截面 Spearman 相关均值的绝对值 ≥ 0.6 分组（average linkage），
+  组内等权、组间等权（裁定第 2、4 条）；截面排名的范围与 ZSCAN 相同：全 A 股去北交所（rank_universe，裁定第 8 条），
+  交易只在主板（evaluate.default_universe）；
+- 持股层：前 K 名等权（报告 5、10、20、30）；E35–E37 在 holding_layer.py，各带对照组；
+- 仓位层：满仓；E38 只做描述（holding_layer.defense_score / split_by_flag）。
+参数按 R-20261018-02 选（pick_param：平区间中心、朝衰减较慢一侧偏一档、不选峰值），只在 W2 上选，W3 只报告。
 全部是描述性统计：不登记试验；ZSCAN 名单在 2020–2025 全样本上挑出，结果是样本内。
 """
 import json
@@ -49,6 +52,22 @@ def parse_selectors(text=None):
     return [(m.group(1), int(m.group(2))) for m in re.finditer(rf"^\| ({_NAME}) \| H(\d+) \|", main, re.M)]
 
 
+def survivor_selectors(text=None):
+    """SURVIVORS_SPEC.md 第一节（选股 52 条）的因子名，按表内顺序。"""
+    text = _read(SURVIVORS_PATH) if text is None else text
+    sec = text.split("## 一、", 1)[1].split("\n## ", 1)[0]
+    return [m.group(1) for m in re.finditer(rf"^\| ({_NAME}) \| [^|]+ \| [+-]1 \|", sec, re.M)]
+
+
+def check_selectors_match(selectors, survivors=None):
+    """R-20261018-03 第 2 条：选股名单 = SURVIVORS_SPEC 全部 52 条；H* 来自 EXCESS_FLOORS 主表。两份名单不一致就报错。"""
+    survivors = survivor_selectors() if survivors is None else survivors
+    a, b = {n for n, _ in selectors}, set(survivors)
+    if a != b:
+        raise ValueError(f"EXCESS_FLOORS 主表与 SURVIVORS_SPEC 第一节的名单不一致：只在前者 {sorted(a - b)}，只在后者 {sorted(b - a)}")
+    return True
+
+
 def parse_directions(text=None):
     """SURVIVORS_SPEC.md 各表的“方向”列：{因子: ±1}。"""
     text = _read(SURVIVORS_PATH) if text is None else text
@@ -87,6 +106,20 @@ def factor_score(base, name, direction):
 
 
 # ---------------- 截面工具 ----------------
+
+RANK_BOARDS = (0, 1, 2)                                  # 科创板、创业板、主板（universe.board_of）；不含北交所 3
+
+
+def rank_universe(base):
+    """截面排名的范围（R-20261018-03 第 8 条：与 ZSCAN 相同，全 A 股去北交所）：除板块外与 default_universe 相同的过滤
+    （非 ST、非 S、当天有成交、未退市、价格 ≥ 2、总市值 ≥ 10 亿，预热段不进）。base 没有 board 时与 default_universe 相同。"""
+    if "board" not in base:
+        return E.default_universe(base)
+    b = dict(base)
+    board = np.asarray(base["board"])
+    b["board"] = np.where(np.isin(board, RANK_BOARDS), 2, -1)           # 只借用 default_universe 的其余过滤条件
+    return E.default_universe(b)
+
 
 def cs_pct(x, U):
     """逐日池内百分位排名（0..1，NaN 和池外为 NaN）。"""
@@ -160,7 +193,8 @@ def beneficial(cells):
 # ---------------- 三.1 合成层 ----------------
 
 def rank_corr(scores, U, s0, s1):
-    """各因子在 [s0, s1) 上逐日截面 Spearman 相关的均值（池内、两两都有值的股票）。scores：{名字: T×N}。"""
+    """各因子在 [s0, s1) 上逐日截面 Spearman 相关的均值（池内、两两都有值的股票）。scores：{名字: T×N}。
+    U 用排名范围（rank_universe）。分组用相关的绝对值（R-20261018-03 第 4 条，见 group_by_corr）。"""
     names = list(scores)
     R = {n: cs_pct(scores[n], U) for n in names}
     C = np.eye(len(names))
@@ -179,7 +213,9 @@ def rank_corr(scores, U, s0, s1):
 
 
 def group_by_corr(names, C, threshold):
-    """average linkage 层次聚类：两组之间的平均相关 ≥ threshold 就合并，直到没有可合并的。返回 [[名字…]…]（组内按原顺序）。"""
+    """average linkage 层次聚类：两组之间平均的 |相关| ≥ threshold 就合并，直到没有可合并的。返回 [[名字…]…]（组内按原顺序）。
+    用绝对值（R-20261018-03 第 4 条）：方向已经乘过，正常情况下同组因子是正相关；负相关很强的两条也算同一组信息。"""
+    C = np.abs(np.asarray(C, float))
     groups = [[i] for i in range(len(names))]
     while True:
         best, pair = -np.inf, None
@@ -196,13 +232,15 @@ def group_by_corr(names, C, threshold):
     return [[names[i] for i in g] for g in groups]
 
 
-def composite(scores, groups, U):
-    """组内等权、组间等权：先把每个因子转成池内百分位，组内平均，再组间平均（某组当天全缺就不参与当天的平均）。"""
+def composite(scores, groups, U, RU=None):
+    """组内等权、组间等权：先把每个因子转成排名范围 RU 内的百分位（默认 RU = U），组内平均，再组间平均（某组当天全缺就
+    不参与当天的平均）；结果只保留交易池 U 内的股票。"""
+    RU = U if RU is None else RU
     parts = []
     with warnings.catch_warnings():                       # 某只股票当天所有因子都缺：结果是 NaN，不是错误
         warnings.simplefilter("ignore", RuntimeWarning)
         for g in groups:
-            st = np.stack([cs_pct(scores[n], U) for n in g])
+            st = np.stack([cs_pct(scores[n], RU) for n in g])
             parts.append(np.nanmean(st, axis=0) if len(g) > 1 else st[0])
         out = np.nanmean(np.stack(parts), axis=0)
     return np.where(U, out, np.nan)
@@ -216,23 +254,56 @@ def mine_layer(base, U, mines):
     return m
 
 
-# ---------------- 持股层 / 仓位层的接口（E35–E38，补充十） ----------------
+L1_FACTORS = ("s4_turn", "s3_hnum", "s1_zha20", "a101_088", "a101_040", "a101_016", "a101_003", "a101_006",
+              "a158_MIN5", "a158_MIN10", "a158_QTLD10")       # SURVIVORS_SPEC 五 R1
+
+
+def parse_l1(text=None):
+    """SURVIVORS_SPEC 五 R1 的因子清单；与 L1_FACTORS 不一致就报错（不静默用旧名单）。"""
+    text = _read(SURVIVORS_PATH) if text is None else text
+    sec = text.split("### R1", 1)[1].split("\n### ", 1)[0]
+    m = re.search(r"因子清单：([^\n]+)", sec)
+    names = tuple(x.strip() for x in m.group(1).split(",")) if m else ()
+    if names != L1_FACTORS:
+        raise ValueError(f"SURVIVORS_SPEC 的 L1 清单变了：{names}")
+    return names
+
+
+def l1_mask(base, U, directions, frac=0.10, names=None):
+    """L1：每条因子（乘方向后）池内最低 frac 的并集（T×N 布尔）。方向取 SURVIVORS_SPEC，没有方向列的（纯排雷）按 compute
+    输出本身（+1），与 MINE_ROSTER 的排雷器相同口径——R-20261018-03 第 6 条请 Zcode 在本机确认。"""
+    names = parse_l1() if names is None else names
+    m = np.zeros((base["T"], base["N"]), bool)
+    for n in names:
+        m |= bottom_mask(factor_score(base, n, directions.get(n, 1)), U, frac)
+    return m
+
+
+# ---------------- 持股层 / 仓位层（E35–E38，R-20261018-03 第 9 条） ----------------
+
+HOOKS = {"E35_stratified_replication", "E36_preselect_then_diversify", "E37_holding_buffer", "E38_defense_switch"}
+
 
 def check_hooks(hooks):
-    on = [k for k, v in (hooks or {}).items() if not k.startswith("_") and v.get("enabled")]
-    if on:
-        raise NotImplementedError(f"{on} 的规格还没推送（候选卡片 E35–E38）：不能打开")
+    """E35–E37 实现了（holding_layer.py）；E38 只能是描述（mode = describe），要它切换仓位就报错。认不出的接口名也报错。"""
+    for k, v in (hooks or {}).items():
+        if k.startswith("_"):
+            continue
+        if k not in HOOKS:
+            raise NotImplementedError(f"认不出的接口 {k}（只有 E35–E38）")
+        if k == "E38_defense_switch" and v.get("enabled") and v.get("mode") != "describe":
+            raise NotImplementedError("E38 只能在 W2/W3 上做描述（mode = describe），不能切换仓位")
     return True
 
 
 def holding_score(score, mines, hooks=None):
-    """持股层的输入分数：排雷层剔除的记 NaN；E35–E37 的接口在这里（默认关闭）。"""
+    """持股层的输入分数：排雷层剔除的记 NaN。E35–E37 的选股在 holding_layer 里，以这个分数为输入。"""
     check_hooks(hooks)
     return np.where(mines, np.nan, score) if mines is not None else np.array(score, float)
 
 
 def exposure(T, hooks=None):
-    """仓位层：默认满仓；E38 防御层开关的接口在这里（默认关闭）。"""
+    """仓位层：满仓。E38 只做描述，不改仓位。"""
     check_hooks(hooks)
     return np.ones(T)
 
