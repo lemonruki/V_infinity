@@ -65,7 +65,10 @@ def test_repo_config_is_not_runnable_yet_and_x_is_fixed():
     assert c["strategy"] == {"ann_excess_gt": 0.0, "nw_t_ge": 2.0, "quarter_excess_ge": -0.08, "nw_lags": 10}
     assert c["rule"] == {"bottom_excess_lt": 0.0, "nw_t_le": -2.0}
     assert cfg["final_strategies"] is None and cfg["max_holdings"] is None                # 名额留空，由用户定
-    assert len(cfg["strategies"]) == 4                                                     # 现在不砍掉任何一个
+    assert len(cfg["strategies"]) == 5                                                     # 现在不砍掉任何一个
+    w = s["model_rank_wide"]                                                               # 补充九第 3 条：只写配置
+    assert w["status"] == "pending" and w["K_grid"] == [20, 30] and w["K"] is None and w["train"] == ["20200102", "20231229"]
+    assert "2024–25 既不训练也不评估" in w["source"]
     assert "让出名额" in s["so02_candidate_1"]["source"]
     with pytest.raises(RuntimeError, match="final_strategies"):
         Y.active(cfg)
