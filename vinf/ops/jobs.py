@@ -712,7 +712,8 @@ def job_notify_evening(rec):
 _HEAVY_PROC_MARKS = ("backfill", "engine2_", "t1b_hext", "t1b_grid", "st1_engine2",
                      "st1_", "null_100", "a10_1619", "a1_substitutions",
                      "a1_filter_hits", "a2_engine2", "a2_ew", "backtest",
-                     "rebaseline", "build_scores", "canary", "hext5")
+                     "rebaseline", "build_scores", "canary", "hext5",
+                     "r2_bars5m")   # AUTH:DBMAINT-FIX(2026-10-19): R2回补此前不被识别致维护与回补并行
 
 
 def _research_lock_alive():
@@ -1460,7 +1461,7 @@ JOBS = {
                       note="交易日 08:00 早报；非交易日不发（守卫跳过）；"
                            "G3 变更包 a（未注册，待整包授权）")),
     "db_maintenance": JobSpec(
-        name="db_maintenance", fn=job_db_maintenance, timeout_s=2700, mem_min_gb=0.5,
+        name="db_maintenance", fn=job_db_maintenance, timeout_s=5400, mem_min_gb=0.5,
         needs_trade_day=False,
         schedule=dict(sc="DAILY", start="23:30", etl="PT90M",
                       note="23:30 WAL checkpoint+磁盘+抽样 quick_check（回补中跳过）；"
