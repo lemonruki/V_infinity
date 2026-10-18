@@ -12,6 +12,8 @@ import pytest
 import vinf.ops.runner as R
 from vinf.ops.runner import JobSpec, run_job, EXIT_OK, EXIT_SKIP, EXIT_TIMEOUT, EXIT_ERROR
 
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 
 @pytest.fixture(autouse=True)
 def _tmp_ops(tmp_path, monkeypatch):
@@ -346,11 +348,11 @@ def test_send_email_gate_subprocess_no_env():
     """子进程不设 VINF_NOTIFY → 被拒绝。"""
     import subprocess, sys
     code = r'''
-import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+import sys; sys.path.insert(0, %r)
 from vinf.ops.notify import _send_email
 ok, err = _send_email("test", "b", "一般", sender="notify_morning")
 print(f"{ok}|{err}")
-'''
+''' % REPO
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                        env={k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"})
     assert "|gate_blocked" in r.stdout or "gate_blocked" in r.stdout
@@ -360,12 +362,12 @@ def test_send_email_gate_subprocess_prod_no_whitelist():
     """设 prod 但 sender 不在白名单 → 被拒绝。"""
     import subprocess, sys
     code = r'''
-import sys, os; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+import sys, os; sys.path.insert(0, %r)
 os.environ["VINF_NOTIFY"] = "prod"
 from vinf.ops.notify import _send_email
 ok, err = _send_email("test", "b", "一般", sender=None)
 print(f"{ok}|{err}")
-'''
+''' % REPO
     env = {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
     env["VINF_NOTIFY"] = "prod"
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
@@ -418,7 +420,7 @@ def test_send_alert_passes_sender_to_send_email(_tmp_ops, monkeypatch):
 @pytest.mark.usefixtures("fake_relay")   # C0：relay 写死路径 → 合成临时库
 def test_close_report_body_has_sections(_tmp_ops):
     """close_report 正文包含：大盘/全市场/持仓/板块/系统状态/固定说明。"""
-    import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    import sys; sys.path.insert(0, REPO)
     from vinf.ops.close_report import build_body
     body = build_body(preview=True)
     for section in ("大盘", "全市场", "持仓表现", "板块数据", "系统状态",
@@ -431,7 +433,7 @@ def test_close_report_body_has_sections(_tmp_ops):
 
 def test_close_report_sender_whitelisted():
     """close_report 用 sender='close_report'（白名单入口）。"""
-    import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    import sys; sys.path.insert(0, REPO)
     from vinf.ops.close_report import send_close_report
     import vinf.ops.notify as n
     # 验证函数调用 _send_email 时传了 sender
@@ -447,7 +449,7 @@ def test_close_report_sender_whitelisted():
 def _wd_setup(_tmp_ops, monkeypatch, pid_alive=True, snap_fresh=True,
               lock_pid=12345):
     """公共 fixture：设置锁文件 PID + 快照新鲜度 + mock PID 存活检查。"""
-    import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    import sys; sys.path.insert(0, REPO)
     from vinf.ops import bars5m_jobs
     import os, time
 
@@ -575,7 +577,7 @@ def test_wd_real_subprocess_alive(_tmp_ops, monkeypatch):
     """⑦ 起一个真子进程（cmdline 含 bars5m_collect），写 info 文件，
     看门狗判定为存活不重启。"""
     import os, sys, subprocess, time
-    sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    sys.path.insert(0, REPO)
     from vinf.ops import bars5m_jobs
 
     lock_dir = os.path.join(str(_tmp_ops), "locks")
@@ -634,7 +636,7 @@ def test_wd_real_subprocess_alive(_tmp_ops, monkeypatch):
 def test_wd_pid_reuse_with_info_file(_tmp_ops, monkeypatch):
     """⑧ info 文件记录的 create_time 与当前进程的不一致 → PID 复用。"""
     import os, sys
-    sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    sys.path.insert(0, REPO)
     from vinf.ops import bars5m_jobs
 
     lock_dir = os.path.join(str(_tmp_ops), "locks")
@@ -668,7 +670,7 @@ def test_wd_pid_reuse_with_info_file(_tmp_ops, monkeypatch):
 
 def test_bars5m_project_out_correct():
     """PROJECT_OUT 不含垂直制表符（\v 陷阱）。"""
-    import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    import sys; sys.path.insert(0, REPO)
     from vinf.ops.bars5m_jobs import PROJECT_OUT
     assert "\x0b" not in PROJECT_OUT
     assert "stockdb" in PROJECT_OUT and "vinf_factors" in PROJECT_OUT
@@ -694,7 +696,7 @@ def test_bars5m_main_board_filter():
 
 def test_bars5m_synthesis_with_build_bars():
     """合成用 vinf.data.bars5m.build_bars：手工构造快照，断言 OHLCV。"""
-    import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    import sys; sys.path.insert(0, REPO)
     from vinf.data.bars5m import build_bars
 
     # 构造：2 个 5 分钟窗口（0935、0940），1 只股票
@@ -747,7 +749,7 @@ def test_bars5m_synthesis_with_build_bars():
 
 def test_bars5m_auction_slot():
     """0926 竞价 slot 单独成线。"""
-    import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    import sys; sys.path.insert(0, REPO)
     from vinf.data.bars5m import build_bars
 
     snaps = [
@@ -773,7 +775,7 @@ def test_bars5m_auction_slot():
 def test_bars5m_slot_auction_lunch_close():
     """Slot 函数（REVIEW_092 §7.3 终点标签）：竞价 0925、终点 0935…1500、
     午休/盘后为 None。"""
-    import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    import sys; sys.path.insert(0, REPO)
     from vinf.ops.bars5m_jobs import _to_5min_slot
     assert _to_5min_slot("0925") == "0925"   # 竞价单独一根
     assert _to_5min_slot("0928") == "0925"
@@ -795,7 +797,7 @@ def test_bars5m_slot_auction_lunch_close():
 def test_bars5m_qa_code_format_mismatch_fails():
     """变异检查：code 格式不一致（sh600000 vs 600000）时质检必须判为失败。
     这是 SELF_CHECK 第一节第 4 步的坏输入检查。"""
-    import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    import sys; sys.path.insert(0, REPO)
     import pandas as pd
     import sqlite3
     from vinf.data.bars5m import qa_vs_daily
@@ -824,7 +826,7 @@ def test_bars5m_qa_code_format_mismatch_fails():
 
 def test_bars5m_qa_zero_match_fails():
     """坏输入检查：如果 daily 表没有对应股票，n_cmp=0 → 必须判为失败。"""
-    import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    import sys; sys.path.insert(0, REPO)
     import pandas as pd
     import sqlite3
     from vinf.data.bars5m import qa_vs_daily
@@ -849,7 +851,7 @@ def test_bars5m_qa_zero_match_fails():
 
 def test_bars5m_qa_amount_check():
     """成交额比对：amount 差超 1% → 判为失败。"""
-    import sys; sys.path.insert(0, r"D:\stockdb\vinf_factors")
+    import sys; sys.path.insert(0, REPO)
     import pandas as pd
     import sqlite3
     from vinf.data.bars5m import qa_vs_daily
