@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """只读：检查 unseal_registry.json 能不能用新的守卫（补充十四：写回按 id 定位、同一 (study, purpose) 至多一条 open）。
-**需要 Zcode 在本机运行**；只读文件、不写任何东西，结果打印到屏幕。修改注册表由用户授权后另做。
+**需要 Zcode 在本机运行**；只读文件、不写任何东西，结果打印到屏幕。修改注册表只能经由 scripts/registry_tool.py（用户授权后）。
 
     python scripts/registry_audit.py [--registry <路径>]   # 默认 protocol.UNSEAL_REGISTRY
 

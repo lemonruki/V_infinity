@@ -22,6 +22,7 @@ def regfile(tmp_path, monkeypatch):
     p = tmp_path / "unseal_registry.json"
     monkeypatch.setattr(P, "UNSEAL_REGISTRY", str(p))
     monkeypatch.setattr(P, "UNSEAL_LOG_P", str(tmp_path / "unseal_log.jsonl"))
+    monkeypatch.setattr(P, "REGISTRY_CHAIN_P", str(tmp_path / "registry_changes.jsonl"))
     monkeypatch.setattr(P, "_detect_caller", lambda: CALLER)
     return p
 
@@ -117,6 +118,7 @@ def test_save_failure_denies_access(regfile, monkeypatch, shape):
     monkeypatch.undo()
     monkeypatch.setattr(P, "UNSEAL_REGISTRY", str(regfile))
     monkeypatch.setattr(P, "UNSEAL_LOG_P", str(regfile.parent / "unseal_log.jsonl"))
+    monkeypatch.setattr(P, "REGISTRY_CHAIN_P", str(regfile.parent / "registry_changes.jsonl"))
     monkeypatch.setattr(P, "_detect_caller", lambda: CALLER)
     assert P.check_holdout_access("fam_h") is True                            # 能写回时照常放行，次数没有被白白用掉
     ent = _read(regfile)[0] if shape == "list" else _read(regfile)["entries"][0]

@@ -62,7 +62,7 @@ def check_holdout_access(family):
         if used >= mu:
             raise ResearchSealedError(
                 f"holdout_2425 条目 {family} 已用尽（{used}/{mu}）")
-        _save_registry_entry(reg, e, {"used": used + 1})
+        _save_registry_entry(reg, e, {"used": used + 1}, guard="check_holdout_access")   # 放行前写回并记 unseal_log
         return True
     raise ResearchSealedError(
         f"family='{family}' 读 2024+ 须在 unseal_registry 登记 "
@@ -133,6 +133,14 @@ def promotion_check_strategy(m):
 
 
 UNSEAL_REGISTRY = os.path.join(RESEARCH_DIR, "unseal_registry.json")
+# 补充十五：注册表的每一次改动（守卫计次写回、scripts/registry_tool.py 的 add / close / migrate-ids）都在这里追加一条
+# 带哈希链的记录（prev_hash → hash），并记下改动前后注册表文件的 sha256；registry_tool.py verify 据此发现绕过工具的改动。
+# None = 与注册表同目录的 registry_changes.jsonl（注册表路径被改到别处时，记录跟着走，不会写到真实目录）。
+REGISTRY_CHAIN_P = None
+
+
+def chain_path():
+    return REGISTRY_CHAIN_P or os.path.join(os.path.dirname(UNSEAL_REGISTRY), "registry_changes.jsonl")
 # 豁免清单（R4：这些用途可以不经过注册表）
 UNSEAL_EXEMPT = {"A10_truncation_test", "data_quality_check", "backfill_1619_onetime"}
 
@@ -261,10 +269,10 @@ def _check_unseal_registry(study, purpose, requested_start="", requested_end="")
             used = entry.get("used", 0)
             if used >= mu:
                 # 自动关闭
-                _save_registry_entry(reg, entry, {"status": "closed"})
+                _save_registry_entry(reg, entry, {"status": "closed"}, guard="guard_range")
                 continue
             # 递减使用次数
-            _save_registry_entry(reg, entry, {"used": used + 1})
+            _save_registry_entry(reg, entry, {"used": used + 1}, guard="guard_range")
         return True
     return False
 
@@ -312,7 +320,93 @@ def _write_registry_file(out):
         raise ResearchSealedError(f"注册表写回失败（{type(ex).__name__}: {ex}）：使用次数记不下来，拒绝访问") from ex
 
 
-def _save_registry_entry(reg, entry, changes):
+def _file_sha256(path):
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def _chain_hash(prev, rec):
+    body = json.dumps({k: v for k, v in rec.items() if k != "hash"}, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256((str(prev) + "\n" + body).encode("utf-8")).hexdigest()
+
+
+def read_chain(path=None):
+    """读改动记录（registry_changes.jsonl）：[记录]；文件不存在 → []。"""
+    path = chain_path() if path is None else path
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return [json.loads(ln) for ln in fh if ln.strip()]
+
+
+def verify_chain(recs):
+    """哈希链核对：返回问题列表（空 = 完整）。第一条的 prev_hash 是 "genesis"。"""
+    bad, prev = [], "genesis"
+    for k, r in enumerate(recs):
+        if r.get("prev_hash") != prev:
+            bad.append(f"第 {k + 1} 条记录的 prev_hash 与上一条的 hash 不符")
+        if r.get("hash") != _chain_hash(r.get("prev_hash"), r):
+            bad.append(f"第 {k + 1} 条记录的 hash 与内容不符（记录被改过）")
+        prev = r.get("hash")
+    return bad
+
+
+def _append_chain(rec):
+    recs = read_chain()
+    prob = verify_chain(recs)
+    if prob:
+        raise ResearchSealedError(f"注册表改动记录的哈希链不完整（{prob[0]}）：拒绝改动注册表")
+    rec = dict(rec, prev_hash=recs[-1]["hash"] if recs else "genesis")
+    rec["hash"] = _chain_hash(rec["prev_hash"], rec)
+    cp = chain_path()
+    d = os.path.dirname(cp)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    with open(cp, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    return rec
+
+
+def commit_registry(cur, new, record):
+    """把注册表从 cur（当前文件内容，规范化后）改成 new，失败即拒绝。守卫的计次写回和 registry_tool.py 都只走这里：
+    1. 先备份成 <注册表>.bak.<纳秒时间戳>（备份失败 → 拒绝）；
+    2. 按文件原来的顶层格式原子写回（临时文件 + fsync + os.replace）；
+    3. 写回后重读，整个文件必须与预期完全一致，否则用备份恢复并拒绝；
+    4. 在 registry_changes.jsonl 追加一条带哈希链的记录（record + 改动前后文件的 sha256 + 备份路径），写不进去 → 拒绝。
+    返回追加的记录。"""
+    expected = registry_for_file(new)
+    if registry_for_file(cur) is None or expected is None:
+        raise ResearchSealedError("注册表格式认不出：不覆盖原文件，拒绝改动")
+    before_sha = _file_sha256(UNSEAL_REGISTRY)
+    bak = f"{UNSEAL_REGISTRY}.bak.{time.time_ns()}"
+    try:
+        shutil.copy2(UNSEAL_REGISTRY, bak)
+    except Exception as ex:  # noqa: BLE001
+        raise ResearchSealedError(f"注册表写回前备份失败（{type(ex).__name__}: {ex}）：拒绝访问") from ex
+    _write_registry_file(copy.deepcopy(expected))            # 核对用的预期值不经过写文件的代码
+    back = registry_for_file(_load_registry())
+    if back != expected:
+        restored = "已用备份恢复"
+        try:
+            shutil.copy2(bak, UNSEAL_REGISTRY + ".tmp")
+            os.replace(UNSEAL_REGISTRY + ".tmp", UNSEAL_REGISTRY)
+        except Exception as ex:  # noqa: BLE001
+            restored = f"用备份恢复失败（{type(ex).__name__}: {ex}），备份在 {bak}"
+        raise ResearchSealedError(f"注册表写回后读回核对不通过：只能改动{record.get('target', '目标条目')}，"
+                                  f"实际文件与预期不一致（{restored}）：拒绝访问")
+    rec = dict(record, ts=time.strftime("%F %T"), before_sha256=before_sha,
+               after_sha256=_file_sha256(UNSEAL_REGISTRY), backup=bak)
+    try:
+        return _append_chain(rec)
+    except ResearchSealedError:
+        raise
+    except Exception as ex:  # noqa: BLE001
+        raise ResearchSealedError(f"注册表改动记录写不进去（{type(ex).__name__}: {ex}）：拒绝访问") from ex
+
+
+def _save_registry_entry(reg, entry, changes, guard="guard"):
     """把 changes（{"used": 新值} 或 {"status": "closed"}）写到 id 与 entry 相同的那一条条目上。
 
     失败即拒绝（补充三第 2 条）：守卫在交出数据之前调用本函数，写回并核对通过才返回；任何一步不通过 →
@@ -323,10 +417,9 @@ def _save_registry_entry(reg, entry, changes):
     现在的步骤：
     1. entry 必须有唯一的 id；重新读一次文件，按 id 找到目标条目，它的 study、purpose 和要改的字段必须还是读到时的值
        （读和写之间被别人改过 → 拒绝，不覆盖别人的改动）；
-    2. 写回前把原文件备份成 <注册表>.bak.<纳秒时间戳>（备份失败 → 拒绝）；
-    3. 只改目标条目的这几个字段，按文件原来的顶层格式写回（临时文件 + os.replace）；
-    4. 写回后重读，整个文件必须和预期完全一致（只有目标条目的这几个字段变了），否则用备份恢复并拒绝；
-    5. 在 unseal_log 追加一条 registry_writeback 记录：哪个 id、used / status 从几变成几、备份文件（写不进去 → 拒绝）。"""
+    2. 只改目标条目的这几个字段，经 commit_registry 写回（备份、原子写、整文件读回核对、哈希链记录）；
+    3. 在 unseal_log 追加一条 registry_writeback 记录：守卫名、调用方文件、id、used / status 从几变成几、备份文件
+       （补充十五第 3 条；写不进去 → 拒绝）。"""
     if registry_for_file(reg) is None:
         raise ResearchSealedError("注册表格式认不出：不覆盖原文件，使用次数记不下来，拒绝访问")
     eid = _entry_id(reg, entry)
@@ -344,27 +437,13 @@ def _save_registry_entry(reg, entry, changes):
                                   f"不覆盖，拒绝访问")
     new = copy.deepcopy(cur)
     new["entries"][i] = dict(target, **changes)
-    expected = registry_for_file(new)
-    bak = f"{UNSEAL_REGISTRY}.bak.{time.time_ns()}"
-    try:
-        shutil.copy2(UNSEAL_REGISTRY, bak)
-    except Exception as ex:  # noqa: BLE001
-        raise ResearchSealedError(f"注册表写回前备份失败（{type(ex).__name__}: {ex}）：拒绝访问") from ex
-    _write_registry_file(copy.deepcopy(expected))            # 核对用的预期值不经过写文件的代码
-    back = registry_for_file(_load_registry())
-    if back != expected:
-        restored = "已用备份恢复"
-        try:
-            shutil.copy2(bak, UNSEAL_REGISTRY + ".tmp")
-            os.replace(UNSEAL_REGISTRY + ".tmp", UNSEAL_REGISTRY)
-        except Exception as ex:  # noqa: BLE001
-            restored = f"用备份恢复失败（{type(ex).__name__}: {ex}），备份在 {bak}"
-        raise ResearchSealedError(f"注册表写回后读回核对不通过：只能改动目标条目 id={eid} 的 {list(changes)}，"
-                                  f"实际文件与预期不一致（{restored}）：拒绝访问")
-    rec = {"ts": time.strftime("%F %T"), "event": "registry_writeback", "id": eid, "study": entry.get("study"),
-           "purpose": entry.get("purpose"), "used_from": target.get("used"),
-           "used_to": new["entries"][i].get("used"), "status_from": target.get("status"),
-           "status_to": new["entries"][i].get("status"), "backup": bak}
+    caller = _detect_caller()
+    base = {"id": eid, "study": entry.get("study"), "purpose": entry.get("purpose"),
+            "used_from": target.get("used"), "used_to": new["entries"][i].get("used"),
+            "status_from": target.get("status"), "status_to": new["entries"][i].get("status"),
+            "guard": guard, "caller": caller}
+    chained = commit_registry(cur, new, dict(base, op="guard_writeback", target=f"目标条目 id={eid} 的 {list(changes)}"))
+    rec = dict(base, ts=chained["ts"], event="registry_writeback", backup=chained["backup"], chain_hash=chained["hash"])
     try:
         d = os.path.dirname(UNSEAL_LOG_P)
         if d:

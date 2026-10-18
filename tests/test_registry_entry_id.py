@@ -38,6 +38,7 @@ def regfile(tmp_path, monkeypatch):
     p = tmp_path / "unseal_registry.json"
     monkeypatch.setattr(P, "UNSEAL_REGISTRY", str(p))
     monkeypatch.setattr(P, "UNSEAL_LOG_P", str(tmp_path / "unseal_log.jsonl"))
+    monkeypatch.setattr(P, "REGISTRY_CHAIN_P", str(tmp_path / "registry_changes.jsonl"))
     monkeypatch.setattr(P, "_detect_caller", lambda: CALLER)
     return p
 
@@ -126,6 +127,23 @@ def test_backup_and_log_per_writeback(regfile):
     recs = [r for r in _log(regfile) if r.get("event") == "registry_writeback"]
     assert [(r["id"], r["used_from"], r["used_to"]) for r in recs] == [("R033", 0, 1), ("R033", 1, 2)]
     assert all(r["study"] == "combo_holdout_2425" and r["backup"] in baks for r in recs)
+    assert all(r["guard"] == "check_holdout_access" and r["caller"] == CALLER for r in recs)   # 补充十五第 3 条
+    chain = P.read_chain()
+    assert len(chain) == 2 and P.verify_chain(chain) == [] and chain[0]["prev_hash"] == "genesis"
+    assert chain[-1]["after_sha256"] == P._file_sha256(str(regfile))
+    assert chain[0]["after_sha256"] == chain[1]["before_sha256"]
+
+
+def test_chain_tamper_detected_and_blocks_writes(regfile):
+    _write(regfile, [dict(NEW)])
+    P.check_holdout_access("combo_holdout_2425")
+    chain_p = regfile.parent / "registry_changes.jsonl"
+    rec = json.loads(chain_p.read_text(encoding="utf-8"))
+    rec["used_to"] = 5
+    chain_p.write_text(json.dumps(rec, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert P.verify_chain(P.read_chain())
+    with pytest.raises(P.ResearchSealedError, match="哈希链"):
+        P.check_holdout_access("combo_holdout_2425")
 
 
 def test_entry_changed_on_disk_since_read_denied(regfile, monkeypatch):
