@@ -89,7 +89,7 @@ def test_config_fixed_by_rulings_before_w3():
         elif isinstance(x, str) and x.startswith("pending"):
             pend.append(".".join(path))
     walk(cfg, [])
-    assert sorted(pend) == ["selectors.direction_check"]
+    assert sorted(pend) == []
     assert hk["E38_defense_switch"]["trigger"] == "R3_risk_off"                # R-20261018-05
 
 
@@ -201,7 +201,9 @@ def test_l1_mask_union_of_bottoms(world):
     b, _ = world
     U = E.default_universe(b)
     names = ("a191_046", "a191_095")
-    m = C.l1_mask(b, U, {}, 0.10, names=names)
+    with pytest.raises(KeyError, match="没有方向"):
+        C.l1_mask(b, U, {}, 0.10, names=names)
+    m = C.l1_mask(b, U, {n: 1 for n in names}, 0.10, names=names)
     one = [C.bottom_mask(C.factor_score(b, n, 1), U, 0.10) for n in names]
     assert (m == (one[0] | one[1])).all() and not (m & ~U).any()
 
@@ -233,7 +235,7 @@ def test_runner_stops_without_positive_h(world, monkeypatch):
     import combiner_run as R
     b, _ = world
     sel = [("a191_095", 10), ("a101_033", 10)]
-    dirs = {"a191_095": 1, "a101_033": 1, "a158_QTLU20": 1}
+    dirs = {"a191_095": 1, "a101_033": 1, "a158_QTLU20": 1, "a191_046": 1}
     monkeypatch.setattr(C, "parse_l1", lambda text=None: ("a191_046",))
     out = R.run(b, _small_cfg(b), selectors=sel, mines=[("a158_QTLU20", 10, 20, 0.05)], directions=dirs)
     if out["composite_H"][10]["picked"] is None:
@@ -286,18 +288,64 @@ def test_runner_end_to_end_on_synthetic(world, monkeypatch):
         R.run(late, cfg, selectors=sel, mines=[("m1", 10, 20, 0.03)], directions=dirs)
 
 
-def test_runner_subset_options(world, monkeypatch):
+def test_directions_from_spec_and_frozen_signs(tmp_path):
+    """Zcode 10-18 R148：SURVIVORS_SPEC 的方向 = ZSCAN 冻结方向文件里的乘子；排雷因子的方向取冻结文件
+    （没有的按 +1，与 ZSCAN 的 frozen.get(n, 1) 相同，并列出来）；两边不一致报错；冻结文件一个都没有就报错。"""
+    spec = {"s1": 1, "s2": -1, "m_both": -1}
+    d, dflt = C.resolve_directions(spec, {"s1": 1, "m1": -1, "m_both": -1}, ["s1", "s2"], ["m1", "m2", "m_both"])
+    assert d == {"s1": 1, "s2": -1, "m1": -1, "m2": 1, "m_both": -1} and dflt == ["m2"]
+    with pytest.raises(ValueError, match="不一致"):
+        C.resolve_directions(spec, {"s2": 1}, ["s1", "s2"], [])
+    with pytest.raises(ValueError, match="不一致"):
+        C.resolve_directions(spec, {"m_both": 1}, ["s1"], ["m_both"])
+    with pytest.raises(KeyError):
+        C.resolve_directions(spec, {}, ["nope"], [])
+    with pytest.raises(FileNotFoundError, match="不能默认"):
+        C.load_frozen_signs([str(tmp_path / "a.json")])
+    (tmp_path / "a.json").write_text(json.dumps({"x": 1, "y": -1}), encoding="utf-8")
+    (tmp_path / "b.json").write_text(json.dumps({"y": 1}), encoding="utf-8")
+    fr, found = C.load_frozen_signs([str(tmp_path / "a.json"), str(tmp_path / "missing.json"), str(tmp_path / "b.json")])
+    assert fr == {"x": 1, "y": 1} and len(found) == 2                       # 按顺序合并，与 ZSCAN 脚本相同
+    spec_all = C.parse_directions()
+    sel = [n for n, _ in C.parse_selectors()]
+    mn = [n for n, *_ in C.parse_mines()] + list(C.parse_l1())
+    with pytest.raises(ValueError, match="s4_turn"):                       # 双向因子：冻结文件里没有就按 +1，与 spec 的 −1 冲突
+        C.resolve_directions(spec_all, {}, sel, mn)
+    _, dflt = C.resolve_directions(spec_all, dict(spec_all), sel, mn)      # 冻结文件与 spec 一致时没有冲突
+    assert set(dflt) <= set(mn) and not set(dflt) & set(spec_all)
+
+
+def test_rank_pool_must_include_non_main(world):
+    """Zcode 10-18 R148：只按主板导出的数据，排名池会比 ZSCAN 窄——这种数据直接报错。"""
+    b, _ = world
+    b = dict(b)
+    b["board"] = np.full(b["N"], 2)
+    U = E.default_universe(b)
+    with pytest.raises(ValueError, match="全 A 股"):
+        C.check_rank_pool(b, C.rank_universe(b), U)
+    b["board"][:20] = 1
+    out = C.check_rank_pool(b, C.rank_universe(b), E.default_universe(b))
+    assert out["non_main_in_rank_pool"] and out["rank_pool_mean"] > out["trade_pool_mean"]
+    nb = {k: v for k, v in b.items() if k != "board"}                      # 没有板块信息（合成数据）：不检查
+    assert "non_main_in_rank_pool" not in C.check_rank_pool(nb, C.rank_universe(nb), E.default_universe(nb))
+
+
+def test_runner_subset_options(world, monkeypatch, tmp_path):
     import combiner_run as R
     seen = {}
+    fz = tmp_path / "zscan_frozen_signs.json"
+    fz.write_text(json.dumps({"a158_QTLU20": 1}), encoding="utf-8")
 
     def fake_run(base, cfg, **kw):
         seen.update(kw)
         raise SystemExit("stop")
     monkeypatch.setattr(R, "run", fake_run)
     with pytest.raises(SystemExit, match="stop"):
-        R.main(["--family", "t", "--selectors", "a191_095,a101_081", "--mines", "a158_QTLU20", "--skip-hooks"],
-               loader=lambda p, f: world[0])
+        R.main(["--family", "t", "--selectors", "a191_095,a101_081", "--mines", "a158_QTLU20", "--skip-hooks",
+                "--frozen-signs", str(fz)], loader=lambda p, f: world[0])
     assert [n for n, _ in seen["selectors"]] == ["a191_095", "a101_081"] and [m[0] for m in seen["mines"]] == ["a158_QTLU20"]
-    assert seen["hooks"] is False
+    assert seen["hooks"] is False and seen["frozen"] == {"a158_QTLU20": 1}
     with pytest.raises(SystemExit, match="名单之外"):
         R.main(["--family", "t", "--selectors", "nope"], loader=lambda p, f: world[0])
+    with pytest.raises(FileNotFoundError, match="冻结方向"):
+        R.main(["--family", "t", "--frozen-signs", str(tmp_path / "none.json")], loader=lambda p, f: world[0])

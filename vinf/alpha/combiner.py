@@ -110,6 +110,21 @@ def factor_score(base, name, direction):
 RANK_BOARDS = (0, 1, 2)                                  # 科创板、创业板、主板（universe.board_of）；不含北交所 3
 
 
+def check_rank_pool(base, RU, U):
+    """R-20261018-03 第 8 条：排名范围与 ZSCAN 相同（全 A 股去北交所）。base 里有板块信息、排名池里却没有一只非主板股票
+    （Zcode 10-18 R148：只按主板导出的数据就是这样）→ 报错，不静默用主板排名。返回排名池、交易池的平均只数。"""
+    out = {"rank_pool_mean": float(RU.sum(axis=1)[RU.any(axis=1)].mean()) if RU.any() else 0.0,
+           "trade_pool_mean": float(U.sum(axis=1)[U.any(axis=1)].mean()) if U.any() else 0.0}
+    if "board" in base:
+        board = np.asarray(base["board"])
+        other = (RU & (board != 2)[None, :]).any()
+        out["non_main_in_rank_pool"] = bool(other)
+        if not other:
+            raise ValueError("排名池里没有创业板、科创板股票：数据只含主板，与 ZSCAN 的排名范围（全 A 股去北交所）不同"
+                             "（R-20261018-03 第 8 条）。换用含全 A 股的加载路径")
+    return out
+
+
 def rank_universe(base):
     """截面排名的范围（R-20261018-03 第 8 条：与 ZSCAN 相同，全 A 股去北交所）：除板块外与 default_universe 相同的过滤
     （非 ST、非 S、当天有成交、未退市、价格 ≥ 2、总市值 ≥ 10 亿，预热段不进）。base 没有 board 时与 default_universe 相同。"""
@@ -269,13 +284,58 @@ def parse_l1(text=None):
     return names
 
 
+FROZEN_FILES = ("zscan_frozen_signs.json", "zscan_strata_frozen_signs.json")   # ZSCAN 冻结的方向（本机 out/research）
+
+
+def load_frozen_signs(paths):
+    """ZSCAN 冻结的方向文件（{因子: ±1}），按顺序合并（与 ZSCAN 脚本相同）。一个都不存在 → 报错（不静默用 +1）。"""
+    frozen, found = {}, []
+    for p in paths:
+        if os.path.exists(p):
+            with open(p, encoding="utf-8") as fh:
+                frozen.update({k: int(v) for k, v in json.load(fh).items()})
+            found.append(p)
+    if not found:
+        raise FileNotFoundError(f"找不到 ZSCAN 冻结方向文件 {list(paths)}：排雷因子的方向记在这里（Zcode 10-18 R148），不能默认 +1")
+    return frozen, found
+
+
+def resolve_directions(spec, frozen, selectors, mine_names):
+    """方向（Zcode 10-18 R148 确认）：SURVIVORS_SPEC 的方向列 = ZSCAN 冻结方向文件里的乘子，乘在 compute 输出上。
+    - 选股因子：用 SURVIVORS_SPEC；冻结文件里也有、但不一致 → 报错；
+    - 排雷因子（MINE_ROSTER、L1）：与 ZSCAN 相同，取 frozen.get(名字, 1)——冻结文件里没有的按 +1（ZSCAN 也是这样），
+      全部列进返回的 defaulted，报告里写明；SURVIVORS_SPEC 里也有方向、但与冻结文件不一致 → 报错。
+    返回 (方向 dict, defaulted 列表)。"""
+    out, bad, defaulted = {}, [], []
+    for n in selectors:
+        if n not in spec:
+            raise KeyError(f"SURVIVORS_SPEC 里没有选股因子 {n} 的方向")
+        if n in frozen and frozen[n] != spec[n]:
+            bad.append((n, spec[n], frozen[n]))
+        out[n] = spec[n]
+    for n in mine_names:
+        d = int(frozen.get(n, 1))
+        if n not in frozen:
+            defaulted.append(n)
+        if n in spec and spec[n] != d:
+            bad.append((n, spec[n], d))
+        if n in out and out[n] != d:
+            bad.append((n, out[n], d))
+        out[n] = d
+    if bad:
+        raise ValueError(f"SURVIVORS_SPEC 的方向与 ZSCAN 冻结方向不一致（因子, spec, frozen）：{sorted(set(bad))}")
+    return out, sorted(set(defaulted))
+
+
 def l1_mask(base, U, directions, frac=0.10, names=None):
-    """L1：每条因子（乘方向后）池内最低 frac 的并集（T×N 布尔）。方向取 SURVIVORS_SPEC，没有方向列的（纯排雷）按 compute
-    输出本身（+1），与 MINE_ROSTER 的排雷器相同口径——R-20261018-03 第 6 条请 Zcode 在本机确认。"""
+    """L1：每条因子（乘方向后）池内最低 frac 的并集（T×N 布尔）。方向必须显式给出（resolve_directions），缺了报错。"""
     names = parse_l1() if names is None else names
+    miss = [n for n in names if n not in directions]
+    if miss:
+        raise KeyError(f"L1 因子没有方向：{miss}")
     m = np.zeros((base["T"], base["N"]), bool)
     for n in names:
-        m |= bottom_mask(factor_score(base, n, directions.get(n, 1)), U, frac)
+        m |= bottom_mask(factor_score(base, n, directions[n]), U, frac)
     return m
 
 

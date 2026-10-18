@@ -12,12 +12,14 @@
   "source": "docs/zscan/SURVIVORS_SPEC.md 第一节全部 52 条（R-20261018-03 第 2 条）；各自的 H* 取 docs/zscan/EXCESS_FLOORS.md 主表（两份名单必须一致，不一致报错）",
   "include": "全部 52 条，组内等权、组间等权，不按表现挑",
   "direction_source": "SURVIVORS_SPEC 的“方向”列，乘在 compute 输出上",
-  "direction_check": "pending（R-20261018-03 第 6 条）：Zcode 在本机确认方向列相对的是 compute 输出（没有重复乘），结果写进 #36"
+  "direction_check": "Zcode 10-18 R148 确认：方向列 = ZSCAN 冻结方向文件（out/research/zscan_frozen_signs.json、zscan_strata_frozen_signs.json）里乘在 compute 输出上的乘子",
+  "mine_directions": "排雷因子（MINE_ROSTER、L1）的方向取 ZSCAN 冻结方向文件，与 ZSCAN 相同用 frozen.get(名字, 1)（文件里没有的按 +1，报告里逐条列出）；冻结文件一个都没有就拒绝运行；与 SURVIVORS_SPEC 的方向不一致就拒绝运行"
  },
  "ranking": {
   "rank_universe": "全 A 股去北交所（科创板、创业板、主板），其余过滤与主板股票池相同；只用于截面排名（百分位、相关）",
   "trade_universe": "主板股票池（evaluate.default_universe，红线 7）",
-  "note": "R-20261018-03 第 8 条：排名范围与 ZSCAN 相同，不依赖快照 v3；真实数据加载由 Zcode 在本机做（scripts/combiner_run.py --source local）"
+  "note": "R-20261018-03 第 8 条：排名范围与 ZSCAN 相同，不依赖快照 v3；真实数据加载由 Zcode 在本机做（scripts/combiner_run.py --source local）",
+  "check": "数据里有板块信息、排名池里却没有一只非主板股票（只按主板导出的数据）→ 拒绝运行（Zcode 10-18 R148：ZSCAN 排名 5559 只全 A 股，只含主板的数据是 3295 只）"
  },
  "conflict_matrix": {
   "K": 10,

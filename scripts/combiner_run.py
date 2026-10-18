@@ -157,7 +157,8 @@ def run_hooks(base, cfg, final, H, U, win, bench, progress=None, family=None):
     return out
 
 
-def run(base, cfg, *, selectors=None, mines=None, directions=None, progress=None, hooks=True, family=None):
+def run(base, cfg, *, selectors=None, mines=None, directions=None, progress=None, hooks=True, family=None,
+        frozen=None, defaulted=None):
     from vinf.alpha import benchmark as B
     from vinf.alpha import combiner as C
     from vinf.alpha import eval_v2 as V
@@ -169,21 +170,27 @@ def run(base, cfg, *, selectors=None, mines=None, directions=None, progress=None
         raise PermissionError("只用设计期（≤ 20231229）")
     U = E.default_universe(base)
     RU = C.rank_universe(base)
+    pools = C.check_rank_pool(base, RU, U)
     bench = B.benchmark_daily_open(base, U)
     win = {k: B.window_idx(base["dates"], *v) for k, v in cfg["windows"].items()}
     if selectors is None:
         selectors = C.parse_selectors()
         C.check_selectors_match(selectors)
-    directions = C.parse_directions() if directions is None else directions
     mines = C.parse_mines() if mines is None else mines
-    miss = [n for n, _ in selectors if n not in directions]
+    if directions is None:                                       # 方向：SURVIVORS_SPEC + ZSCAN 冻结方向文件（Zcode R148）
+        if frozen is None:
+            raise FileNotFoundError("没有给 ZSCAN 冻结方向（--frozen-signs）：排雷因子的方向不能默认 +1")
+        directions, defaulted = C.resolve_directions(C.parse_directions(), frozen, [n for n, _ in selectors],
+                                                     [n for n, *_ in mines] + list(C.parse_l1()))
+    need = [n for n, _ in selectors] + [n for n, *_ in mines] + list(C.parse_l1())
+    miss = [n for n in need if n not in directions]
     if miss:
-        raise KeyError(f"SURVIVORS_SPEC 里没有这些选股因子的方向：{miss}")
+        raise KeyError(f"这些因子没有方向：{miss}")
     scores = {n: C.factor_score(base, n, directions[n]) for n, _ in selectors}
     l1 = C.l1_mask(base, U, directions, vals["l1_frac"])
-    mine_masks = {n: C.bottom_mask(C.factor_score(base, n, directions.get(n, 1)), U, frac) for n, _, _, frac in mines}
+    mine_masks = {n: C.bottom_mask(C.factor_score(base, n, directions[n]), U, frac) for n, _, _, frac in mines}
     out = {"windows": cfg["windows"], "n_selectors": len(selectors), "n_mines": len(mines), "conflict": {}, "pairing": {},
-           "params": vals}
+           "params": vals, "pools": pools, "directions_defaulted_to_plus1": list(defaulted or [])}
     # 三.0 冲突矩阵（排雷器含 L1）
     Kc = cfg["conflict_matrix"]["K"]
     cols = {"L1": l1, **mine_masks}
@@ -247,6 +254,9 @@ def to_markdown(out):
     L = ["# 合成器（三.1）与冲突矩阵（三.0）描述性结果（样本内，只用来检查代码，不作为证据）", "",
          f"- 选股 {out['n_selectors']} 条，排雷 {out['n_mines']} 条 + L1；窗口 {out['windows']}；不登记试验。",
          f"- 参数（配置写定）：{json.dumps(out.get('params', {}), ensure_ascii=False)}；命令行只跑名单一部分时：{json.dumps(out.get('overrides', {}), ensure_ascii=False)}。",
+         f"- 股票池：{json.dumps(out.get('pools', {}), ensure_ascii=False)}（排名池 = 全 A 股去北交所，交易池 = 主板）。",
+         f"- 方向：SURVIVORS_SPEC + ZSCAN 冻结方向文件 {out.get('frozen_files', [])}；冻结文件里没有、按 +1（与 ZSCAN 相同）的排雷因子："
+         f"{', '.join(out.get('directions_defaulted_to_plus1', [])) or '无'}。",
          "", "## 三.0 每个选股因子的有益排雷器（K = 10）", "", "| 选股因子 | 有益的排雷器 |", "|---|---|"]
     for n, ms in out["pairing"].items():
         L.append(f"| {n} | {', '.join(ms) or '—'} |")
@@ -323,6 +333,9 @@ def main(argv=None, loader=None, **kw):
     ap.add_argument("--selectors", default="", help="只用这些选股因子（逗号分隔，名字须在名单里）；默认全部")
     ap.add_argument("--mines", default="", help="只用这些排雷器（逗号分隔，名字须在 MINE_ROSTER 主列里）；默认全部")
     ap.add_argument("--skip-hooks", action="store_true", help="不跑 E35–E38")
+    ap.add_argument("--frozen-signs", action="append", default=None,
+                    help="ZSCAN 冻结方向文件（可重复，按顺序合并）；默认 out/research/ 下的 zscan_frozen_signs.json 和 "
+                         "zscan_strata_frozen_signs.json")
     ap.add_argument("--out", default=DEFAULT_OUT)
     a = ap.parse_args(argv)
     from vinf.alpha import combiner as C
@@ -339,6 +352,11 @@ def main(argv=None, loader=None, **kw):
                 raise SystemExit(f"--{key} 里有名单之外的名字：{miss}")
             kw[key] = [row for row in full if row[0] in set(want)]
             used[key] = {"value": want, "source": "命令行（只跑名单的一部分）"}
+    if "directions" not in kw:
+        paths = a.frozen_signs or [os.path.join(ROOT, "out", "research", f) for f in C.FROZEN_FILES]
+        kw["frozen"], frozen_files = C.load_frozen_signs(paths)
+    else:
+        frozen_files = []
     if loader is None:
         base = load_v3(a.snapshot, a.family) if a.snapshot else load_local(a.family)
     else:
@@ -347,6 +365,7 @@ def main(argv=None, loader=None, **kw):
     out = run(base, cfg, hooks=not a.skip_hooks, family=a.family,
               progress=lambda s, n: print(f"[combiner] {s} {n} {time.time() - t0:.0f}s", flush=True), **kw)
     out["overrides"] = used
+    out["frozen_files"] = frozen_files
     md = to_markdown(out)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as fh:
