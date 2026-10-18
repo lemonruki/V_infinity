@@ -10,9 +10,11 @@
 - **D1 晋级标准（REVIEW_037 §三写死；修改须经审查方）**：见 PROMOTION_* 常量与
   promotion_check_factor / promotion_check_strategy。
 """
+import copy
 import hashlib
 import json
 import os
+import shutil
 import time
 import traceback
 
@@ -53,18 +55,15 @@ def check_holdout_access(family):
     不管 S10 holdout）。max_uses=1，用完即闭。
     未登记或已用尽 → ResearchSealedError。"""
     reg = _load_registry()
-    for e in reg.get("entries", []):
-        if (e.get("study") == family
-                and e.get("purpose") == "holdout_2425"
-                and e.get("status") == "open"):
-            mu = e.get("max_uses", 1)
-            used = e.get("used", 0)
-            if used >= mu:
-                raise ResearchSealedError(
-                    f"holdout_2425 条目 {family} 已用尽（{used}/{mu}）")
-            e["used"] = used + 1
-            _save_registry_entry(reg, e)
-            return True
+    opens = _single_open(reg, family, "holdout_2425", lambda e: e.get("status") == "open")
+    for e in opens:
+        mu = e.get("max_uses", 1)
+        used = e.get("used", 0)
+        if used >= mu:
+            raise ResearchSealedError(
+                f"holdout_2425 条目 {family} 已用尽（{used}/{mu}）")
+        _save_registry_entry(reg, e, {"used": used + 1})
+        return True
     raise ResearchSealedError(
         f"family='{family}' 读 2024+ 须在 unseal_registry 登记 "
         f"purpose='holdout_2425'（S10 R5）")
@@ -230,12 +229,8 @@ def _check_unseal_registry(study, purpose, requested_start="", requested_end="")
         return False  # 非数据层脚本不允许用豁免名
 
     reg = _load_registry()
-    for entry in reg.get("entries", []):
-        if entry.get("study") != study or entry.get("purpose") != purpose:
-            continue  # AND 匹配：两者必须同时相等
-        # status 检查
-        if entry.get("status", "open") != "open":
-            continue  # 已关闭
+    # 补充十四：同一 (study, purpose) 只能有一条 open 条目（不止一条 → 直接拒绝）；写回按条目 id 定位
+    for entry in _single_open(reg, study, purpose, lambda e: e.get("status", "open") == "open"):
         # range 检查
         e_range = entry.get("range", ["00000000", "99999999"])
         if requested_start and requested_start < e_range[0]:
@@ -266,31 +261,41 @@ def _check_unseal_registry(study, purpose, requested_start="", requested_end="")
             used = entry.get("used", 0)
             if used >= mu:
                 # 自动关闭
-                entry["status"] = "closed"
-                _save_registry_entry(reg, entry)
+                _save_registry_entry(reg, entry, {"status": "closed"})
                 continue
             # 递减使用次数
-            entry["used"] = used + 1
-            _save_registry_entry(reg, entry)
+            _save_registry_entry(reg, entry, {"used": used + 1})
         return True
     return False
 
 
-def _save_registry_entry(reg, modified_entry):
-    """保存修改后的注册表条目（usage count / status 变更）。
+def _single_open(reg, study, purpose, is_open):
+    """同一 (study, purpose) 的 open 条目：至多一条，返回 [条目] 或 []；不止一条 → ResearchSealedError（补充十四）。
+    以前按“第一个匹配”取条目，重复登记时用哪一条、写回到哪一条都不确定。"""
+    opens = [e for e in reg.get("entries", [])
+             if e.get("study") == study and e.get("purpose") == purpose and is_open(e)]
+    if len(opens) > 1:
+        raise ResearchSealedError(
+            f"注册表里 study={study} purpose={purpose} 有不止一条 open 条目（id：{[e.get('id') for e in opens]}）："
+            f"拒绝访问。先关闭多余的条目（补充十四）")
+    return opens
 
-    失败即拒绝（审查方 10-18 12:10，SO-20261018-01 补充三第 2 条）：守卫在交出数据之前调用本函数，
-    使用次数写回注册表并读回确认之后才返回；写不回去（文件被占用、没有权限、原文件格式认不出、读回对不上）
-    → ResearchSealedError，守卫不放行、不交出数据。以前这里吞掉一切异常，写回失败时守卫照样放行，
-    一次性的授权可能被用不止一次。写入先写临时文件再 os.replace，不会留下写了一半的注册表。"""
-    for i, e in enumerate(reg.get("entries", [])):
-        if (e.get("study") == modified_entry.get("study")
-                and e.get("purpose") == modified_entry.get("purpose")):
-            reg["entries"][i] = modified_entry
-            break
-    out = registry_for_file(reg)                     # 按文件原来的顶层格式写回（列表还是列表）
-    if out is None:
-        raise ResearchSealedError("注册表格式认不出：不覆盖原文件，使用次数记不下来，拒绝访问")
+
+def _entry_id(reg, entry):
+    """计次条目的 id：必须是非空字符串，并且在整个注册表里唯一；否则 ResearchSealedError（写回无法唯一定位）。"""
+    eid = entry.get("id")
+    if not (isinstance(eid, str) and eid.strip()):
+        raise ResearchSealedError(
+            f"注册表条目 study={entry.get('study')} purpose={entry.get('purpose')} 没有 id（或 id 不是非空字符串）："
+            f"计次条目必须有唯一的 id，写回按 id 定位（补充十四），拒绝访问")
+    n = sum(1 for e in reg.get("entries", []) if e.get("id") == eid)
+    if n != 1:
+        raise ResearchSealedError(f"注册表条目 id={eid!r} 出现 {n} 次（必须唯一）：拒绝访问")
+    return eid
+
+
+def _write_registry_file(out):
+    """写临时文件、fsync、os.replace（不留写了一半的注册表）。任何失败 → ResearchSealedError。"""
     tmp = UNSEAL_REGISTRY + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as _fh:
@@ -305,10 +310,70 @@ def _save_registry_entry(reg, modified_entry):
         except OSError:
             pass
         raise ResearchSealedError(f"注册表写回失败（{type(ex).__name__}: {ex}）：使用次数记不下来，拒绝访问") from ex
-    back = [e for e in _load_registry().get("entries", [])
-            if e.get("study") == modified_entry.get("study") and e.get("purpose") == modified_entry.get("purpose")]
-    if not back or back[0].get("used") != modified_entry.get("used") or back[0].get("status") != modified_entry.get("status"):
-        raise ResearchSealedError("注册表写回后读回的使用次数对不上：拒绝访问")
+
+
+def _save_registry_entry(reg, entry, changes):
+    """把 changes（{"used": 新值} 或 {"status": "closed"}）写到 id 与 entry 相同的那一条条目上。
+
+    失败即拒绝（补充三第 2 条）：守卫在交出数据之前调用本函数，写回并核对通过才返回；任何一步不通过 →
+    ResearchSealedError，守卫不放行、不交出数据。
+
+    按 id 定位（补充十四，审查方 10-18 20:15）：以前按 (study, purpose) 找第一个匹配的条目写回，同一 (study, purpose)
+    有一条旧的 closed 条目排在前面时，新条目的内容被写到旧条目的位置上（旧条目被复活成 open），下一次调用又匹配到它。
+    现在的步骤：
+    1. entry 必须有唯一的 id；重新读一次文件，按 id 找到目标条目，它的 study、purpose 和要改的字段必须还是读到时的值
+       （读和写之间被别人改过 → 拒绝，不覆盖别人的改动）；
+    2. 写回前把原文件备份成 <注册表>.bak.<纳秒时间戳>（备份失败 → 拒绝）；
+    3. 只改目标条目的这几个字段，按文件原来的顶层格式写回（临时文件 + os.replace）；
+    4. 写回后重读，整个文件必须和预期完全一致（只有目标条目的这几个字段变了），否则用备份恢复并拒绝；
+    5. 在 unseal_log 追加一条 registry_writeback 记录：哪个 id、used / status 从几变成几、备份文件（写不进去 → 拒绝）。"""
+    if registry_for_file(reg) is None:
+        raise ResearchSealedError("注册表格式认不出：不覆盖原文件，使用次数记不下来，拒绝访问")
+    eid = _entry_id(reg, entry)
+    cur = _load_registry()                                   # 写回以文件的当前内容为准，不用内存里可能过期的副本
+    if registry_for_file(cur) is None:
+        raise ResearchSealedError("注册表格式认不出：不覆盖原文件，使用次数记不下来，拒绝访问")
+    idx = [i for i, e in enumerate(cur.get("entries", [])) if e.get("id") == eid]
+    if len(idx) != 1:
+        raise ResearchSealedError(f"写回时注册表里 id={eid!r} 有 {len(idx)} 条（必须恰好 1 条）：拒绝访问")
+    i = idx[0]
+    target = cur["entries"][i]
+    keys = ("study", "purpose") + tuple(changes)
+    if any(target.get(k) != entry.get(k) for k in keys):
+        raise ResearchSealedError(f"注册表条目 id={eid} 在读取之后被改动（{ {k: target.get(k) for k in keys} }）："
+                                  f"不覆盖，拒绝访问")
+    new = copy.deepcopy(cur)
+    new["entries"][i] = dict(target, **changes)
+    expected = registry_for_file(new)
+    bak = f"{UNSEAL_REGISTRY}.bak.{time.time_ns()}"
+    try:
+        shutil.copy2(UNSEAL_REGISTRY, bak)
+    except Exception as ex:  # noqa: BLE001
+        raise ResearchSealedError(f"注册表写回前备份失败（{type(ex).__name__}: {ex}）：拒绝访问") from ex
+    _write_registry_file(copy.deepcopy(expected))            # 核对用的预期值不经过写文件的代码
+    back = registry_for_file(_load_registry())
+    if back != expected:
+        restored = "已用备份恢复"
+        try:
+            shutil.copy2(bak, UNSEAL_REGISTRY + ".tmp")
+            os.replace(UNSEAL_REGISTRY + ".tmp", UNSEAL_REGISTRY)
+        except Exception as ex:  # noqa: BLE001
+            restored = f"用备份恢复失败（{type(ex).__name__}: {ex}），备份在 {bak}"
+        raise ResearchSealedError(f"注册表写回后读回核对不通过：只能改动目标条目 id={eid} 的 {list(changes)}，"
+                                  f"实际文件与预期不一致（{restored}）：拒绝访问")
+    rec = {"ts": time.strftime("%F %T"), "event": "registry_writeback", "id": eid, "study": entry.get("study"),
+           "purpose": entry.get("purpose"), "used_from": target.get("used"),
+           "used_to": new["entries"][i].get("used"), "status_from": target.get("status"),
+           "status_to": new["entries"][i].get("status"), "backup": bak}
+    try:
+        d = os.path.dirname(UNSEAL_LOG_P)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        with open(UNSEAL_LOG_P, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception as ex:  # noqa: BLE001
+        raise ResearchSealedError(f"注册表写回记录写不进 unseal_log（{type(ex).__name__}: {ex}）：拒绝访问") from ex
+    entry.update(changes)
 
 
 def guard_range(start, end, *, unseal=False, purpose="", study=""):

@@ -13,8 +13,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from vinf.research import protocol as P  # noqa: E402
 
 CALLER = os.path.abspath(__file__).replace("\\", "/")
-HOLD = {"study": "fam_h", "purpose": "holdout_2425", "status": "open", "max_uses": 2, "used": 0}
-SEAL = {"study": "s", "purpose": "p", "range": ["20260101", "20291231"], "status": "open", "max_uses": 1, "used": 0}
+HOLD = {"id": "H1", "study": "fam_h", "purpose": "holdout_2425", "status": "open", "max_uses": 2, "used": 0}
+SEAL = {"id": "S1", "study": "s", "purpose": "p", "range": ["20260101", "20291231"], "status": "open", "max_uses": 1, "used": 0}
 
 
 @pytest.fixture
@@ -94,7 +94,7 @@ def test_unparseable_file_is_never_written(regfile, monkeypatch):
     reg = P._load_registry()
     assert reg["entries"] == [] and P.registry_for_file(reg) is None
     with pytest.raises(P.ResearchSealedError, match="认不出"):         # 即使有人试图保存也不覆盖，并且拒绝
-        P._save_registry_entry(reg, dict(HOLD))
+        P._save_registry_entry(reg, dict(HOLD), {"used": 1})
     assert regfile.read_text(encoding="utf-8") == "not json"
 
 
