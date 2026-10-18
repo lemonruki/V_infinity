@@ -7,9 +7,11 @@
     python scripts/registry_tool.py add --id Y2026-01 --study y2026_oneshot --purpose oneshot_2026 \
         --max-uses 2 --approved-by "user AUTH:Y2026-ONESHOT; prereg <提交号>" [--range 20260102 20261016] [--note ...]
     python scripts/registry_tool.py close --id R008 --reason "..."
+    python scripts/registry_tool.py annotate --id R008 --note "10-18 事故中被覆盖，原内容已重建" \
+        --incident-ref "补充十四" --reconstructed '{"status": "closed", "used": 2, ...}'
     （都可加 --registry <路径>，默认 protocol.UNSEAL_REGISTRY）
 
-写操作只有 add、close、migrate-ids 三个，都经过 protocol.commit_registry：写之前备份，写之后整文件读回核对，
+写操作只有 add、close、migrate-ids、annotate 四个（annotate 只写说明字段 ANNOTATE_FIELDS，补充十六第 2 条），都经过 protocol.commit_registry：写之前备份，写之后整文件读回核对，
 在 registry_changes.jsonl 追加一条带哈希链的记录（改动前后文件的 sha256）。守卫的计次写回走同一个函数、记在同一条链上。
 写之前先核对：改动记录的哈希链完整，并且注册表文件的 sha256 等于链上最后一条记录的改动后 sha256（不相等说明有人
 绕过本工具改过文件）→ 否则拒绝写。
@@ -31,6 +33,11 @@ from vinf.research import protocol as P  # noqa: E402
 
 class ToolError(Exception):
     pass
+
+
+# annotate 只能写这些说明字段；守卫读的字段（status、used、max_uses、range、id、study、purpose、approved_by、
+# allowed_modules）一律不能经它改（补充十六第 2 条）。
+ANNOTATE_FIELDS = ("note", "reconstructed", "incident_ref")
 
 
 def _valid_id(x):
@@ -165,6 +172,48 @@ def close(*, id, reason):
                                         "target": f"条目 id={id} 的 status"})
 
 
+def annotate(*, id, fields):
+    """给条目 id 写说明字段（只限 ANNOTATE_FIELDS）。值是字符串，或可以 JSON 化的对象（reconstructed 可以放重建的原条目）；
+    别的字段一个都不动——commit_registry 写回后整文件核对，保证只有这几个说明字段变了。"""
+    if not fields:
+        raise ToolError("annotate 至少要给一个说明字段")
+    bad = sorted(set(fields) - set(ANNOTATE_FIELDS))
+    if bad:
+        raise ToolError(f"annotate 只能写 {list(ANNOTATE_FIELDS)}，不能写 {bad}")
+    for k, v in fields.items():
+        if v is None or (isinstance(v, str) and not v.strip()):
+            raise ToolError(f"{k} 不能为空")
+        try:
+            json.dumps(v, ensure_ascii=False)
+        except (TypeError, ValueError) as ex:
+            raise ToolError(f"{k} 不能 JSON 化：{ex}") from ex
+    cur = _load()
+    idx = [i for i, e in enumerate(cur["entries"]) if e.get("id") == id]
+    if len(idx) != 1:
+        raise ToolError(f"id={id} 有 {len(idx)} 条（必须恰好 1 条）")
+    i = idx[0]
+    _guard_before_write()
+    new = copy.deepcopy(cur)
+    before = {k: cur["entries"][i].get(k) for k in fields}
+    new["entries"][i].update(copy.deepcopy(fields))
+    rec = P.commit_registry(cur, new, {"op": "annotate", "id": id, "fields": sorted(fields), "before": before,
+                                       "after": fields, "target": f"条目 id={id} 的说明字段 {sorted(fields)}"})
+    guarded = ("study", "purpose", "status", "used", "max_uses", "range", "id", "approved_by", "allowed_modules")
+    after = P._load_registry()["entries"][i]
+    if any(after.get(k) != cur["entries"][i].get(k) for k in guarded):     # commit_registry 已整文件核对，这里再明确查一遍
+        raise ToolError(f"annotate 之后守卫字段变了（不应发生），备份在 {rec['backup']}")
+    return rec
+
+
+def _parse_value(x):
+    """命令行的值：能按 JSON 解析就用解析后的对象（例如重建的原条目），否则当字符串。"""
+    try:
+        v = json.loads(x)
+        return v if isinstance(v, (dict, list)) else x
+    except ValueError:
+        return x
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="unseal_registry.json 的唯一修改入口（补充十五）")
     ap.add_argument("--registry", default=None)
@@ -184,6 +233,11 @@ def main(argv=None):
     c = sub.add_parser("close")
     c.add_argument("--id", required=True)
     c.add_argument("--reason", required=True)
+    n = sub.add_parser("annotate", help=f"只写说明字段 {ANNOTATE_FIELDS}")
+    n.add_argument("--id", required=True)
+    n.add_argument("--note", default=None)
+    n.add_argument("--reconstructed", default=None, help="重建的原内容：JSON 对象或文字")
+    n.add_argument("--incident-ref", default=None)
     x = ap.parse_args(argv)
     if x.registry:
         P.UNSEAL_REGISTRY = x.registry
@@ -195,6 +249,11 @@ def main(argv=None):
         elif x.cmd == "add":
             out = add(id=x.id, study=x.study, purpose=x.purpose, max_uses=x.max_uses, approved_by=x.approved_by,
                       range_=x.range, allowed_modules=x.allowed_module, note=x.note)
+        elif x.cmd == "annotate":
+            fields = {k: (_parse_value(v) if k == "reconstructed" else v)
+                      for k, v in (("note", x.note), ("reconstructed", x.reconstructed), ("incident_ref", x.incident_ref))
+                      if v is not None}
+            out = annotate(id=x.id, fields=fields)
         else:
             out = close(id=x.id, reason=x.reason)
     except (ToolError, P.ResearchSealedError) as ex:
