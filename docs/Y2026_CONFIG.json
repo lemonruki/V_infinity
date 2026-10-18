@@ -1,0 +1,30 @@
+{
+ "_说明": "2026 年一次性检验的候选配置（SO-20261018-01 第三节 4；补充三第 6 条；补充四第 5 条）。预登记还没写（审查方：预登记延后）；prereg_commit 为 null、或任何要运行的候选 / 规则 status 不是 frozen 时，scripts/y2026_run.py 拒绝运行。预登记推送后这份文件不能再改：预登记里写下它的 sha256，运行时核对。正式候选最多 3 个策略 + 2 条规则（运行前核对）。只读 2026-01-02..2026-10-16 一次，由 Zcode 在本机运行，需要用户另签 AUTH:Y2026-ONESHOT。措辞只用“存活 / 淘汰 / 无法评估”。",
+ "family": "y2026_oneshot",
+ "auth": "AUTH:Y2026-ONESHOT",
+ "window": ["20260102", "20261016"],
+ "prereg_commit": null,
+ "criteria": {
+  "strategy": {"ann_excess_gt": 0.0, "nw_t_ge": 2.0, "quarter_excess_ge": -0.08, "nw_lags": 10},
+  "rule": {"bottom_excess_lt": 0.0, "nw_t_le": -2.0}
+ },
+ "strategies": [
+  {"id": "zscan_a191_095", "status": "frozen", "kind": "single_factor",
+   "factor": "a191_095", "direction": 1, "H": 15, "K": 10,
+   "source": "ZSCAN 超额口径（PR #28，57c2e2a，EXCESS_FLOORS.md v2）：K5、K10 下唯一超额三窗最小 > 0 的单策略，峰位 H* = H15；K 取生产持股上限 10。最差相位收益最高的单策略（SO-20261018-01 三.4）。"},
+  {"id": "composite", "status": "pending", "kind": "composite",
+   "source": "ZSCAN 合成总策略（三.1），合成器还没写；权重和顺序只用 Zcode 的超额口径数字。写好、在快照上跑完描述性结果后再冻结。"},
+  {"id": "composite_drop_top_x", "status": "pending", "kind": "drop_top_mine_topk",
+   "base": "composite", "drop_top_pct": 2, "mine_layer": "L1_bottom10", "H": 10, "K": 10,
+   "source": "“剔除头部 x% + 排雷层 + Top-K”变体（补充三第 6 条）：x 事先固定为 2（预先给定的 {0, 2, 5} 里的中间值；没有看过任何 x 在 W2、W3 上的结果，也不在 W2、W3 上调 x）。依赖合成总策略，跟它一起冻结。"},
+  {"id": "so02_candidate_1", "status": "conditional", "kind": "holdout_candidate",
+   "cid": "enet_0.0001|h20|none|H20K10",
+   "source": "SO-02 候选 ①：只有通过 2024–2025 封存段检验（PR #27）才进入；否则删掉这一条。"}
+ ],
+ "rules": [
+  {"id": "L1_bottom10", "status": "pending", "kind": "mine_union", "frac": 0.10, "H": 10, "factors": null,
+   "source": "L1：MINE_ROSTER.md v2 主列各因子最低 10% 的并集（三.0）；因子名单等新版名单定稿后填入。"},
+  {"id": "consensus_trap", "status": "pending", "kind": "consensus_trap", "H": 10, "level": null,
+   "source": "共识陷阱：切在 Zcode 最稳健的那一档（三.0），档位等 Zcode 给出后填入。"}
+ ]
+}
