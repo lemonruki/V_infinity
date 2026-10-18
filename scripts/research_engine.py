@@ -48,7 +48,14 @@ def load_base(con, start="20200102", end=None, *, seal_study=None,
             "  生产通道（按调用栈路径判定）不受此限制")
     _is_a1016 = family is not None and (
         family == "A1016" or family.startswith("A1016_"))
-    if not _is_a1016 and not _is_prod:
+    from vinf.research.protocol import ONESHOT_PURPOSE as _ONESHOT
+    _is_oneshot = seal_purpose == _ONESHOT
+    if _is_oneshot:
+        # 2026 年一次性检验（[守卫] PR，审查方 10-18 12:55）：只走 oneshot_2026 守卫（计一次使用），
+        # 不经过 holdout_2425 / sealed_2026_read；A1016 和生产路径不会传这个 purpose
+        from vinf.research.protocol import check_oneshot_2026_access
+        check_oneshot_2026_access(str(family), str(start), str(end or ""))
+    elif not _is_a1016 and not _is_prod:
         from vinf.research.protocol import SEAL3_TO as _S3
         from vinf.research.protocol import check_holdout_access
         _e = str(end or "20251231")
@@ -79,7 +86,7 @@ def load_base(con, start="20200102", end=None, *, seal_study=None,
     suf = [to_suffix(c) for c in codes]
     ph = ",".join("?" * len(suf))
     _end = str(end or "20251231")   # 修复（ai_review 20261010）：默认截到封存线。
-    if _end > "20251231":
+    if _end > "20251231" and not _is_oneshot:
         # 显式要读 2026+ 也必须过封存守卫（先在 unseal_registry 登记 purpose）
         # 审计修复（2026-10-10 REVIEW_090）：同样跟随调用方的 seal 键名
         guard_range(str(start), _end, unseal=True,

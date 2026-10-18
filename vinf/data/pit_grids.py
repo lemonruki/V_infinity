@@ -96,11 +96,20 @@ def _is_a1016(family):
     return family == "A1016" or str(family).startswith("A1016_")
 
 
-def s10_guard(family, start, end, history_start=None):
-    """PIT 网格读取的封存守卫（见模块说明）。family 必填。"""
+def s10_guard(family, start, end, history_start=None, purpose=None):
+    """PIT 网格读取的封存守卫（见模块说明）。family 必填。
+    purpose = oneshot_2026（2026 年一次性检验）：只走 protocol.check_oneshot_2026_access（计一次使用），
+    并且不允许读窗口前的任何历史（窗口前是 2024–2025 封存段）。其他 purpose 不认（不静默放过）。"""
     from vinf.research import protocol as P
     if not family or not isinstance(family, str):
         raise ValueError("PITGrids 需要显式传 family（S10）")
+    if purpose is not None:
+        if purpose != P.ONESHOT_PURPOSE:
+            raise P.ResearchSealedError(f"PITGrids 不认 purpose={purpose!r}")
+        if history_start is not None and str(history_start) < str(start):
+            raise P.ResearchSealedError("oneshot_2026 不读窗口前的历史（窗口前是封存段）")
+        P.check_oneshot_2026_access(family, str(start), str(end))
+        return
     P.guard_range(str(start), str(end))
     if history_start is not None and str(history_start) < str(start):
         P.guard_range(str(history_start), str(start), unseal=True,
@@ -138,14 +147,18 @@ def audit_info_dates(info, dates, *, strict):
 class PITGrids:
     """按 PIT 规则从只读连接构造 T×N 网格。dates 是升序交易日（base["dates"]），codes 是 6 位裸码。"""
 
-    def __init__(self, con, dates, codes, *, family, history_start=None, fin_history_start=None):
+    def __init__(self, con, dates, codes, *, family, history_start=None, fin_history_start=None, seal_purpose=None):
         self.con = con
         self.dates = [str(d) for d in dates]
         self.codes = [str(c) for c in codes]
         self.T, self.N = len(self.dates), len(self.codes)
         self.family = family
         self.history_start = str(history_start) if history_start else self.dates[0]
-        s10_guard(family, self.dates[0], self.dates[-1], self.history_start)
+        self.oneshot = seal_purpose is not None
+        if self.oneshot and fin_history_start is not None and str(fin_history_start) < self.dates[0]:
+            from vinf.research.protocol import ResearchSealedError
+            raise ResearchSealedError("oneshot_2026 不读窗口前的财报历史（fin_history_start 早于窗口；窗口前是封存段）")
+        s10_guard(family, self.dates[0], self.dates[-1], self.history_start, purpose=seal_purpose)
         self.pre_window_reads = []                       # (表, 起点)：窗口前读取的审计记录
         self.fin_start = self.history_start
         if fin_history_start is not None:
@@ -188,6 +201,9 @@ class PITGrids:
         只选键列、只按日期列过滤，不读任何数值列（_prior_keys_sql 有 sqlite 授权回调测试）。
         财报表的下界另受 FIN_HISTORY_FLOOR 约束（2017 年以前一律不读，日期也不读）。"""
         start = start or self.history_start
+        if self.oneshot:                       # oneshot_2026：窗口前是封存段，连键和日期也不读（窗口内的报告期都按首次公告处理）
+            self.pre_window_reads.append((table, "skipped:oneshot_2026"))
+            return set()
         lo = (pd.Timestamp(start) - pd.DateOffset(years=PRE_WINDOW_YEARS)).strftime("%Y%m%d")
         if table in FIN_TABLES:
             lo = max(lo, FIN_HISTORY_FLOOR)
