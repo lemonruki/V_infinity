@@ -22,7 +22,7 @@
 - 费率 = A1016：佣金 FEE（万 2.5）+ 按日期的印花税/过户费（engine2.fees_at）+ 滑点
   ExecConfig.slip，买卖两侧都收。没有名义本金，最低佣金 5 元不计（30 万/10 只时
   单笔佣金 7.5 元，本来就不触发）。
-- 对照 = 同日同口径主板股票池等权（规则同上，K = 池内股票数）。
+- 对照 = 同日同口径主板股票池等权（规则同上，K = 池内股票数）；不扣任何费用（D-SO2-8 基准约定）。
 - 批次内逐日按收盘价（chfq）盯市，退出日按卖出净值；逐日收益连乘 = 批次净收益。
 
 隔离：只读 A1016 账本（确认当日计划已入账），不实例化 FrozenLedger（它会建目录），
@@ -174,8 +174,13 @@ def _fee_rates(d_in, d_out):
     return FEE + tr_b + slip, FEE + st_s + tr_s + slip
 
 
-def slot_path(base, j, t, H, t_end):
+def _rates(fees, d_in, d_out):
+    return _fee_rates(d_in, d_out) if fees else (0.0, 0.0)
+
+
+def slot_path(base, j, t, H, t_end, fees=True):
     """一个名额：t 日决策、t+1 开盘买、t+1+H 开盘卖（停牌顺延）。数据只用到 t_end。
+    fees=False：不扣任何费用（对照池，D-SO2-8 基准约定）。
     返回 dict(filled, flag, exit_t, defer_days, ret, values={d: 收盘净值})，
     净值以 t 日收盘 = 1 计；exit_t=None 表示到 t_end 仍未卖出。"""
     e, x = t + 1, t + 1 + H
@@ -187,7 +192,7 @@ def slot_path(base, j, t, H, t_end):
     p_in = float(base["ohfq"][e, j])
     if not (np.isfinite(p_in) and p_in > 0):
         return dict(cash, flag="no_open_t1")
-    fb, _ = _fee_rates(base["dates"][e], base["dates"][e])
+    fb, _ = _rates(fees, base["dates"][e], base["dates"][e])
     cost = p_in * (1 + fb)
     vals, v = {}, p_in / cost
     for d in range(e, t_end + 1):
@@ -198,7 +203,7 @@ def slot_path(base, j, t, H, t_end):
         if d >= x:
             p_out = float(base["ohfq"][d, j])
             if base["traded"][d, j] and np.isfinite(p_out) and p_out > 0:
-                _, fs = _fee_rates(base["dates"][e], base["dates"][d])
+                _, fs = _rates(fees, base["dates"][e], base["dates"][d])
                 vals[d] = p_out * (1 - fs) / cost
                 return {"filled": True, "flag": "ok" if d == x else "exit_deferred",
                         "exit_t": d, "defer_days": d - x, "ret": vals[d] - 1.0,
@@ -209,7 +214,7 @@ def slot_path(base, j, t, H, t_end):
         if d - x >= MAX_DEFER_DAYS:
             # R-20261019-07 七：顺延满 20 个交易日仍停牌 → 按最近收盘价结算（扣卖出费），
             # 标记 stale_exit，复牌后不追溯
-            _, fs = _fee_rates(base["dates"][e], base["dates"][d])
+            _, fs = _rates(fees, base["dates"][e], base["dates"][d])
             vals[d] = v * (1 - fs)
             return {"filled": True, "flag": "stale_exit", "exit_t": d,
                     "defer_days": d - x, "ret": vals[d] - 1.0, "values": vals}
@@ -218,13 +223,13 @@ def slot_path(base, j, t, H, t_end):
             "defer_days": max(0, t_end - x + 1), "ret": None, "values": vals}
 
 
-def cohort_path(base, t, H, codes, K, t_end):
+def cohort_path(base, t, H, codes, K, t_end, fees=True):
     """一个批次（K 个名额等权，未成交/空名额按现金）。返回 dict：
     per_stock、n_filled、fill_rate、done、exit_t、ret（done 时）、daily[(t', 日收益)]。"""
     ci = {str(c): j for j, c in enumerate(np.asarray(base["codes"]).astype(str))}
     slots = []
     for c in codes:
-        s = slot_path(base, ci[c], t, H, t_end) if c in ci else \
+        s = slot_path(base, ci[c], t, H, t_end, fees) if c in ci else \
             {"filled": False, "flag": "code_missing", "exit_t": t + 1 + H,
              "defer_days": 0, "ret": 0.0, "values": {}}
         slots.append(dict(s, code=c))
@@ -257,11 +262,11 @@ def cohort_path(base, t, H, codes, K, t_end):
 
 
 def bench_path(base, t, H, t_end):
-    """对照：t 日主板股票池等权（K = 池内股票数），规则同候选。"""
+    """对照：t 日主板股票池等权（K = 池内股票数），停牌/退市规则同候选；不扣费（D-SO2-8）。"""
     codes = [str(c) for c in np.asarray(base["codes"])[eligible_mask(base, t)]]
     if not codes:
         return None
-    return cohort_path(base, t, H, codes, len(codes), t_end)
+    return cohort_path(base, t, H, codes, len(codes), t_end, fees=False)
 
 
 # ---------- 文件 ----------

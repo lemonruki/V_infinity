@@ -168,10 +168,33 @@ def test_r1_unfilled_slot_is_cash(feats):
     assert flags == {"600001": (True, "ok"), "600003": (False, "limit_up_open_t1")}
     assert (r["n_filled"], r["fill_rate"]) == (1, pytest.approx(1 / 3))
     assert r["ret"] == pytest.approx(_gain(12.0) / 3, abs=1e-12)
-    # 对照池 5 只（300005 非主板）：600001 赚、600002/000004 平价扣费、600003/600006 现金
+    # 对照池 5 只（300005 非主板）：600001 +20%、600002/000004 平价、600003/600006 现金；不扣费
     bp = SH.bench_path(b, t, H, b["T"] - 1)
     assert (bp["n_picks"], bp["n_filled"]) == (5, 3)
-    assert bp["value"] - 1 == pytest.approx((_gain(12.0) + 2 * _gain(10.0)) / 5, abs=1e-12)
+    assert bp["value"] - 1 == pytest.approx(0.2 / 5, abs=1e-12)
+
+
+def test_bench_no_fees_candidate_fees():
+    """D-SO2-8：对照池不扣费；候选扣费与 A1016 一致（含 stale_exit 的卖出费）。"""
+    b = _hand_base(T=32)
+    t, H = 2, 2
+    b["ohfq"][5, 0] = 12.0
+    c = SH.cohort_path(b, t, H, ["600001"], 1, 31)
+    assert c["ret"] == pytest.approx(_gain(12.0), abs=1e-12)          # 候选：买卖两侧扣费
+    bp = SH.bench_path(b, t, H, 31)
+    gross = {p["code"]: p["ret"] for p in bp["per_stock"]}
+    assert gross["600001"] == pytest.approx(0.2, abs=1e-12)            # 对照：12/10 − 1
+    assert gross["600002"] == 0.0                                      # 平价不扣费 → 正好 0
+    # stale_exit：候选扣卖出费，对照不扣
+    b["chfq"][4, 1] = 11.0
+    b["traded"][5:, 1] = False
+    b["ohfq"][5:, 1] = np.nan
+    b["chfq"][5:, 1] = np.nan
+    s_c = SH.slot_path(b, 1, t, H, 31)
+    s_b = SH.slot_path(b, 1, t, H, 31, fees=False)
+    assert s_c["flag"] == s_b["flag"] == "stale_exit"
+    assert s_c["ret"] == pytest.approx(_gain(11.0), abs=1e-12)
+    assert s_b["ret"] == pytest.approx(0.1, abs=1e-12)
 
 
 def test_r2_exit_suspension_deferred_and_delist(feats):
@@ -216,7 +239,9 @@ def test_r7_stale_exit_symmetric(feats, env):
     cand = SH.cohort_path(b, t, H, ["600002"], 1, 31)
     bench = SH.bench_path(b, t, H, 31)
     row = [p for p in bench["per_stock"] if p["code"] == "600002"][0]
-    assert row == cand["per_stock"][0]                              # 同一规则、同一结果
+    same = ("filled", "flag", "defer_days")                         # 同一停牌规则
+    assert {k: row[k] for k in same} == {k: cand["per_stock"][0][k] for k in same}
+    assert row["ret"] == pytest.approx(0.1, abs=1e-12)              # 对照不扣费（D-SO2-8）
     assert bench["exit_t"] == cand["exit_t"] == 25
     # 候选（600001）在 5 日卖完，但对照池里 600002 未结 → 批次不结算，直到 25 日
     with open(env["plans"], "a", encoding="utf-8") as f:
