@@ -40,7 +40,10 @@ def test_guard_writes_land_in_session_copy(monkeypatch):
     """没有自己打桩的计次读取：写回落在会话副本上，真实文件不动。"""
     reg = {"entries": [{"study": "rg_test", "purpose": "holdout_2425", "status": "open", "max_uses": 2, "used": 0,
                         "approved_by": "test", "range": ["20240101", "20251231"]}]}
-    before = open(P.UNSEAL_REGISTRY, encoding="utf-8").read() if os.path.exists(P.UNSEAL_REGISTRY) else None
+    before = None
+    if os.path.exists(P.UNSEAL_REGISTRY):
+        with open(P.UNSEAL_REGISTRY, encoding="utf-8") as fh:
+            before = fh.read()
     with open(P.UNSEAL_REGISTRY, "w", encoding="utf-8") as fh:
         json.dump(reg, fh)
     monkeypatch.setattr(P, "_detect_caller", lambda: os.path.abspath(__file__))

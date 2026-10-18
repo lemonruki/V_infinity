@@ -27,7 +27,11 @@ def foreign_modules(modules, root=ROOT):
         if not f:
             continue
         p = os.path.normcase(os.path.realpath(f))
-        if os.path.commonpath([p, root]) != root:
+        try:
+            inside = os.path.commonpath([p, root]) == root
+        except ValueError:                        # 不同盘符（Windows）：一定不在仓库内
+            inside = False
+        if not inside:
             bad.append((name, f))
     return sorted(bad)
 
