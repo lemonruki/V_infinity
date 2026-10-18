@@ -27,6 +27,10 @@ SEAL2_TO = "20191231"
 # 新研究（family="research_v2"）默认只读到 20231229；
 # 要读 2024-2025 须登记 study 前缀 "holdout_2425_"
 SEAL3_TO = "20231229"
+# 2026 年一次性检验（审查方 10-18 12:55 裁定方向；用户 10-18 13:00 签发 AUTH:Y2026-ONESHOT）：独立用途 oneshot_2026，
+# 只能读这一段；机制与 holdout_2425 相同（注册表条目、max_uses、用一次计一次、写回失败就拒绝）
+ONESHOT_PURPOSE = "oneshot_2026"
+ONESHOT_FROM, ONESHOT_TO = "20260102", "20261016"
 
 # REVIEW_101 一：生产调用者判定——按调用栈绝对路径，不按参数
 _PKG_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -46,6 +50,37 @@ def is_production_caller():
         if fp in _PROD_PATHS:
             return True
     return False
+
+
+def check_oneshot_2026_access(family, start, end):
+    """2026 年一次性检验的读取守卫（purpose = oneshot_2026）。
+
+    - 读取区间必须落在 [ONESHOT_FROM, ONESHOT_TO] 之内（不读窗口前，也不读 2026-10-16 以后）；
+    - 注册表里要有 study = family、purpose = oneshot_2026、status = open 的条目，且 approved_by 不为空；
+    - 同一 family 只能有一条 open 的 oneshot_2026 条目，条目要有唯一的 id（补充十四）；
+    - max_uses 用尽 → 拒绝；每次放行 used + 1，先按 id 写回注册表并核对（失败即拒绝，见 _save_registry_entry）再放行。
+    未登记、已用尽、区间越界 → ResearchSealedError。A1016 的生产读取路径不经过这里。"""
+    if not family or not isinstance(family, str):
+        raise ResearchSealedError("oneshot_2026 读取需要显式传 family")
+    s, e = str(start), str(end)
+    for x in (s, e):
+        if not (len(x) == 8 and x.isdigit()):
+            raise ResearchSealedError(f"oneshot_2026 读取日期非法：{x!r}")
+    if s < ONESHOT_FROM or e > ONESHOT_TO or s > e:
+        raise ResearchSealedError(f"oneshot_2026 只能读 {ONESHOT_FROM}..{ONESHOT_TO}（请求 {s}..{e}）")
+    reg = _load_registry()
+    for ent in _single_open(reg, family, ONESHOT_PURPOSE, lambda x: x.get("status") == "open"):   # 至多一条 open（补充十四）
+        ab = ent.get("approved_by")
+        if not isinstance(ab, str) or not ab.strip():
+            raise ResearchSealedError(f"oneshot_2026 条目 {family} 没有 approved_by：拒绝")
+        mu = int(ent.get("max_uses", 1))
+        used = int(ent.get("used", 0))
+        if used >= mu:
+            raise ResearchSealedError(f"oneshot_2026 条目 {family} 已用尽（{used}/{mu}）")
+        _save_registry_entry(reg, ent, {"used": used + 1})                 # 按 id 写回，核对后才放行
+        return True
+    raise ResearchSealedError(
+        f"family='{family}' 读 2026 年一次性检验数据须在 unseal_registry 登记 purpose='{ONESHOT_PURPOSE}'")
 
 
 def check_holdout_access(family):
