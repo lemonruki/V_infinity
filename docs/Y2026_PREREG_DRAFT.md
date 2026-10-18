@@ -12,7 +12,7 @@
    也不在 W2、W3 上调 x。
 5. **授权**：用户已签发 `AUTH:Y2026-ONESHOT`（10-18 13:00）。注册表条目等本预登记定稿后再登记：
    `study = y2026_oneshot`、`purpose = oneshot_2026`、`status = open`、`used = 0`、`max_uses` = 实际守卫调用次数
-   （`load_base` 一次；要用 PIT 网格时 `PITGrids` 再一次）、`approved_by` 里必须带有正式预登记的提交号，否则 runner 拒绝。
+   （`load_base` 一次；要用 PIT 网格时 `PITGrids` 再一次）、`approved_by` 里必须带有正式预登记的提交号，否则 runner 拒绝；条目要有注册表内唯一的 `id`，同一 family 只能有一条 open 的 oneshot_2026 条目（补充十四：守卫按 id 写回）。
 
 ## 2 数据
 - 只读本机 2026-01-02..2026-10-16 一次，经 `oneshot_2026` 守卫（`[守卫]` PR）；不读窗口前（2024–2025 是封存段，连报告期键也不读），

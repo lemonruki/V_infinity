@@ -46,7 +46,7 @@ def _cfg(**over):
 
 
 def _registry(**kw):
-    e = {"study": "y2026_oneshot", "purpose": "oneshot_2026", "status": "open", "max_uses": 1, "used": 0,
+    e = {"id": "Y2026-01", "study": "y2026_oneshot", "purpose": "oneshot_2026", "status": "open", "max_uses": 1, "used": 0,
          "approved_by": "user AUTH:Y2026-ONESHOT, prereg abc1234"}
     e.update(kw)
     return {"entries": [e]}
@@ -181,6 +181,7 @@ def test_runner_preflight_and_full_run(tmp_path, base):
     with pytest.raises(RuntimeError, match="没冻结"):
         R.main(args, loader=_no_load, config_path=p3, config_sha=sha3, registry=_registry())
     for reg, msg in ((_registry(approved_by="user AUTH:Y2026-ONESHOT"), "预登记提交号"),     # 补充六第 2 条
+                     (_registry(id=None), "id"), (_registry(id=""), "id"),                    # 补充十四
                      (_registry(approved_by=None), "预登记提交号"),
                      (_registry(max_uses=2), "守卫调用次数"), (_registry(used=1), "used"),
                      (_registry(purpose="holdout_2425"), "应为 1"), ({"entries": []}, "应为 1")):

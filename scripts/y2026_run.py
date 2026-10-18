@@ -60,13 +60,16 @@ def load_local(family, window, pit_tables=()):
 
 def check_registry(reg, family, prereg_commit, n_calls):
     """读之前核对注册表（只读，不改）：一条 open 的 oneshot_2026 条目，max_uses = 守卫调用次数、used = 0，
-    approved_by 里带有预登记提交号。"""
+    approved_by 里带有预登记提交号，并且有唯一的 id（补充十四）。"""
     es = [e for e in reg.get("entries", []) if e.get("study") == family and e.get("purpose") == PURPOSE
           and e.get("status") == "open"]
     if len(es) != 1:
         raise RuntimeError(f"注册表里 study={family}、purpose={PURPOSE}、status=open 的条目有 {len(es)} 条（应为 1）："
                            "等预登记定稿后由用户登记；没有读数据")
     e = es[0]
+    eid = e.get("id")
+    if not (isinstance(eid, str) and eid.strip()) or sum(1 for x in reg.get("entries", []) if x.get("id") == eid) != 1:
+        raise RuntimeError(f"oneshot_2026 条目的 id（{eid!r}）不是唯一的非空字符串：守卫按 id 写回（补充十四），没有读数据")
     if int(e.get("max_uses", 1)) != n_calls or int(e.get("used", 0)) != 0:
         raise RuntimeError(f"oneshot_2026 条目 max_uses={e.get('max_uses', 1)}、used={e.get('used', 0)}；应为 "
                            f"max_uses={n_calls}（本次读取的守卫调用次数）、used=0：没有读数据")
