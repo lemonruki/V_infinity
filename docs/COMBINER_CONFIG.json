@@ -1,0 +1,41 @@
+{
+ "_说明": "合成器（SO-20261018-01 三.1）与冲突矩阵（三.0）的配置。在看任何 W2、W3 结果之前提交（补充十一）。描述性运行，不记 trial；ZSCAN 名单是在 2020–2025 全样本上挑出来的，这里的结果全部是样本内，只用来检查代码、不作为证据。标 pending 的项等审查方确认（见 docs/SO-20261018-01/COMBINER_SPEC_DRAFT.md 第 5 节）。",
+ "windows": {"W2": ["20200102", "20211231"], "W3": ["20220104", "20231229"]},
+ "param_rule": {
+  "text": "补充十一（审查方 10-18 17:00）：参数在平区间内取中心，并朝衰减较慢的一侧偏一档；不选峰值。只在 W2 上选，W3 只报告。2026 年检验的所有参数都按这条规则在读数据之前固定。",
+  "flat_definition": "pending：提议——以 W2 的稳健超额（EVAL_STANDARD_V2）为指标，平区间 = 包含最大值、且每一档都 ≥ max(0, 0.5 × 最大值) 的最长连续档；中心 = 平区间中间那一档（偶数档取靠衰减较慢一侧的那档）；衰减较慢的一侧 = 平区间两端外一档指标下降较少的一侧，一端是网格边界时不往边界偏；偏一档后仍须在平区间内。",
+  "applies_to": ["composite_H", "corr_threshold_if_tuned", "E35", "E36", "E37", "E38"]
+ },
+ "selectors": {
+  "source": "docs/zscan/EXCESS_FLOORS.md 主表（超额口径 v2，57c2e2a）",
+  "include": "pending：提议——主表全部 52 条（等权，不按表现挑选）；另一种读法是只用超额地板 > 0 的条目（K5/10 只有 a191_095，K20/30 多 a158_MAX60），那样合成没有意义",
+  "direction_source": "docs/zscan/SURVIVORS_SPEC.md 第一、三节的“方向”列（乘在 compute 输出上）"
+ },
+ "conflict_matrix": {
+  "K": 10,
+  "mines_source": "docs/zscan/MINE_ROSTER.md v2 主列（58 条：宽度 ≥ 3 档且中心 K ≥ 10）",
+  "cut": "每个排雷器按自己的稳健比例：K 占池比例列（中心 K ÷ 主板评估池），每天按当日池内股票数换算只数",
+  "rules": {"L1": {"frac": "pending：Zcode 报告的最稳健档"}, "consensus_trap": {"frac": "pending：Zcode 报告的最稳健档"}},
+  "beneficial": "被剔除股票的持有期超额低于保留股票，在 W2（2020–21）和 W3（2022–23）两段都成立，并且剔除后用第 11 名起补足 10 只的组合超额不下降"
+ },
+ "combiner": {
+  "corr_window": "W2",
+  "corr_method": "逐日截面 Spearman 相关的均值（池内、两边都有值的股票）",
+  "linkage": "average",
+  "corr_threshold": "pending：提议 0.6（事先定好，不在结果上调）",
+  "group_weight": "组内等权、组间等权（截面排名百分位的平均）",
+  "mine_layer": "pending：提议——对合成总策略本身按冲突矩阵的“有益”规则挑选排雷器（命中任意一个就剔除）",
+  "composite_H_grid": [5, 10, 15, 20, 30, 40, 60],
+  "composite_H": "按 param_rule 在 W2 上选",
+  "Ks": [5, 10, 20, 30],
+  "position": "满仓",
+  "segment_curve": {"width": 50, "upto": 1200}
+ },
+ "hooks": {
+  "_说明": "E35–E38 的接口（补充十），规格等审查方推送卡片；默认关闭，打开就报错（不静默降级）。参数按 param_rule 选。",
+  "E35_stratified_replication": {"enabled": false, "strata": 10},
+  "E36_preselect_then_diversify": {"enabled": false, "preselect": 30, "pick": 10},
+  "E37_holding_buffer": {"enabled": false, "enter_rank": 10, "exit_rank": 50},
+  "E38_defense_switch": {"enabled": false, "note": "只作为 2026 年检验的假设"}
+ }
+}
