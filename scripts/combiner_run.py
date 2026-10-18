@@ -34,7 +34,10 @@ DESIGN_END = "20231229"
 
 
 def load_local(family):
-    """与 ZSCAN 相同的本机加载路径（S10 守卫：research_engine.load_base 截到 20231229），含 PIT 扩展网格（sw_l1 等）。"""
+    """与 ZSCAN 相同的本机加载路径（S10 守卫：research_engine.load_base 截到 20231229），含 PIT 扩展网格（sw_l1 等）。
+    scripts/zscan_conc_run.load_base（Zcode d7269f5 提交的 ZSCAN 加载器）走的是同一条路径：research_engine.load_base
+    （股票清单是全 A 股，只剔除 .BJ）→ engine2.augment_base（补 board：68→0、30→1、其余→2）→ research_run.add_pit_grids；
+    它把 family 写死成 zscan_v1，这里用调用方给的 family，所以不直接调用它。"""
     import zscan_lib_run as Z
     return Z.load_base_grid(family=family, end=DESIGN_END, add_index=False)
 

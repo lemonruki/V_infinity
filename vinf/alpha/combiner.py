@@ -115,6 +115,11 @@ def check_rank_pool(base, RU, U):
     （Zcode 10-18 R148：只按主板导出的数据就是这样）→ 报错，不静默用主板排名。返回排名池、交易池的平均只数。"""
     out = {"rank_pool_mean": float(RU.sum(axis=1)[RU.any(axis=1)].mean()) if RU.any() else 0.0,
            "trade_pool_mean": float(U.sum(axis=1)[U.any(axis=1)].mean()) if U.any() else 0.0}
+    if "codes" in base:                                   # augment_base 把 8/4/92 开头的也记成主板（2）：北交所必须已被剔除
+        from vinf.data.universe import board_of
+        bj = [c for c in base["codes"] if board_of(str(c).split(".")[0]) == 3]
+        if bj:
+            raise ValueError(f"数据里有北交所股票 {bj[:5]}（共 {len(bj)} 只）：排名范围不含北交所（红线 8、R-20261018-03 第 8 条）")
     if "board" in base:
         board = np.asarray(base["board"])
         other = (RU & (board != 2)[None, :]).any()

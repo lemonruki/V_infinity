@@ -326,6 +326,9 @@ def test_rank_pool_must_include_non_main(world):
     b["board"][:20] = 1
     out = C.check_rank_pool(b, C.rank_universe(b), E.default_universe(b))
     assert out["non_main_in_rank_pool"] and out["rank_pool_mean"] > out["trade_pool_mean"]
+    bj = dict(b, codes=list(b["codes"][:-1]) + ["830799"])                 # 北交所代码混进来（augment_base 会记成主板）
+    with pytest.raises(ValueError, match="北交所"):
+        C.check_rank_pool(bj, C.rank_universe(bj), E.default_universe(bj))
     nb = {k: v for k, v in b.items() if k != "board"}                      # 没有板块信息（合成数据）：不检查
     assert "non_main_in_rank_pool" not in C.check_rank_pool(nb, C.rank_universe(nb), E.default_universe(nb))
 
