@@ -212,6 +212,9 @@ def run_study(base, score, spec, *, family, start_order, trials_path=None, forwa
             "results": results, "prod_baseline": prod, "plateau": pl, "random": compare, "n_random": n_random}
 
 
+BUFFER_TRUNC = 2.0      # ExecConfig().bench_mult：保留区 ceil(K × buffer) 超过候选名单长度 bench_mult × K 时被截断（补充十八）
+
+
 def to_markdown(rep):
     def f(v, n=3):
         return "—" if v is None or (isinstance(v, float) and not math.isfinite(v)) else f"{v:.{n}f}"
@@ -223,7 +226,13 @@ def to_markdown(rep):
          f"- 挑选段 {rep['segments']['select'][0]}..{rep['segments']['select'][1]}（平原分析、排序只看这一段）；"
          f"检查段 {rep['segments']['check'][0]}..{rep['segments']['check'][1]}（只报告）",
          "- 前推账户配置（H30K10）只作只读对照基线，不进网格、不参与挑选",
-         "- **本报告只检查参数稳健性，不构成显著性结论。**", "",
+         "- **本报告只检查参数稳健性，不构成显著性结论。**", ""]
+    trunc = sorted({float(r["config"].get("buffer", 1.0)) for r in rep["results"]
+                    if float(r["config"].get("buffer", 1.0)) > BUFFER_TRUNC})
+    if trunc:
+        L += [f"- **注意（补充十八）：buffer > {BUFFER_TRUNC:g} 的配置（{trunc}），缓冲区被截断到前 20 名**——Engine2 的候选名单"
+              f"只有前 bench_mult × K 名（默认 2K，K = 10 时为前 20 名），保留区实际看不到候选名单以外的股票；这些结果暂不重跑。", ""]
+    L += [
          "## 1 全部配置", "",
          "| " + " | ".join(keys) + " | 挑选段夏普 | 挑选段年化 | 挑选段回撤 | 换手 | 检查段夏普 | 检查段年化 |",
          "|" + "---|" * (len(keys) + 6)]

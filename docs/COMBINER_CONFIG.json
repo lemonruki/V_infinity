@@ -1,6 +1,6 @@
 {
  "_说明": "合成器（SO-20261018-01 三.1）与冲突矩阵（三.0）的配置，按审查方 R-20261018-03（docs/review/RULINGS.md，回答 COMBINER_SPEC_DRAFT 第 5 节）和 R-20261018-02（参数规则）写定，在看任何 W3 结果之前提交。描述性运行，不记 trial；ZSCAN 名单是在 2020–2025 全样本上挑出来的，这里的结果全部是样本内，只用来检查代码、不作为证据。真实数据由 Zcode 在本机运行；云端只用合成数据。",
- "rulings": "R-20261018-02, R-20261018-03（main c38dc15）, R-20261018-05（main 55f7a60）",
+ "rulings": "R-20261018-02, R-20261018-03（main c38dc15）, R-20261018-05（main 55f7a60）, 补充十八（审查方）",
  "windows": {"W2": ["20200102", "20211231"], "W3": ["20220104", "20231229"]},
  "param_rule": {
   "text": "R-20261018-02：平区间内取中心，朝衰减较慢的一侧偏一档；不选峰值。只用 W2 定参，W3 只报告。规则在看 W3 结果之前写进配置并提交。规则选出的值恰好等于峰值时接受（规则是确定性的，R-20261018-03 第 5 条）。",
@@ -52,7 +52,8 @@
   "_说明": "规格见 docs/ALPHA_CANDIDATES.md 的 E35–E38；实现在 vinf/alpha/holding_layer.py。全部用排雷层之后的合成分、K = 10、持有期 = K = 10 选出的 H；每个都带对照组。行业用 sw_l1（当前截面，不是 PIT，报告标注）。",
   "E35_stratified_replication": {"enabled": true, "K": 10, "mv_buckets": 5, "industry": "sw_l1",
    "allocation": "最大余数法（按层内股票数占比）", "control": "同样分层、层内随机选", "control_seeds": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
-   "pass_rule": "最差相位超额高于随机组最差相位超额的中位数（描述，不作淘汰）"},
+   "pass_rule": "最差相位超额高于随机组最差相位超额的中位数（描述，不作淘汰）",
+   "replacement": "补充十八：选中的股票在执行日停牌、退市或开盘涨停时，从同一分层里按排名往下找替补；同层没有可买的股票，该名额空仓；随机对照组在同层可买的股票里随机选"},
   "E36_preselect_then_diversify": {"enabled": true, "preselect": 30, "pick": 10, "max_corr": 0.7, "corr_window": 60, "corr_min_obs": 20,
    "max_per_industry": 3, "industry": "sw_l1", "controls": ["top10", "top30_equal_weight"], "shortfall": "满足约束的不足 10 只就少选，不放宽约束",
    "replacement": "R-20261018-05：选中的股票在执行日停牌、退市或开盘涨停（口径与 Engine2 的买入跳过条件相同）时，按排名往下找下一只同时满足相关和行业限制的；前 30 名里找不到，该名额空仓"},
@@ -60,6 +61,6 @@
    "candidate_depth": "Engine2 的候选名单取前 ⌈N / K⌉ × K 名（bench_mult = max(2, ⌈N / K⌉)），保留区才看得到前 N 名",
    "stack_on": "composite", "control": "不设缓冲区（enter = exit = 10）", "report": ["换手", "扣费前超额", "扣费后超额"]},
   "E38_defense_switch": {"enabled": true, "mode": "describe", "defense_style": "池内总市值百分位与（−60 日波动率）百分位的平均，前 10 名", "vol_window": 60,
-   "trigger": "R3_risk_off", "trigger_note": "R-20261018-05：R3 熊市状态。R3 没有名为“熊市”的状态，取综合状态 risk_off（趋势 down 且涨跌家数 weak 或波动率 high；冻结阈值 regime_thresholds.json）；如果审查方指的是趋势分项 down，请指出", "note": "只能作为 2026 一次性检验或影子前推的假设；W2/W3 上只做描述，不切换、不定阈值"}
+   "trigger": "R3_risk_off", "trigger_note": "R-20261018-05、补充十八：R3 熊市状态 = 综合状态 risk_off（趋势 down 且涨跌家数 weak 或波动率 high；冻结阈值 regime_thresholds.json）", "note": "只能作为 2026 一次性检验或影子前推的假设；W2/W3 上只做描述，不切换、不定阈值"}
  }
 }

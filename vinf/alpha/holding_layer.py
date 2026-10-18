@@ -7,7 +7,8 @@
 
 - E35 分层复制：剩余股票池按总市值五分位 × 申万一级行业分层，按层内股票数占比分配 10 个名额（最大余数法），每层取合成分
   最高的；对照组 = 同样分层、层内随机选（固定种子，20 次），报告随机组的中位数，超额要高于它。报告跟踪误差、相对股票池超额。
-  选中的 10 只排最前，其余股票按合成分排在后面，只作 Engine2 的递补名单（执行日停牌、开盘涨停时才用到）。
+  替补（补充十八）：选中的股票在执行日买不进时，从同一分层里按排名往下找；同层没有可买的股票，该名额空仓（没有递补名单）。
+  随机对照组用同样的规则：在同层可买的股票里随机选。
 - E36 前 30 再选 10：合成分前 30 名里按顺序贪心选 10 只——与已选股票过去 60 日收益相关 < 0.7、同一申万一级行业不超过 3 只；
   替补（R-20261018-05）：选中的股票在执行日（t+1）买不进（停牌、退市、开盘涨停，口径与 Engine2 相同）时，按排名往下找
   下一只同时满足相关和行业限制的；前 30 名里找不到，该名额空仓（没有递补名单）。对照组 = 前 10 名、前 30 名等权。
@@ -170,8 +171,10 @@ def allocate(counts, K):
     return out
 
 
-def e35_picks(base, score, U, s0, s1, K=10, mv_buckets=5, rng=None, industry_key="sw_l1"):
-    """{t: 选中的下标}。rng 为 None：每层取合成分最高的；给 rng：层内随机（对照组）。只用 t 日的分数、市值、行业。"""
+def e35_picks(base, score, U, s0, s1, K=10, mv_buckets=5, rng=None, industry_key="sw_l1", buyable=None):
+    """{t: 选中的下标}。rng 为 None：每层取合成分最高的；给 rng：层内随机（对照组）。分层和名额只用 t 日的分数、市值、行业。
+    buyable（T×N，见 buyable_next）给出时，执行日买不进的跳过，由同一分层里排名更低的替补（对照组：在同层可买的里随机）；
+    同层可买的不够，该层少选（空仓）。名额按全部池内股票分配，买不进的也算在层内股票数里。"""
     picks = {}
     for t in range(s0, min(s1, base["T"])):
         avail = np.flatnonzero(U[t] & np.isfinite(score[t]))
@@ -183,6 +186,11 @@ def e35_picks(base, score, U, s0, s1, K=10, mv_buckets=5, rng=None, industry_key
             if not n:
                 continue
             members = st[k]
+            if buyable is not None:
+                members = members[np.asarray(buyable[t], bool)[members]]
+                n = min(n, len(members))
+                if not n:
+                    continue
             if rng is None:
                 sel = members[np.argsort(-score[t, members], kind="stable")[:n]]
             else:

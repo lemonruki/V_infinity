@@ -241,6 +241,12 @@ def test_run_study_preregisters_and_reports(world, tmp_path):
     for k in ("## 1 全部配置", "## 2 参数平原", "## 3 与随机组合对照", "只读对照基线", "不构成显著性结论"):
         assert k in md
     assert "统计显著" not in md
+    assert "截断" not in md                                                # 网格 buffer ≤ 2：不标注
+    import copy
+    rep3 = copy.deepcopy(rep)
+    rep3["results"][0]["config"]["buffer"] = 3.0
+    md3 = PS.to_markdown(rep3)
+    assert "缓冲区被截断到前 20 名" in md3 and "[3.0]" in md3                # 补充十八：buffer > 2 的配置标注
 
 
 def test_run_study_guards(world, tmp_path):

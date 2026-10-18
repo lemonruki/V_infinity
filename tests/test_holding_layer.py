@@ -212,3 +212,30 @@ def test_r3_bear_flag_is_risk_off(world, monkeypatch):
     monkeypatch.setattr(R3, "regime_labels", fake)
     f = HL.r3_bear_flag(b, "fam_x")
     assert got["family"] == "fam_x" and list(f[:5]) == [False, True, False, False, True] and f.sum() == 2
+
+
+def test_e35_replacement_within_stratum(world):
+    """补充十八：选中的股票买不进时，从同一分层里按排名往下找替补；同层没有可买的，该名额空仓。"""
+    b, s = world
+    U = E.default_universe(b)
+    t = 300
+    base_picks = HL.e35_picks(b, s, U, t, t + 1, K=10)[t]
+    st = HL.strata(b, t, np.flatnonzero(U[t] & np.isfinite(s[t])), 5)
+    layer_of = {int(j): k for k, v in st.items() for j in v}
+    alloc = HL.allocate({k: len(v) for k, v in st.items()}, 10)
+    buy = np.ones((b["T"], b["N"]), bool)
+    j0 = base_picks[0]
+    buy[t, j0] = False
+    rep = HL.e35_picks(b, s, U, t, t + 1, K=10, buyable=buy)[t]
+    k0 = layer_of[j0]
+    assert j0 not in rep and len(rep) == len(base_picks)
+    new = set(rep) - set(base_picks)
+    assert len(new) == 1 and layer_of[new.pop()] == k0                    # 替补来自同一分层
+    members = st[k0][np.argsort(-s[t, st[k0]], kind="stable")]
+    want = [int(j) for j in members if buy[t, j]][:alloc[k0]]
+    assert set(want) <= set(rep)                                          # 同层按排名往下
+    buy[t, st[k0]] = False                                                # 这一层全部买不进
+    empty = HL.e35_picks(b, s, U, t, t + 1, K=10, buyable=buy)[t]
+    assert not set(empty) & set(st[k0]) and len(empty) == len(base_picks) - alloc[k0]   # 该层名额空仓，不挪到别层
+    rnd = HL.e35_picks(b, s, U, t, t + 1, K=10, buyable=buy, rng=np.random.default_rng(3))[t]
+    assert not set(rnd) & set(st[k0]) and all(buy[t, j] for j in rnd)    # 随机对照用同样的规则

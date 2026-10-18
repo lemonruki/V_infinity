@@ -91,12 +91,15 @@ def run_hooks(base, cfg, final, H, U, win, bench, progress=None, family=None):
     e = hk.get("E35_stratified_replication", {})
     if e.get("enabled"):
         K = int(e["K"])
-        grid = HL.pick_grid(final, U, HL.e35_picks(base, final, U, s_min, s_max, K=K, mv_buckets=e["mv_buckets"]))
+        buy = HL.buyable_next(base)                              # 补充十八：同层替补，找不到就空仓
+        grid = HL.pick_grid(final, U, HL.e35_picks(base, final, U, s_min, s_max, K=K, mv_buckets=e["mv_buckets"],
+                                                   buyable=buy), fallback=False)
         main = stats(grid, K)
         rnd = []
         for seed in e["control_seeds"]:
             rng = np.random.default_rng(int(seed))
-            g = HL.pick_grid(final, U, HL.e35_picks(base, final, U, s_min, s_max, K=K, mv_buckets=e["mv_buckets"], rng=rng))
+            g = HL.pick_grid(final, U, HL.e35_picks(base, final, U, s_min, s_max, K=K, mv_buckets=e["mv_buckets"], rng=rng,
+                                                    buyable=buy), fallback=False)
             rnd.append(stats(g, K))
             if progress:
                 progress("E35 随机对照", seed)
