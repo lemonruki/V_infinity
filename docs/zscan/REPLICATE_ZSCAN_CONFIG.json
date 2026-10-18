@@ -1,0 +1,28 @@
+{
+ "_doc": "scripts/replicate_zscan.py 的对象配置。null 的项由 Zcode 在本机填好再运行；未填时脚本在读数据之前退出。方向（sign）相对的是因子 compute 输出或面板数值本身。",
+ "rank_universe": "all_a",
+ "objects": {
+  "a191_095": {"kind": "factor", "source": "library", "sign": 1,
+               "note": "SURVIVORS_SPEC 头部表方向 +1；方向是否相对 compute 输出待 #36（R-20261018-03 第 6 条）确认"},
+  "a158_MAX60": {"kind": "factor", "source": "library", "sign": 1,
+                 "note": "SURVIVORS_SPEC 头部表方向 +1；同上待确认"},
+  "family_strata": {"kind": "composite", "components": null,
+                    "note": "zscan_strata.py 注册的全部 strata 因子（名称、方向）由 Zcode 填入，来源 panel；复算脚本不导入 zscan_strata"},
+  "L1": {"kind": "filter", "cut": 0.10,
+         "note": "SURVIVORS_SPEC 第五节 R1 的 11 条因子，各自底部 10% 的并集；方向由 Zcode 填入",
+         "components": [
+          {"name": "s4_turn", "source": "panel", "sign": null},
+          {"name": "s3_hnum", "source": "panel", "sign": null},
+          {"name": "s1_zha20", "source": "panel", "sign": null},
+          {"name": "a101_088", "source": "library", "sign": null},
+          {"name": "a101_040", "source": "library", "sign": null},
+          {"name": "a101_016", "source": "library", "sign": null},
+          {"name": "a101_003", "source": "library", "sign": null},
+          {"name": "a101_006", "source": "library", "sign": null},
+          {"name": "a158_MIN5", "source": "library", "sign": null},
+          {"name": "a158_MIN10", "source": "library", "sign": null},
+          {"name": "a158_QTLD10", "source": "library", "sign": null}
+         ]}
+ },
+ "eliminated": []
+}
