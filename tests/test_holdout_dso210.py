@@ -415,3 +415,24 @@ def test_table_fingerprint_and_check():
     with pytest.raises(RuntimeError, match="没有完整的数据指纹"):
         HO.check_fingerprint({"top10_holders": fp["top10_holders"]}, fp)
     con.close()
+
+
+def test_dso210_disclosure_section(tmp_path):
+    """补充七第 2 条 / 补充八第 1 条：结果模板里的“D-SO2-10 披露”小节（只在走 D-SO2-10 放行路径时出现）。"""
+    x = {"ruling": "DSO210-R1-20261018", "features_differ": ["e2_holder_drop", "top10_conc_chg"], "fingerprint": FP,
+         "candidates": {c: {"overlap_mean": v, "ann_diff": d} for c, v, d in
+                        zip(HO.CANDIDATES, (1.0, 0.962, 1.0), (0.0, 0.0018, 0.0))}}
+    sec = "\n".join(HO.dso210_disclosure(x))
+    for s in ("DSO210-R1-20261018", "AUTH:DSO210-PROCEED", "第 1 条", "按原文不成立", "由用户裁定继续", "差异来源已查明",
+              "不是代码不一致", "量级可以忽略", "导出规则过滤", "源数据日期错误", "导出后的更新", "20241130", "20241208",
+              "20240104", "446", "公告日早于报告期", "轻微前视", "96.2%", "0.18 个百分点", "e2_holder_drop"):
+        assert s in sec, s
+    assert "显著" not in sec and "有效" not in sec
+
+
+def test_render_from_json_keeps_original(tmp_path):
+    import holdout_render as R
+    p = tmp_path / "COMBO_HOLDOUT_RESULTS.json"
+    p.write_text("{}", encoding="utf-8")
+    with pytest.raises(SystemExit, match="不覆盖"):
+        R.main(["--json", str(p), "--out", str(tmp_path / "COMBO_HOLDOUT_RESULTS.md")])
