@@ -10,7 +10,8 @@
 4. unseal_registry 里有一条 family=combo_holdout_2425、purpose=holdout_2425、status=open、max_uses=2、used=0 的条目；
    D-SO2-9：review/outbox/HOLDOUT_UNIVERSE_CHECK.json 是通过的 2020–2023 一致性核对报告，且对应当前的 SPEC；
    D-SO2-10：核对没通过时，要求 --dso210-ruling <审查方裁定编号>，且 review/outbox/HOLDOUT_IMPACT_2223.json
-   （scripts/holdout_impact_2223.py）对应当前 SPEC、三个候选都满足接受标准；裁定编号和影响评估摘要写进结果；
+   （scripts/holdout_impact_2223.py）对应当前 SPEC、三个候选都满足接受标准，且四张公告类表的数据指纹与报告里的相同；
+   裁定编号、影响评估摘要和核对时的指纹写进结果；
 5. LightGBM 已安装（没装直接报错，不降级）。
 然后一次读入本机库 20200102..20251231（不读 2026；D-SO2-9：先按快照导出端的规则过滤股票），算 3 个候选，各登记 1 次试验，写出 Markdown 与同名 JSON。
 出错：停下，把错误原文交审查方，不重跑。
@@ -33,7 +34,8 @@ def load_local(family):
     return HD.load_local(family, HO.HOLDOUT_TO, start=HO.DATA_FROM)
 
 
-def main(argv=None, loader=None, registry=None, spec_path=None, spec_sha=None, check_path=None, impact_path=None):
+def main(argv=None, loader=None, registry=None, spec_path=None, spec_sha=None, check_path=None, impact_path=None,
+         fingerprint=None):
     ap = argparse.ArgumentParser(description="封存段一次性检验（只在本机运行）")
     ap.add_argument("--data", required=True, help="只接受 local（本机库）")
     ap.add_argument("--trials", default=None, help="试验台账（默认本机正式登记表）")
@@ -68,7 +70,8 @@ def main(argv=None, loader=None, registry=None, spec_path=None, spec_sha=None, c
     except HO.UniverseCheckFailed as e:
         if not a.dso210_ruling:
             raise
-        dso210 = HO.check_dso210(e.report, a.dso210_ruling, impact_path or HO.IMPACT_REPORT, spec_sha)   # D-SO2-10
+        dso210 = HO.check_dso210(e.report, a.dso210_ruling, impact_path or HO.IMPACT_REPORT, spec_sha,
+                                 fingerprint=fingerprint)                                   # D-SO2-10
     import lightgbm  # noqa: F401                                                    # 5
     base = (loader or load_local)(HO.FAMILY)
     print(f"[holdout] T={base['T']} N={base['N']} {base['dates'][0]}..{base['dates'][-1]}", flush=True)

@@ -8,6 +8,8 @@
 - 三个候选各自按冻结 SPEC 的训练和打分流程（combo.score_config；测试段 = 第五阶段的 20220104..20231229，
   训练扩展窗口从 20200102 起，purge + embargo 不变），在两份数据上各算一次分数；组合与封存段检验相同
   （benchmark.portfolio_daily：PortfolioEngine 默认执行口径与成本，第一个调仓日 = 测试段第一天，候选自己的 H、K）。
+- 数据指纹（D-SO2-10 补充）：top10_holders、stk_holdernumber、share_float、repurchase 的行数、max(rowid)、最新日期，
+  写进报告；封存段检验运行前重新读取、逐项核对。
 - 输出（口径见 HOLDOUT_PREREG.md 的 D-SO2-10 节）：
   - 每日持仓重合度 = |本机持仓 ∩ 快照持仓| ÷ max(两边持仓数)（收盘时的持仓；两边都空仓的日子不计入），均值与最小值；
   - 每日 Top-K 分数名单的重合度（描述，不参与判定）；
@@ -161,11 +163,20 @@ def to_markdown(rep):
         L.append(f"| {cid} | {x['days']} | {_p(x['overlap_mean'])} | {_p(x['overlap_min'])} | {x['days_below_95']} | "
                  f"{_p(x['topk_overlap_mean'])} | {_p(x['ann_local'])} | {_p(x['ann_snapshot'])} | {_p(x['ann_diff'])} | "
                  f"{yn[x['ok_overlap']]} | {yn[x['ok_ann_diff']]} |")
-    L += ["", "- 重合度 = |本机持仓 ∩ 快照持仓| ÷ max(两边持仓数)，每天收盘时的持仓，两边都空仓的日子不计入。"]
+    L += ["", "- 重合度 = |本机持仓 ∩ 快照持仓| ÷ max(两边持仓数)，每天收盘时的持仓，两边都空仓的日子不计入。", "",
+          "## 本机数据指纹（D-SO2-10 补充；封存段检验运行前逐项核对）", "",
+          "| 表 | 行数 | max(rowid) | 最新日期 |", "|---|---|---|---|"]
+    for t, x in (rep.get("fingerprint") or {}).items():
+        if x is None:
+            L.append(f"| {t} | 表不存在 | — | — |")
+            continue
+        ds = "，".join(f"{k[4:]} {v}" for k, v in x.items() if k.startswith("max_") and k != "max_rowid")
+        L.append(f"| {t} | {x['rows']} | {x['max_rowid']} | {ds} |")
     return "\n".join(L) + "\n"
 
 
-def main(argv=None, local_loader=None, snap_loader=None, spec_path=None, spec_sha=None, candidates=None):
+def main(argv=None, local_loader=None, snap_loader=None, spec_path=None, spec_sha=None, candidates=None,
+         fingerprint=None):
     ap = argparse.ArgumentParser(description="本机数据与快照的差异对 2022–2023 年结果的影响（本机运行）")
     ap.add_argument("--snapshot", required=True, help="设计期快照 v2 的目录")
     ap.add_argument("--out", default=DEFAULT_OUT)
@@ -186,6 +197,7 @@ def main(argv=None, local_loader=None, snap_loader=None, spec_path=None, spec_sh
             import lib_run
             return lib_run.load_v2("snapshot:" + a.snapshot, family)
     t0 = time.time()
+    fp = (fingerprint or HO.local_fingerprint)()          # D-SO2-10 补充：数据指纹，与读本机数据同时记录
     local = local_loader(FAMILY)
     HD.strip_meta(local)
     prog = lambda tag: lambda cid: print(f"[impact] {tag} {cid} {time.time() - t0:.0f}s", flush=True)  # noqa: E731
@@ -200,7 +212,7 @@ def main(argv=None, local_loader=None, snap_loader=None, spec_path=None, spec_sh
     rep = {"ok": bool(cand) and all(x["ok_overlap"] and x["ok_ann_diff"] for x in cand.values()),
            "candidates": cand, "spec_sha256": sha, "window": [TEST_FROM, TEST_TO], "end": END, "family": FAMILY,
            "criteria": {"min_overlap_mean": MIN_OVERLAP, "max_abs_ann_diff": MAX_ANN_DIFF},
-           "criterion_1": "由审查方根据 holdout_diff_detail 的输出裁定", "peak_gb": HD.peak_gb(),
+           "criterion_1": "由审查方根据 holdout_diff_detail 的输出裁定", "peak_gb": HD.peak_gb(), "fingerprint": fp,
            "time": time.strftime("%Y-%m-%d %H:%M:%S")}
     md = to_markdown(rep)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)

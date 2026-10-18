@@ -51,6 +51,9 @@ UNIVERSE_CHECK = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 IMPACT_REPORT = os.path.join(ROOT, "review", "outbox", "HOLDOUT_IMPACT_2223.json")   # D-SO2-10 影响评估报告
 DSO210_MIN_OVERLAP, DSO210_MAX_ANN_DIFF = 0.95, 0.01
+# D-SO2-10 补充（数据指纹）：影响评估与封存段检验必须用同一份本机数据
+FINGERPRINT_TABLES = {"top10_holders": ("ann_date",), "stk_holdernumber": ("ann_date",),
+                      "share_float": ("ann_date", "float_date"), "repurchase": ("ann_date",)}
 SPEC_PATH = os.path.join(ROOT, "docs", "HOLDOUT_SPEC.json")
 SPEC_SHA256 = "6d8bf9671e9907b75cf9c6cea941489d99835d427f2f057b474466f73dfdecbf"
 
@@ -187,12 +190,54 @@ def check_universe_report(path=UNIVERSE_CHECK, spec_sha=None):
     return rep
 
 
-def check_dso210(check_rep, ruling, impact_path=IMPACT_REPORT, spec_sha=None):
+def table_fingerprint(con, tables=None):
+    """四张公告类表的指纹：整表行数、max(rowid)、各日期列的最大值。只读计数和最大值，不读任何数值列、任何行的内容。"""
+    out = {}
+    for t, cols in (tables or FINGERPRINT_TABLES).items():
+        have = {r[1] for r in con.execute(f"PRAGMA table_info([{t}])")}
+        if not have:
+            out[t] = None
+            continue
+        mx = ", ".join(f"MAX([{c}])" for c in cols if c in have)
+        row = con.execute(f"SELECT COUNT(*), MAX(rowid){', ' + mx if mx else ''} FROM [{t}]").fetchone()
+        rec = {"rows": int(row[0]), "max_rowid": None if row[1] is None else int(row[1])}
+        k = 2
+        for c in cols:
+            if c in have:
+                rec[f"max_{c}"] = None if row[k] is None else str(row[k])
+                k += 1
+        out[t] = rec
+    return out
+
+
+def local_fingerprint():
+    """本机库的数据指纹（holdout_impact_2223 记录、holdout_run 核对）。"""
+    from vinf.data.core import connect_ro
+    con = connect_ro()
+    try:
+        return table_fingerprint(con)
+    finally:
+        con.close()
+
+
+def check_fingerprint(recorded, now):
+    """影响评估报告里的指纹与现在读到的逐项比较；不一致或缺失就停下。"""
+    if not recorded or set(recorded) != set(FINGERPRINT_TABLES):
+        raise RuntimeError("影响评估报告里没有完整的数据指纹（D-SO2-10 补充）：重新评估；没有读数据")
+    bad = [f"{t}: 报告 {recorded.get(t)} / 现在 {now.get(t)}" for t in FINGERPRINT_TABLES if recorded.get(t) != now.get(t)]
+    if bad:
+        raise RuntimeError("本机数据在影响评估之后变了（数据指纹不一致）：" + "；".join(bad) + "。停下，没有读数据")
+    return True
+
+
+def check_dso210(check_rep, ruling, impact_path=IMPACT_REPORT, spec_sha=None, fingerprint=None):
     """D-SO2-10（HOLDOUT_PREREG.md 末节）：一致性核对没通过时，以本机数据为准跑封存段检验需要同时有：
     1. 审查方裁定“差异归因于导出后的数据更新”成立的编号（ruling，写进结果）；
     2. 一致性核对里交易日、股票列表、股票池都相同（只有特征 / 网格的取值不同）；
     3. 影响评估报告（scripts/holdout_impact_2223.py）对应当前 SPEC，三个候选都满足：2022–23 年平均持仓重合度 ≥ 0.95、
-       Top-K 扣费年化差的绝对值 ≤ 0.01。
+       Top-K 扣费年化差的绝对值 ≤ 0.01；
+    4. 数据指纹（D-SO2-10 补充）：现在读到的四张公告类表的行数、max(rowid)、最新日期与报告里记录的逐项相同
+       （fingerprint 是读指纹的函数，默认读本机库）。
     缺任何一样就停下，不读数据。返回写进结果的摘要。"""
     want = SPEC_SHA256 if spec_sha is None else spec_sha
     if not ruling or not str(ruling).strip():
@@ -206,6 +251,8 @@ def check_dso210(check_rep, ruling, impact_path=IMPACT_REPORT, spec_sha=None):
         imp = json.load(fh)
     if imp.get("spec_sha256") != want:
         raise RuntimeError(f"影响评估报告对应的 SPEC {imp.get('spec_sha256')} 不是当前的 {want}：重新评估；没有读数据")
+    now = (fingerprint or local_fingerprint)()                       # D-SO2-10 补充：先核对数据指纹
+    check_fingerprint(imp.get("fingerprint"), now)
     cand = imp.get("candidates", {})
     if set(cand) != set(CANDIDATES):
         raise RuntimeError(f"影响评估报告的候选 {sorted(cand)} 不是冻结的三个：没有读数据")
@@ -218,7 +265,7 @@ def check_dso210(check_rep, ruling, impact_path=IMPACT_REPORT, spec_sha=None):
             bad.append(f"{cid} 年化差 {d}")
     if bad or imp.get("ok") is not True:
         raise RuntimeError(f"D-SO2-10 接受标准不满足（{'；'.join(bad) or '报告 ok 不是 true'}）：停下，交用户；没有读数据")
-    return {"ruling": str(ruling).strip(), "impact_time": imp.get("time"),
+    return {"ruling": str(ruling).strip(), "impact_time": imp.get("time"), "fingerprint": now,
             "features_differ": [n for n, x in check_rep.get("features", {}).items() if not x.get("ok")],
             "candidates": {cid: {"overlap_mean": x["overlap_mean"], "overlap_min": x.get("overlap_min"),
                                  "ann_diff": x["ann_diff"]} for cid, x in cand.items()}}

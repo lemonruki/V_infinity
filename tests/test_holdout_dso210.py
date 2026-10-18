@@ -46,6 +46,13 @@ def _write_spec(tmp_path, sp):
     return str(p), HO.file_sha256(str(p))
 
 
+FP = {t: {"rows": 10, "max_rowid": 10, "max_ann_date": "20261009"} for t in HO.FINGERPRINT_TABLES}
+
+
+def _fp():
+    return copy.deepcopy(FP)
+
+
 # ---------------- (b) 差异明细 ----------------
 
 def test_diff_detail_counts_months_and_top(base):
@@ -170,15 +177,15 @@ def test_impact_script_identical_and_perturbed(tmp_path, base, spec):
     sp, sha = _write_spec(tmp_path, spec)
     out = tmp_path / "i.md"
     rc = I.main(["--snapshot", "/x", "--out", str(out)], local_loader=lambda f: copy.deepcopy(base),
-                snap_loader=lambda f: copy.deepcopy(base), spec_path=sp, spec_sha=sha)
+                snap_loader=lambda f: copy.deepcopy(base), spec_path=sp, spec_sha=sha, fingerprint=_fp)
     rep = json.loads((tmp_path / "i.json").read_text(encoding="utf-8"))
     assert rc == 0 and rep["ok"] is True and set(rep["candidates"]) == set(HO.CANDIDATES)
     for x in rep["candidates"].values():
         assert x["overlap_mean"] == 1.0 and x["ann_diff"] == 0.0 and x["days"] > 300 and x["topk_overlap_mean"] == 1.0
-    assert rep["window"] == ["20220104", "20231229"] and rep["spec_sha256"] == sha
+    assert rep["window"] == ["20220104", "20231229"] and rep["spec_sha256"] == sha and rep["fingerprint"] == FP
     assert (C.FIRST_TEST, C.LAST_TEST) == ("20220104", "20231229")
     md = out.read_text(encoding="utf-8")
-    assert "三个候选都满足" in md and "由审查方" in md and "显著" not in md
+    assert "三个候选都满足" in md and "由审查方" in md and "显著" not in md and "数据指纹" in md
     # 快照的价格被打乱 → 持仓大不相同 → 不满足，退出码 1
     snap = dict(base)
     rng = np.random.default_rng(0)
@@ -187,7 +194,8 @@ def test_impact_script_identical_and_perturbed(tmp_path, base, spec):
         snap[k] = base[k][:, perm].copy()
     enet = [HO.CANDIDATES[0]]
     rc2 = I.main(["--snapshot", "/x", "--out", str(tmp_path / "j.md")], local_loader=lambda f: copy.deepcopy(base),
-                 snap_loader=lambda f: copy.deepcopy(snap), spec_path=sp, spec_sha=sha, candidates=enet)
+                 snap_loader=lambda f: copy.deepcopy(snap), spec_path=sp, spec_sha=sha, candidates=enet,
+                 fingerprint=_fp)
     rep2 = json.loads((tmp_path / "j.json").read_text(encoding="utf-8"))
     assert rc2 == 1 and rep2["ok"] is False and list(rep2["candidates"]) == enet
     assert rep2["candidates"][enet[0]]["overlap_mean"] < 0.95
@@ -212,9 +220,9 @@ def _check_rep(tmp_path, sha, checks=None, name="check.json"):
     return str(p)
 
 
-def _impact(tmp_path, sha, overlap=0.97, diff=-0.004, ok=True, cands=HO.CANDIDATES):
+def _impact(tmp_path, sha, overlap=0.97, diff=-0.004, ok=True, cands=HO.CANDIDATES, fp=FP):
     p = tmp_path / "impact.json"
-    p.write_text(json.dumps({"ok": ok, "spec_sha256": sha, "time": "t",
+    p.write_text(json.dumps({"ok": ok, "spec_sha256": sha, "time": "t", "fingerprint": fp,
                              "candidates": {c: {"overlap_mean": overlap, "overlap_min": 0.9, "ann_diff": diff}
                                             for c in cands}}), encoding="utf-8")
     return str(p)
@@ -233,7 +241,7 @@ def test_holdout_run_dso210_gate(tmp_path):
     import test_holdout as TH
     _, sp, sha = TH._spec(tmp_path)
     args = ["--data", "local", "--trials", str(tmp_path / "t.jsonl"), "--out", str(tmp_path / "o.md")]
-    kw = dict(registry=TH._registry(), spec_path=sp, spec_sha=sha, check_path=_check_rep(tmp_path, sha))
+    kw = dict(registry=TH._registry(), spec_path=sp, spec_sha=sha, check_path=_check_rep(tmp_path, sha), fingerprint=_fp)
     with pytest.raises(RuntimeError, match="没有通过"):                                   # 没有裁定编号：照旧停下
         holdout_run.main(args, loader=TH._no_load, impact_path=_impact(tmp_path, sha), **kw)
     a2 = args + ["--dso210-ruling", "D-SO2-10-R1"]
@@ -252,6 +260,12 @@ def test_holdout_run_dso210_gate(tmp_path):
     with pytest.raises(RuntimeError, match="重新核对"):                                   # 核对报告对不上 SPEC：裁定也不放行
         holdout_run.main(a2, loader=TH._no_load, impact_path=_impact(tmp_path, sha),
                          **dict(kw, check_path=_check_rep(tmp_path, "0" * 64, name="check_sha.json")))
+    moved = copy.deepcopy(FP)
+    moved["share_float"]["max_rowid"] = 11                                       # 评估之后本机表又被回补
+    with pytest.raises(RuntimeError, match="指纹不一致"):
+        holdout_run.main(a2, loader=TH._no_load, impact_path=_impact(tmp_path, sha), **dict(kw, fingerprint=lambda: moved))
+    with pytest.raises(RuntimeError, match="没有完整的数据指纹"):
+        holdout_run.main(a2, loader=TH._no_load, impact_path=_impact(tmp_path, sha, fp=None), **kw)
     pytest.importorskip("lightgbm")
     with pytest.raises(_Loaded):                                                         # 全部满足：才读数据
         holdout_run.main(a2, loader=_loaded, impact_path=_impact(tmp_path, sha), **kw)
@@ -260,20 +274,144 @@ def test_holdout_run_dso210_gate(tmp_path):
 
 def test_dso210_summary_and_report_line(tmp_path):
     sha = HO.SPEC_SHA256
-    rep = json.loads(open(_check_rep(tmp_path, sha), encoding="utf-8").read())
-    s = HO.check_dso210(rep, " R1 ", _impact(tmp_path, sha), sha)
-    assert s["ruling"] == "R1" and s["features_differ"] == ["e2_holder_drop"] and set(s["candidates"]) == set(HO.CANDIDATES)
+    with open(_check_rep(tmp_path, sha), encoding="utf-8") as fh:
+        rep = json.load(fh)
+    s = HO.check_dso210(rep, " R1 ", _impact(tmp_path, sha), sha, fingerprint=_fp)
+    assert s["fingerprint"] == FP and s["ruling"] == "R1" and s["features_differ"] == ["e2_holder_drop"] and set(s["candidates"]) == set(HO.CANDIDATES)
     line = HO._check_line({"dso210": s})
     assert "D-SO2-10" in line and "R1" in line and "e2_holder_drop" in line and "97.0%" in line
     assert "已通过" in HO._check_line({})
     with pytest.raises(RuntimeError, match="裁定编号"):
-        HO.check_dso210(rep, "  ", _impact(tmp_path, sha), sha)
+        HO.check_dso210(rep, "  ", _impact(tmp_path, sha), sha, fingerprint=_fp)
 
 
 def test_prereg_dso210_section():
     with open(os.path.join(ROOT, "docs", "HOLDOUT_PREREG.md"), encoding="utf-8") as fh:
         pre = fh.read()
-    sec = pre.split("## D-SO2-10")[1]
+    sec = pre.split("## D-SO2-10", 1)[1]
     assert "差异归因于导出后的数据更新；三个候选在 2022–23 年每日 Top-K 持仓平均重合度 ≥ 95%；Top-K 扣费年化差 ≤ 1 个百分点。" in sec
     assert "不改冻结 SPEC 的特征定义和模型" in sec and HO.SPEC_SHA256 in sec
     assert HO.DSO210_MIN_OVERLAP == 0.95 and HO.DSO210_MAX_ANN_DIFF == 0.01
+    fp = sec.split("数据指纹")[1]
+    assert all(t in fp for t in HO.FINGERPRINT_TABLES) and "max(rowid)" in fp and "不一致" in fp
+
+
+# ---------------- 补充四：导出端截断排查、股东行数对照、数据指纹 ----------------
+
+def test_export_keeps_every_row_beyond_chunk_size(tmp_path):
+    """快照导出按 CHUNK_ROWS（50 万）分批读、分片写：首片正好 CHUNK_ROWS 行是设计如此；所有分片都写出，
+    读取端（snapshot._table / connect）把所有分片拼起来——没有 LIMIT、没有行数上限，不丢行。这里用 chunk_rows = 500 验证。"""
+    import sqlite3
+    import pandas as pd
+    from vinf.data import snapshot as S
+    from vinf.data import snapshot_export as X
+    codes = [f"60{i:04d}" for i in range(30)]
+    rng = np.random.default_rng(5)
+    rows = []
+    for c in codes:
+        for end, ann in (("20201231", "20210428"), ("20210630", "20210827"), ("20220331", "20220429")):
+            for h in range(int(rng.integers(5, 40))):                      # 每个（股票，报告期）股东行数不同
+                rows.append((c + ".SH", ann, end, f"{rng.uniform(0.1, 9):.4f}", f"holder{h}"))
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE top10_holders (ts_code TEXT, ann_date TEXT, end_date TEXT, hold_ratio TEXT, holder_name TEXT)")
+    con.executemany("INSERT INTO top10_holders VALUES (?,?,?,?,?)", rows)
+    cols, rule = X.TABLE_SPECS["top10_holders"]
+    use, it = X.iter_select(con, "top10_holders", cols, rule, "dso210_export_test", chunk_rows=500)
+    w = X.PartWriter(str(tmp_path), "raw/top10_holders", codes, columns=use, chunk_rows=500)
+    for df in it:
+        w.add(df)
+    files = w.close()
+    assert len(rows) > 2 * 500 and len(files) == -(-len(rows) // 500)
+    assert sum(f["rows"] for f in files) == len(rows) and all(f["rows"] == 500 for f in files[:-1])
+    got = S._table(str(tmp_path), {"files": files}, "raw/top10_holders")
+    assert len(got) == len(rows)
+    want = pd.DataFrame(rows, columns=["ts_code", "ann_date", "end_date", "hold_ratio", "holder_name"])
+    a = want.groupby(["ts_code", "end_date"]).size()
+    b = got.groupby(["ts_code", "end_date"]).size()
+    assert a.equals(b)                                                          # 每个（股票，报告期）的股东行数都对得上
+    con.close()
+
+
+def _raw(rows):
+    import pandas as pd
+    return pd.DataFrame(rows, columns=["ts_code", "ann_date", "end_date"])
+
+
+def test_holder_counts_and_periods_in_effect():
+    import holdout_diff_detail as D
+    loc = _raw([("600001.SH", "20210428", "20201231")] * 10 + [("600001.SH", "20210827", "20210630")] * 10
+               + [("600001.SH", "20210901", "20210630")] * 2                       # 同一报告期的更正公告
+               + [("600002.SH", "20210428", "20201231")] * 10 + [("600003.SH", "20191030", "20190930")] * 10)
+    snp = _raw([("600001.SH", "20210428", "20201231")] * 10 + [("600001.SH", "20210827", "20210630")] * 6
+               + [("600002.SH", "20210428", "20201231")] * 10)
+    lc, sc = D.holder_counts(loc), D.holder_counts(snp)
+    r = lc.set_index(["code", "end_date"]).loc[("600001", "20210630")]
+    assert r["rows"] == 12 and r["rows_first"] == 10 and r["n_ann"] == 2 and r["first_ann"] == "20210827"
+    assert ("600003", "20190930") not in set(zip(lc["code"], lc["end_date"]))   # 窗口外的公告不算
+    dates = ["20210428", "20210429", "20210830", "20211230"]
+    codes = ["600001", "600002"]
+    pairs = D.periods_in_effect(lc, dates, codes, [(1, 0), (2, 0), (3, 0), (0, 0), (3, 1)])
+    assert pairs == {("600001", "20201231"): 1, ("600001", "20210630"): 2, ("600002", "20201231"): 1}
+    c = D.compare_counts(lc, sc, pairs)
+    assert c["pairs"] == 3 and c["equal"] == 2 and c["local_more"] == 1 and c["first_batch_differs"] == 1
+    assert c["top"][0]["code"] == "600001" and c["top"][0]["end_date"] == "20210630"
+    assert c["top"][0]["rows_local"] == 12 and c["top"][0]["rows_snapshot"] == 6 and c["top"][0]["cells"] == 2
+    allc = D.compare_counts(lc, sc)
+    assert allc["pairs"] == 3 and allc["rows_local"] == 32 and allc["rows_snapshot"] == 26
+
+
+def test_diff_script_reports_holder_counts(tmp_path, base, spec):
+    import holdout_diff_detail as D
+    sp, sha = _write_spec(tmp_path, spec)
+    loc, snp = dict(base), dict(base)
+    g = np.full((base["T"], base["N"]), np.nan)
+    g[200:, 3] = 1.0
+    loc["top10_ratio"], snp["top10_ratio"] = g, g.copy()
+    snp["top10_ratio"][200:, 3] = 0.6                                         # 快照少了几行股东 → 合计比例变小
+    c3 = str(base["codes"][3])
+    d200 = str(base["dates"][199])
+    raws = {"local": _raw([(c3 + ".SH", d200, "20201231")] * 10), "snapshot": _raw([(c3 + ".SH", d200, "20201231")] * 6)}
+    seen = []
+
+    def raw_loader(side, table):
+        seen.append((side, table))
+        return raws[side]
+    rc = D.main(["--snapshot", "/x", "--out", str(tmp_path / "h.md"), "--features", "mom_20"],
+                local_loader=lambda f: copy.deepcopy(loc), snap_loader=lambda f: copy.deepcopy(snp),
+                spec_path=sp, spec_sha=sha, raw_loader=raw_loader)
+    rep = json.loads((tmp_path / "h.json").read_text(encoding="utf-8"))
+    assert rc == 0 and set(seen) == {("local", "top10_holders"), ("snapshot", "top10_holders")}
+    h = rep["holder_counts"]["top10_holders"]
+    assert h["from"] == ["top10_ratio"] and h["top10_ratio"]["cells"] == base["T"] - 200
+    assert h["top10_ratio"]["cells_matched"] == base["T"] - 200 and h["top10_ratio"]["local_more"] == 1
+    assert h["top10_ratio"]["top"][0]["rows_local"] == 10 and h["top10_ratio"]["top"][0]["rows_snapshot"] == 6
+    md = (tmp_path / "h.md").read_text(encoding="utf-8")
+    assert "股东类表" in md and "生效报告期" in md
+
+
+def test_local_raw_requires_family():
+    import holdout_diff_detail as D
+    with pytest.raises(ValueError, match="family"):
+        D.local_raw("top10_holders", "")
+
+
+def test_table_fingerprint_and_check():
+    import sqlite3
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE top10_holders (ts_code TEXT, ann_date TEXT)")
+    con.executemany("INSERT INTO top10_holders VALUES (?,?)", [("a", "20230101"), ("b", "20261009")])
+    con.execute("CREATE TABLE share_float (ts_code TEXT, ann_date TEXT, float_date TEXT)")
+    con.execute("INSERT INTO share_float VALUES ('a', '20230101', '20230301')")
+    fp = HO.table_fingerprint(con)
+    assert fp["top10_holders"] == {"rows": 2, "max_rowid": 2, "max_ann_date": "20261009"}
+    assert fp["share_float"] == {"rows": 1, "max_rowid": 1, "max_ann_date": "20230101", "max_float_date": "20230301"}
+    assert fp["stk_holdernumber"] is None and fp["repurchase"] is None and set(fp) == set(HO.FINGERPRINT_TABLES)
+    assert HO.check_fingerprint(fp, copy.deepcopy(fp))
+    con.execute("INSERT INTO top10_holders VALUES ('c', '20230102')")              # 回补了一行
+    with pytest.raises(RuntimeError, match="指纹不一致"):
+        HO.check_fingerprint(fp, HO.table_fingerprint(con))
+    with pytest.raises(RuntimeError, match="没有完整的数据指纹"):
+        HO.check_fingerprint(None, fp)
+    with pytest.raises(RuntimeError, match="没有完整的数据指纹"):
+        HO.check_fingerprint({"top10_holders": fp["top10_holders"]}, fp)
+    con.close()
