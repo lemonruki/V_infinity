@@ -38,7 +38,7 @@ def test_write_detection_rules(tmp_path):
 
 def test_guard_writes_land_in_session_copy(monkeypatch):
     """没有自己打桩的计次读取：写回落在会话副本上，真实文件不动。"""
-    reg = {"entries": [{"study": "rg_test", "purpose": "holdout_2425", "status": "open", "max_uses": 2, "used": 0,
+    reg = {"entries": [{"id": "RG-TEST-1", "study": "rg_test", "purpose": "holdout_2425", "status": "open", "max_uses": 2, "used": 0,
                         "approved_by": "test", "range": ["20240101", "20251231"]}]}
     before = None
     if os.path.exists(P.UNSEAL_REGISTRY):
