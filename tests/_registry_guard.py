@@ -23,6 +23,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES = ("UNSEAL_REGISTRY", "UNSEAL_LOG_P", "EXPERIMENTS_P")
 COPY = ("UNSEAL_REGISTRY", "EXPERIMENTS_P")              # 只读复制到副本（日志不复制）
+OPTIONAL = ("REGISTRY_CHAIN_P",)                         # #32 的注册表改动记录（None = 跟着注册表走）；设了值也重定向
 ENV_EXTRA = "VINF_TEST_PROTECT_EXTRA"
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
 _EVENTS = {"open", "os.rename", "os.remove", "os.truncate", "os.mkdir", "os.rmdir", "os.link", "os.symlink",
@@ -100,6 +101,7 @@ def roots_for(P, extra=None):
     extra = os.environ.get(ENV_EXTRA, "") if extra is None else extra
     dirs = [P.RESEARCH_DIR, os.path.join(ROOT, "out", "research")]
     dirs += [os.path.dirname(getattr(P, n)) for n in FILES]
+    dirs += [os.path.dirname(getattr(P, n)) for n in OPTIONAL if getattr(P, n, None)]
     dirs += [d for d in extra.split(os.pathsep) if d]
     return sorted({_norm(d) for d in dirs})
 
@@ -118,6 +120,9 @@ def install(P=None):
         if n in COPY and os.path.isfile(STATE["real"][n]):
             shutil.copyfile(STATE["real"][n], dst)                # 读真实文件、写临时副本
         setattr(P, n, dst)
+    for n in OPTIONAL:
+        if getattr(P, n, None):
+            setattr(P, n, os.path.join(tmp, os.path.basename(getattr(P, n))))
     P.RESEARCH_DIR = tmp
     STATE["tmp"] = tmp
     STATE["stats"] = {f: _stat(f) for f in _watched_files()}
@@ -141,8 +146,10 @@ def check(P=None):
         if now != before:
             bad.append(f"真实注册表被改动（可能来自子进程或并发的本机任务）：{f} {before} → {now}")
             STATE["stats"][f] = now
-    for n in ("RESEARCH_DIR",) + FILES:
+    for n in ("RESEARCH_DIR",) + FILES + OPTIONAL:
         v = getattr(P, n, None)
+        if v is None and n in OPTIONAL:
+            continue
         if v is None or is_protected(v):                  # 测试自己打桩到别的临时目录可以；指回真实目录不行
             bad.append(f"protocol.{n} 指向了真实目录：{v}")
     return bad
