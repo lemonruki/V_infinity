@@ -22,7 +22,7 @@ DATES = ["20260105", "20260106", "20260107"]
 
 
 def _entry(**kw):
-    e = {"study": FAM, "purpose": "oneshot_2026", "status": "open", "max_uses": 2, "used": 0,
+    e = {"id": "Y2026-01", "study": FAM, "purpose": "oneshot_2026", "status": "open", "max_uses": 2, "used": 0,
          "approved_by": "user AUTH:Y2026-ONESHOT; prereg abc1234"}
     e.update(kw)
     return e
@@ -76,6 +76,13 @@ def test_entry_requirements(reg):
     reg(_entry())
     with pytest.raises(P.ResearchSealedError):
         P.check_holdout_access(FAM)
+    # 补充十四：两条 open → 拒绝；旧的 closed 条目排在前面也不被碰
+    reg(_entry(), _entry(id="Y2026-02"))
+    with pytest.raises(P.ResearchSealedError, match="不止一条"):
+        P.check_oneshot_2026_access(FAM, "20260102", "20261016")
+    reg(_entry(id="OLD", status="closed", used=2), _entry())
+    assert P.check_oneshot_2026_access(FAM, "20260102", "20261016") is True
+    assert reg.used() == [2, 1]
 
 
 def test_write_back_failure_denies(reg, monkeypatch):

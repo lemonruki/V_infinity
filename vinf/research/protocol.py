@@ -57,7 +57,8 @@ def check_oneshot_2026_access(family, start, end):
 
     - 读取区间必须落在 [ONESHOT_FROM, ONESHOT_TO] 之内（不读窗口前，也不读 2026-10-16 以后）；
     - 注册表里要有 study = family、purpose = oneshot_2026、status = open 的条目，且 approved_by 不为空；
-    - max_uses 用尽 → 拒绝；每次放行 used + 1，先写回注册表（失败即拒绝，见 _save_registry_entry）再放行。
+    - 同一 family 只能有一条 open 的 oneshot_2026 条目，条目要有唯一的 id（补充十四）；
+    - max_uses 用尽 → 拒绝；每次放行 used + 1，先按 id 写回注册表并核对（失败即拒绝，见 _save_registry_entry）再放行。
     未登记、已用尽、区间越界 → ResearchSealedError。A1016 的生产读取路径不经过这里。"""
     if not family or not isinstance(family, str):
         raise ResearchSealedError("oneshot_2026 读取需要显式传 family")
@@ -68,19 +69,16 @@ def check_oneshot_2026_access(family, start, end):
     if s < ONESHOT_FROM or e > ONESHOT_TO or s > e:
         raise ResearchSealedError(f"oneshot_2026 只能读 {ONESHOT_FROM}..{ONESHOT_TO}（请求 {s}..{e}）")
     reg = _load_registry()
-    for ent in reg.get("entries", []):
-        if (ent.get("study") == family and ent.get("purpose") == ONESHOT_PURPOSE
-                and ent.get("status") == "open"):
-            ab = ent.get("approved_by")
-            if not isinstance(ab, str) or not ab.strip():
-                raise ResearchSealedError(f"oneshot_2026 条目 {family} 没有 approved_by：拒绝")
-            mu = int(ent.get("max_uses", 1))
-            used = int(ent.get("used", 0))
-            if used >= mu:
-                raise ResearchSealedError(f"oneshot_2026 条目 {family} 已用尽（{used}/{mu}）")
-            ent["used"] = used + 1
-            _save_registry_entry(reg, ent)
-            return True
+    for ent in _single_open(reg, family, ONESHOT_PURPOSE, lambda x: x.get("status") == "open"):   # 至多一条 open（补充十四）
+        ab = ent.get("approved_by")
+        if not isinstance(ab, str) or not ab.strip():
+            raise ResearchSealedError(f"oneshot_2026 条目 {family} 没有 approved_by：拒绝")
+        mu = int(ent.get("max_uses", 1))
+        used = int(ent.get("used", 0))
+        if used >= mu:
+            raise ResearchSealedError(f"oneshot_2026 条目 {family} 已用尽（{used}/{mu}）")
+        _save_registry_entry(reg, ent, {"used": used + 1})                 # 按 id 写回，核对后才放行
+        return True
     raise ResearchSealedError(
         f"family='{family}' 读 2026 年一次性检验数据须在 unseal_registry 登记 purpose='{ONESHOT_PURPOSE}'")
 
