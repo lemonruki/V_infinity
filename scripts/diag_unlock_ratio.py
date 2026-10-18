@@ -69,6 +69,8 @@ def diagnose(con, dates, codes, family):
     base = sh / np.where(np.isfinite(r) & (r > 0), r / 100, np.nan)
     out["base_fallback_rows"] = int(np.asarray(ev["base_fallback"], bool).sum())
     out["small_base_rows"] = int((base < SMALL_BASE).sum())
+    out["dedup"] = {k: g.unlock_stats.get(k) for k in ("rows_before_dedup", "rows_after_dedup", "dedup_dropped", "dedup_key")}
+    # 去重（6 列完全相同）之后，仍然只在（股票，解禁日，股数，公告日）上相同的行：持有人或股份类型不同，不算重复
     out["duplicate_rows"] = int(ev.duplicated(["ts_code", "float_date", "float_share", "ann_date"]).sum())
     top = ev.assign(base=base, implied_pct_total=implied).sort_values("float_ratio", ascending=False).head(20)
     out["top"] = [{"code": str(x.ts_code), "ann": str(x.ann), "float_date": str(x.float_date), "float_share": str(x.float_share),
@@ -94,7 +96,9 @@ def to_markdown(rep):
           "- 比例（占流通盘 %）分位数：" + "，".join(f"{k}: {v:.4g}" for k, v in q.items()) + "。",
           f"- 超过 100% 的行 {rep['stats'].get('rows_over_100')}，超过上限的行 {rep['stats'].get('rows_over_cap')}；"
           f"用窗口第一天兜底分母的行 {rep['base_fallback_rows']}；分母 < {SMALL_BASE:.0f} 万股的行 {rep['small_base_rows']}；"
-          f"同一（股票，解禁日，股数，公告日）重复的行 {rep['duplicate_rows']}。", "",
+          f"去重（{', '.join(rep['dedup']['dedup_key'] or [])} 完全相同只留一条，补充二十一）：去重前 {rep['dedup']['rows_before_dedup']} 行，"
+          f"去重后 {rep['dedup']['rows_after_dedup']} 行，去掉 {rep['dedup']['dedup_dropped']} 行；"
+          f"去重后仍在（股票，解禁日，股数，公告日）上相同的行 {rep['duplicate_rows']}（持有人或股份类型不同，保留）。", "",
           "## 3 最大的 20 行", "", "| 代码 | 公告日 | 解禁日 | float_share | 分母（万股） | 占流通盘 % | 占总股本 % | 分母来源 |",
           "|---|---|---|---|---|---|---|---|"]
     for x in rep["top"]:

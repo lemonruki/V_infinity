@@ -136,7 +136,7 @@ _add(Card(
     "大比例解禁带来潜在抛售供给，解禁前后股价承压",
     "share_float 的解禁安排从公告日的下一个交易日起可知；特征只汇总已公告、解禁日落在 "
     "[今天 − 7 天, 今天 + 30 天] 的解禁；事件的决策日为解禁前约 20 个交易日，且晚于公告日",
-    {"share_float": ("ts_code", "ann_date", "float_date", "float_share"),
+    {"share_float": ("ts_code", "ann_date", "float_date", "float_share", "holder_name", "share_type"),
      "daily_basic": ("ts_code", "trade_date", "float_share")},
     features=("e8_unlock_ahead",),
     events=(_ev("E8_unlock_5pct", "e8_events", -1, (5, 10, 20, 25), 25, min_ratio=5.0),),

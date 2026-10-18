@@ -325,7 +325,9 @@ def _info_tables(dates, ts, seed, base=None):
                 fd = dates[int(rng.integers(0, T))]
                 ann = cal(fd, -int(rng.integers(5, 200)))
                 scale = typ_float[ts.index(code)]                      # 该股的典型流通股本（万股）
-                sf.append((code, ann, fd, float(np.round(rng.uniform(0.005, 0.15) * scale, 2)), pub(ann)))
+                # share_float.float_share 是“股”（补充二十一）：万股 × 1e4；holder_name、share_type 是去重键的一部分
+                sf.append((code, ann, fd, float(np.round(rng.uniform(0.005, 0.15) * scale, 2)) * 1e4,
+                           f"holder{len(sf)}", "首发原股东限售股份", pub(ann)))
         r = float(rng.uniform(0, 40))
         for k in range(0, T, 5):
             r = float(np.clip(r + rng.normal(0, 2), 0, 80))
@@ -337,7 +339,8 @@ def _info_tables(dates, ts, seed, base=None):
         "express": pd.DataFrame(ex, columns=["ts_code", "ann_date", "end_date", "yoy_net_profit", "_pub"]),
         "stk_holdertrade": pd.DataFrame(ht, columns=["ts_code", "ann_date", "holder_type", "in_de",
                                                      "change_ratio", "_pub"]),
-        "share_float": pd.DataFrame(sf, columns=["ts_code", "ann_date", "float_date", "float_share", "_pub"]),
+        "share_float": pd.DataFrame(sf, columns=["ts_code", "ann_date", "float_date", "float_share", "holder_name",
+                                                 "share_type", "_pub"]),
         "pledge_stat": pd.DataFrame(pl, columns=["ts_code", "end_date", "pledge_ratio", "_pub"]),
     }
 

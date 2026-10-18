@@ -86,46 +86,81 @@ def test_clean_data_unchanged(tmp_path):
 
 # ---------------- 解禁比例：单位常数与上限 ----------------
 
-def _unlock_tables(float_share):
+def _unlock_tables(float_share, rows=None):
+    """float_share：股（补充二十一）。rows 给出时是多行 (float_share, holder_name, share_type)。"""
     db = pd.DataFrame([("000001.SZ", d, "1000", "x") for d in DATES], columns=["ts_code", "trade_date", "float_share", "_pub"])
-    sf = pd.DataFrame([("000001.SZ", "20231214", "20231220", str(float_share), "x")],
-                      columns=["ts_code", "ann_date", "float_date", "float_share", "_pub"])
+    rows = rows or [(float_share, "holderA", "首发原股东限售股份")]
+    sf = pd.DataFrame([("000001.SZ", "20231214", "20231220", str(fs), h, st, "x") for fs, h, st in rows],
+                      columns=["ts_code", "ann_date", "float_date", "float_share", "holder_name", "share_type", "_pub"])
     return {"daily_basic": db, "share_float": sf}
 
 
 def test_unlock_ratio_normal_and_stats(tmp_path):
-    g, out = _grids(tmp_path, _unlock_tables(50), method="unlock_ahead")       # 50 万股 / 1000 万股 = 5%
+    g, out = _grids(tmp_path, _unlock_tables(500_000), method="unlock_ahead")   # 50 万股（500000 股）/ 1000 万股 = 5%
     r = out["unlock_ahead_ratio"][:, 0]
     assert r[-1] == pytest.approx(5.0) and r[0] == 0
     s = g.unlock_stats
     assert s["rows"] == 1 and s["median"] == pytest.approx(5.0) and s["cells_capped"] == 0 and s["cap"] == PG.UNLOCK_RATIO_CAP
+    assert s["rows_before_dedup"] == 1 and s["rows_after_dedup"] == 1 and s["dedup_dropped"] == 0
 
 
 def test_unlock_ratio_capped_and_counted(tmp_path):
-    g, out = _grids(tmp_path, _unlock_tables(23_600_000), method="unlock_ahead")   # 单位错 1e4 倍时的量级：2.36e6 %
+    g, out = _grids(tmp_path, _unlock_tables(236_000_000_000), method="unlock_ahead")   # 2.36e7 万股 / 1000 万股 = 2.36e6 %
     r = out["unlock_ahead_ratio"][:, 0]
     assert r.max() == PG.UNLOCK_RATIO_CAP and g.unlock_stats["cells_capped"] > 0
     assert g.unlock_stats["max"] == pytest.approx(2.36e6) and g.unlock_stats["rows_over_100"] == 1
 
 
-def test_unlock_unit_constant(tmp_path, monkeypatch):
-    """share_float.float_share 若是“股”，把 FLOAT_SHARE_TO_WAN 设成 1e-4 后，同一行回到 236%（不再被截断）。"""
-    monkeypatch.setattr(PG, "FLOAT_SHARE_TO_WAN", 1e-4)
+def test_unlock_unit_constant(tmp_path):
+    """补充二十一（Zcode 10-19 本机诊断：implied ÷ float_ratio 中位数 9905）：share_float.float_share 是“股”，
+    FLOAT_SHARE_TO_WAN = 1e-4；23,600,000 股 / 1000 万股 = 236%（不被截断）。"""
+    assert PG.FLOAT_SHARE_TO_WAN == 1e-4
     g, out = _grids(tmp_path, _unlock_tables(23_600_000), method="unlock_ahead")
     assert out["unlock_ahead_ratio"][-1, 0] == pytest.approx(236.0) and g.unlock_stats["cells_capped"] == 0
 
 
-def test_unlock_diag_detects_share_units(tmp_path):
-    """诊断脚本：float_share 实际是“股”时，implied ÷ 表内 float_ratio 的中位数 ≈ 1e4（提示把单位常数改成 1e-4）。"""
+def test_unlock_dedup_exact_six_columns(tmp_path):
+    """补充二十一：ts_code、ann_date、float_date、float_share、holder_name、share_type 完全相同的行只保留一条；
+    有任何一列不同（持有人、股份类型、股数）的行都保留。去重前后的行数记在 unlock_stats。"""
+    rows = [(500_000, "holderA", "首发原股东限售股份"),
+            (500_000, "holderA", "首发原股东限售股份"),          # 完全相同 → 去掉
+            (500_000, "holderA", "首发原股东限售股份"),          # 完全相同 → 去掉
+            (500_000, "holderB", "首发原股东限售股份"),          # 持有人不同 → 保留
+            (500_000, "holderA", "定增限售股份"),                # 股份类型不同 → 保留
+            (300_000, "holderA", "首发原股东限售股份")]          # 股数不同 → 保留
+    g, out = _grids(tmp_path, _unlock_tables(None, rows), method="unlock_ahead")
+    s = g.unlock_stats
+    assert s["rows_before_dedup"] == 6 and s["rows_after_dedup"] == 4 and s["dedup_dropped"] == 2
+    assert s["dedup_key"] == list(PG.FLOAT_DEDUP_KEY) and len(PG.FLOAT_DEDUP_KEY) == 6
+    assert out["unlock_ahead_ratio"][-1, 0] == pytest.approx(5 + 5 + 5 + 3)          # 4 行：5% + 5% + 5% + 3%
+    sub = tmp_path / "nodup"
+    sub.mkdir()
+    g2, out2 = _grids(sub, _unlock_tables(None, rows[:1] + rows[3:]), method="unlock_ahead")
+    assert out2["unlock_ahead_ratio"][-1, 0] == pytest.approx(out["unlock_ahead_ratio"][-1, 0])   # 与手工去重后一致
+
+
+def test_unlock_refuses_without_dedup_columns(tmp_path):
+    """本机表或快照里没有 holder_name / share_type：没法按裁定去重 → 报错（不静默按 4 列去重）。"""
+    t = _unlock_tables(500_000)
+    t["share_float"] = t["share_float"].drop(columns=["holder_name", "share_type"])
+    with pytest.raises(KeyError, match="holder_name"):
+        _grids(tmp_path, t, method="unlock_ahead")
+
+
+def test_unlock_diag_detects_share_units(tmp_path, monkeypatch):
+    """诊断脚本：单位常数正确（1e-4，补充二十一）时 implied ÷ 表内 float_ratio 的中位数 ≈ 1；常数退回旧的 1.0 时 ≈ 1e4
+    （本机 10-19 诊断看到的就是这个，用来确认单位）。"""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
     import diag_unlock_ratio as D
     db = pd.DataFrame([(c, d, "1000", "5000", "x") for c in ("000001.SZ", "000002.SZ") for d in DATES],
                       columns=["ts_code", "trade_date", "float_share", "total_share", "_pub"])
     # 解禁 50 万股 = 500000 股；占总股本 50/5000 = 1%
-    sf = pd.DataFrame([("000001.SZ", "20231214", "20231220", "500000", "1.0", "x"),
-                       ("000002.SZ", "20230830", "20230905", "500000", "1.0", "x"),
-                       ("000002.SZ", "20230830", "20230905", "500000", "1.0", "x")],      # 重复行
-                      columns=["ts_code", "ann_date", "float_date", "float_share", "float_ratio", "_pub"])
+    sf = pd.DataFrame([("000001.SZ", "20231214", "20231220", "500000", "1.0", "h1", "t", "x"),
+                       ("000002.SZ", "20230830", "20230905", "500000", "1.0", "h1", "t", "x"),
+                       ("000002.SZ", "20230830", "20230905", "500000", "1.0", "h1", "t", "x"),      # 完全重复 → 去掉
+                       ("000002.SZ", "20230830", "20230905", "500000", "1.0", "h2", "t", "x")],     # 持有人不同 → 保留
+                      columns=["ts_code", "ann_date", "float_date", "float_share", "float_ratio", "holder_name",
+                               "share_type", "_pub"])
     p = write_db({"daily_basic": db, "share_float": sf}, str(tmp_path / "u.db"))
     con = _con(p)
     try:
@@ -133,9 +168,19 @@ def test_unlock_diag_detects_share_units(tmp_path):
                      codes=["000001", "000002"])
     finally:
         con.close()
-    assert rep["unit_check"]["median_implied_over_table"] == pytest.approx(1e4)
-    assert rep["duplicate_rows"] == 1 and rep["stats"]["rows_over_cap"] == 3
-    md = (tmp_path / "u.md").read_text(encoding="utf-8")
+    assert rep["unit_check"]["median_implied_over_table"] == pytest.approx(1.0)                  # 单位一致
+    assert rep["dedup"]["rows_before_dedup"] == 4 and rep["dedup"]["rows_after_dedup"] == 3      # 补充二十一
+    assert rep["duplicate_rows"] == 1 and rep["stats"]["rows_over_cap"] == 0                     # 单位改成 1e-4：5%，不再超上限
+    assert "去重前 4 行" in (tmp_path / "u.md").read_text(encoding="utf-8")
+    monkeypatch.setattr(PG, "FLOAT_SHARE_TO_WAN", 1.0)                                           # 旧常数：诊断能看出差 1e4 倍
+    con = _con(p)
+    try:
+        old = D.main(["--family", FAMILY, "--out", str(tmp_path / "u_old.md")], con=con, dates=DATES,
+                     codes=["000001", "000002"])
+    finally:
+        con.close()
+    assert old["unit_check"]["median_implied_over_table"] == pytest.approx(1e4) and old["stats"]["rows_over_cap"] == 3
+    md = (tmp_path / "u_old.md").read_text(encoding="utf-8")
     assert "1e+04" in md or "10000" in md
     with pytest.raises(PermissionError):
         D.diagnose(None, ["20231229", "20240102"], ["000001"], FAMILY)

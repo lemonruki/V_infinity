@@ -112,7 +112,7 @@ TABLE_SPECS = {
     "income": (("ts_code", "ann_date", "f_ann_date", "end_date", "report_type", "n_income_attr_p",
                 "revenue"), "fin"),
     "index_member_all": (("ts_code", "l1_code", "in_date", "out_date"), "sw"),
-    "share_float": (("ts_code", "ann_date", "float_date", "float_share"), "float"),
+    "share_float": (("ts_code", "ann_date", "float_date", "float_share", "holder_name", "share_type"), "float"),   # 去重键（补充二十一）
     "pledge_stat": (("ts_code", "end_date", "pledge_ratio"), "end"),
     "stk_surv": (("ts_code", "surv_date", "rece_org"), "surv"),
 }
