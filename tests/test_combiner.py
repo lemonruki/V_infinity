@@ -176,3 +176,20 @@ def test_runner_end_to_end_on_synthetic(world, tmp_path):
     late["dates"] = list(b["dates"][:-1]) + ["20240102"]
     with pytest.raises(PermissionError):
         R.run(late, cfg, corr_threshold=0.6, selectors=sel, mines=mines, directions=dirs)
+
+
+def test_runner_subset_options(world, tmp_path, monkeypatch):
+    import combiner_run as R
+    seen = {}
+
+    def fake_run(base, cfg, **kw):
+        seen.update(kw)
+        raise SystemExit("stop")
+    monkeypatch.setattr(R, "run", fake_run)
+    with pytest.raises(SystemExit, match="stop"):
+        R.main(["--snapshot", "/x", "--family", "t", "--corr-threshold", "0.6", "--selectors", "a191_095,a101_081",
+                "--mines", "a158_QTLU20"], loader=lambda p, f: world[0])
+    assert [n for n, _ in seen["selectors"]] == ["a191_095", "a101_081"] and [m[0] for m in seen["mines"]] == ["a158_QTLU20"]
+    with pytest.raises(SystemExit, match="名单之外"):
+        R.main(["--snapshot", "/x", "--family", "t", "--corr-threshold", "0.6", "--selectors", "nope"],
+               loader=lambda p, f: world[0])

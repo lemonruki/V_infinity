@@ -156,11 +156,23 @@ def main(argv=None, loader=None, **kw):
     ap.add_argument("--snapshot", required=True)
     ap.add_argument("--family", required=True)
     ap.add_argument("--corr-threshold", type=float, default=None)
+    ap.add_argument("--selectors", default="", help="只用这些选股因子（逗号分隔，名字须在 EXCESS_FLOORS 主表里）；默认全部")
+    ap.add_argument("--mines", default="", help="只用这些排雷器（逗号分隔，名字须在 MINE_ROSTER 主列里）；默认全部")
     ap.add_argument("--out", default=DEFAULT_OUT)
     a = ap.parse_args(argv)
     from vinf.alpha import combiner as C
     cfg = C.load_config()
     vals, used = resolve(cfg, {"corr_threshold": a.corr_threshold})
+    kw = dict(kw)
+    for opt, full, key in ((a.selectors, C.parse_selectors(), "selectors"), (a.mines, C.parse_mines(), "mines")):
+        want = [x.strip() for x in opt.split(",") if x.strip()]
+        if want:
+            have = {row[0] for row in full}
+            miss = sorted(set(want) - have)
+            if miss:
+                raise SystemExit(f"--{key} 里有名单之外的名字：{miss}")
+            kw[key] = [row for row in full if row[0] in set(want)]
+            used[key] = {"value": want, "source": "命令行（只跑名单的一部分）"}
     base = (loader or load_v3)(a.snapshot, a.family)
     t0 = time.time()
     out = run(base, cfg, corr_threshold=vals["corr_threshold"],
