@@ -306,16 +306,21 @@ def load_frozen_signs(paths):
 
 
 def resolve_directions(spec, frozen, selectors, mine_names):
-    """方向（Zcode 10-18 R148 确认）：SURVIVORS_SPEC 的方向列 = ZSCAN 冻结方向文件里的乘子，乘在 compute 输出上。
-    - 选股因子：用 SURVIVORS_SPEC；冻结文件里也有、但不一致 → 报错；
-    - 排雷因子（MINE_ROSTER、L1）：与 ZSCAN 相同，取 frozen.get(名字, 1)——冻结文件里没有的按 +1（ZSCAN 也是这样），
-      全部列进返回的 defaulted，报告里写明；SURVIVORS_SPEC 里也有方向、但与冻结文件不一致 → 报错。
+    """方向。ZSCAN 的所有脚本都是 score = compute 输出 × frozen.get(名字, 1)，再按 score 降序买前 K 名（补充二十二核对）：
+    **实际买入的一端由冻结方向文件决定**。SURVIVORS_SPEC 的方向列与它不一定一致——W2 判定为 sign_flip 的因子（事先方向 +1、
+    W2 IC 显著为负）冻结为 −1，而 SURVIVORS_SPEC 至少把 a191_095、a191_070、a191_179 列成了 +1（与 SO-02 LIB_W2_RESULTS 的
+    方向 −1 不一致）。所以：
+    - 选股因子：必须在冻结文件里，并且与 SURVIVORS_SPEC 一致；不在冻结文件里或不一致 → 报错（不静默用 +1）；
+    - 排雷因子（MINE_ROSTER、L1）：与 ZSCAN 相同，取 frozen.get(名字, 1)——冻结文件里没有的按 +1，全部列进 defaulted，
+      报告里写明；SURVIVORS_SPEC 里也有方向、但与冻结文件不一致 → 报错。
     返回 (方向 dict, defaulted 列表)。"""
-    out, bad, defaulted = {}, [], []
+    out, bad, missing, defaulted = {}, [], [], []
     for n in selectors:
         if n not in spec:
             raise KeyError(f"SURVIVORS_SPEC 里没有选股因子 {n} 的方向")
-        if n in frozen and frozen[n] != spec[n]:
+        if n not in frozen:
+            missing.append(n)
+        elif frozen[n] != spec[n]:
             bad.append((n, spec[n], frozen[n]))
         out[n] = spec[n]
     for n in mine_names:
@@ -328,8 +333,37 @@ def resolve_directions(spec, frozen, selectors, mine_names):
             bad.append((n, out[n], d))
         out[n] = d
     if bad:
-        raise ValueError(f"SURVIVORS_SPEC 的方向与 ZSCAN 冻结方向不一致（因子, spec, frozen）：{sorted(set(bad))}")
+        raise ValueError(f"SURVIVORS_SPEC 的方向与 ZSCAN 冻结方向不一致（因子, spec, frozen）：{sorted(set(bad))}"
+                         f"——ZSCAN 实际买入的一端由冻结方向决定（补充二十二），拒绝运行")
+    if missing:
+        raise ValueError(f"这些选股因子不在 ZSCAN 冻结方向文件里：{missing}——ZSCAN 对它们用的是默认 +1，"
+                         f"与 SURVIVORS_SPEC 的方向是否一致无法核对（补充二十二），拒绝运行")
     return out, sorted(set(defaulted))
+
+
+def check_sort_direction(base, U, name="s4_mv", days=5):
+    """补充二十二：用方向显而易见的因子验证“+1 = 买分数最高的一端”。s4_mv = 总市值池内百分位取反（越大 = 市值越小）：
+    乘 +1 后，池内与总市值的截面秩相关必须明显为负，且按本模块的 topk 选出的前 10 名市值中位数低于池内中位数。
+    任何一天不满足 → ValueError（排序约定不一致，拒绝运行）。返回检查记录。"""
+    sc = factor_score(base, name, +1)
+    mv = np.asarray(base["total_mv"], float)
+    ts = [t for t in range(base["T"]) if U[t].sum() >= 50]
+    if not ts:
+        raise ValueError("股票池太小，无法核对排序方向")
+    pick = [ts[int(k)] for k in np.linspace(0, len(ts) - 1, min(days, len(ts)))]
+    rows = []
+    for t in pick:
+        m = U[t] & np.isfinite(sc[t]) & np.isfinite(mv[t])
+        a = np.argsort(np.argsort(sc[t, m]))
+        b = np.argsort(np.argsort(mv[t, m]))
+        rho = float(np.corrcoef(a, b)[0, 1])
+        top = topk(sc, U, t, 10)
+        ok = rho < -0.9 and float(np.median(mv[t, top])) < float(np.median(mv[t, m]))
+        rows.append({"t": int(t), "rank_corr_with_total_mv": rho, "top10_mv_median": float(np.median(mv[t, top])),
+                     "pool_mv_median": float(np.median(mv[t, m])), "ok": bool(ok)})
+        if not ok:
+            raise ValueError(f"排序方向核对失败（{name}，第 {t} 行）：{rows[-1]}——“+1 = 买分数最高的一端”不成立，拒绝运行")
+    return {"factor": name, "rows": rows}
 
 
 def l1_mask(base, U, directions, frac=0.10, names=None):

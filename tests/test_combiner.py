@@ -89,7 +89,7 @@ def test_config_fixed_by_rulings_before_w3():
         elif isinstance(x, str) and x.startswith("pending"):
             pend.append(".".join(path))
     walk(cfg, [])
-    assert sorted(pend) == []
+    assert sorted(pend) == ["direction_audit.status"]                      # 补充二十二：方向核对未结束
     assert hk["E38_defense_switch"]["trigger"] == "R3_risk_off"                # R-20261018-05
 
 
@@ -250,7 +250,11 @@ def test_runner_end_to_end_on_synthetic(world, monkeypatch):
     b["sw_l1"] = np.array([f"80{i % 7}" for i in range(b["N"])], dtype=object)
     names = ["f1", "f2", "f3", "m1", "l1a"]
 
+    real_score = C.factor_score
+
     def fake_score(base, name, direction):
+        if name not in names:                                               # 排序方向核对用的 s4_mv：真实特征
+            return real_score(base, name, direction)
         rng = np.random.default_rng(names.index(name))
         sig = -s if name in ("m1", "l1a") else s                             # 排雷器：分数低 = 合成信号高
         return direction * (sig + 0.5 * rng.normal(size=s.shape))
@@ -292,8 +296,10 @@ def test_directions_from_spec_and_frozen_signs(tmp_path):
     """Zcode 10-18 R148：SURVIVORS_SPEC 的方向 = ZSCAN 冻结方向文件里的乘子；排雷因子的方向取冻结文件
     （没有的按 +1，与 ZSCAN 的 frozen.get(n, 1) 相同，并列出来）；两边不一致报错；冻结文件一个都没有就报错。"""
     spec = {"s1": 1, "s2": -1, "m_both": -1}
-    d, dflt = C.resolve_directions(spec, {"s1": 1, "m1": -1, "m_both": -1}, ["s1", "s2"], ["m1", "m2", "m_both"])
+    d, dflt = C.resolve_directions(spec, {"s1": 1, "s2": -1, "m1": -1, "m_both": -1}, ["s1", "s2"], ["m1", "m2", "m_both"])
     assert d == {"s1": 1, "s2": -1, "m1": -1, "m2": 1, "m_both": -1} and dflt == ["m2"]
+    with pytest.raises(ValueError, match="不在 ZSCAN 冻结方向文件里"):        # 补充二十二：选股因子不能默认 +1
+        C.resolve_directions(spec, {"s1": 1}, ["s1", "s2"], [])
     with pytest.raises(ValueError, match="不一致"):
         C.resolve_directions(spec, {"s2": 1}, ["s1", "s2"], [])
     with pytest.raises(ValueError, match="不一致"):
@@ -313,6 +319,12 @@ def test_directions_from_spec_and_frozen_signs(tmp_path):
         C.resolve_directions(spec_all, {}, sel, mn)
     _, dflt = C.resolve_directions(spec_all, dict(spec_all), sel, mn)      # 冻结文件与 spec 一致时没有冲突
     assert set(dflt) <= set(mn) and not set(dflt) & set(spec_all)
+    # 补充二十二：ZSCAN 的 W2 判定把“事先 +1、W2 IC 显著为负”的因子冻结为 −1（sign_flip）；SURVIVORS_SPEC 却列成 +1
+    # （a191_095、a191_070、a191_179 与 SO-02 LIB_W2_RESULTS 的方向 −1 不一致）——这样的冻结文件必须让运行停下
+    assert spec_all["a191_095"] == 1
+    fr = dict(spec_all, a191_095=-1)
+    with pytest.raises(ValueError, match="a191_095"):
+        C.resolve_directions(spec_all, fr, sel, mn)
 
 
 def test_rank_pool_must_include_non_main(world):
@@ -333,9 +345,41 @@ def test_rank_pool_must_include_non_main(world):
     assert "non_main_in_rank_pool" not in C.check_rank_pool(nb, C.rank_universe(nb), E.default_universe(nb))
 
 
+def test_sort_direction_check(world, monkeypatch):
+    """补充二十二：s4_mv（总市值百分位取反）乘 +1 后，必须与总市值负相关、前 10 名是小市值；排序反了就拒绝运行。"""
+    b, _ = world
+    U = E.default_universe(b)
+    rep = C.check_sort_direction(b, U)
+    assert rep["factor"] == "s4_mv" and all(r["ok"] and r["rank_corr_with_total_mv"] < -0.9 for r in rep["rows"])
+    real_topk = C.topk
+    monkeypatch.setattr(C, "topk", lambda score, U, t, K, exclude=None: real_topk(-score, U, t, K, exclude))
+    with pytest.raises(ValueError, match="排序方向核对失败"):                # 选股端写反（按升序买）
+        C.check_sort_direction(b, U)
+    monkeypatch.setattr(C, "topk", real_topk)
+    real_score = C.factor_score
+    monkeypatch.setattr(C, "factor_score", lambda base, n, d: real_score(base, n, -d))
+    with pytest.raises(ValueError, match="排序方向核对失败"):                # 方向乘反
+        C.check_sort_direction(b, U)
+
+
+def test_runner_refuses_real_data_until_direction_audit_cleared(world, monkeypatch):
+    """补充二十二：方向结论出来之前，scripts/combiner_run.py 不在真实数据上运行（配置 direction_audit.status 不是 cleared）。"""
+    import combiner_run as R
+    assert C.load_config()["direction_audit"]["status"] == "pending"
+    with pytest.raises(SystemExit, match="方向核对未结束"):
+        R.main(["--family", "t"], loader=lambda p, f: world[0])
+
+
 def test_runner_subset_options(world, monkeypatch, tmp_path):
     import combiner_run as R
     seen = {}
+    real_cfg = C.load_config
+
+    def cleared(path=C.CONFIG_PATH):
+        cfg = real_cfg(path)
+        cfg["direction_audit"] = {"status": "cleared"}
+        return cfg
+    monkeypatch.setattr(C, "load_config", cleared)
     fz = tmp_path / "zscan_frozen_signs.json"
     fz.write_text(json.dumps({"a158_QTLU20": 1}), encoding="utf-8")
 

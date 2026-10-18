@@ -177,6 +177,7 @@ def run(base, cfg, *, selectors=None, mines=None, directions=None, progress=None
     U = E.default_universe(base)
     RU = C.rank_universe(base)
     pools = C.check_rank_pool(base, RU, U)
+    sort_check = C.check_sort_direction(base, U)                 # 补充二十二：排序约定核对，不一致就拒绝
     bench = B.benchmark_daily_open(base, U)
     win = {k: B.window_idx(base["dates"], *v) for k, v in cfg["windows"].items()}
     if selectors is None:
@@ -196,7 +197,8 @@ def run(base, cfg, *, selectors=None, mines=None, directions=None, progress=None
     l1 = C.l1_mask(base, U, directions, vals["l1_frac"])
     mine_masks = {n: C.bottom_mask(C.factor_score(base, n, directions[n]), U, frac) for n, _, _, frac in mines}
     out = {"windows": cfg["windows"], "n_selectors": len(selectors), "n_mines": len(mines), "conflict": {}, "pairing": {},
-           "params": vals, "pools": pools, "directions_defaulted_to_plus1": list(defaulted or [])}
+           "params": vals, "pools": pools, "directions_defaulted_to_plus1": list(defaulted or []),
+           "sort_check": sort_check}
     # 三.0 冲突矩阵（排雷器含 L1）
     Kc = cfg["conflict_matrix"]["K"]
     cols = {"L1": l1, **mine_masks}
@@ -347,6 +349,10 @@ def main(argv=None, loader=None, **kw):
     from vinf.alpha import combiner as C
     cfg = C.load_config()
     resolve(cfg)
+    audit = cfg.get("direction_audit", {})
+    if audit.get("status") != "cleared":                         # 补充二十二：方向核对结论出来之前不在真实数据上运行
+        raise SystemExit(f"方向核对未结束（direction_audit.status = {audit.get('status')!r}）：补充二十二要求在 a191_095 等因子的"
+                         f"方向结论出来之前不在真实数据上运行；审查方裁定后在配置里改为 cleared")
     used = {}
     kw = dict(kw)
     for opt, full, key in ((a.selectors, C.parse_selectors(), "selectors"), (a.mines, C.parse_mines(), "mines")):
