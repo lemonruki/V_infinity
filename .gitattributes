@@ -1,0 +1,2 @@
+# R-20261019-07 六：冻结配置按 LF 字节算 sha256，检出时不得转成 CRLF
+config/*.json text eol=lf

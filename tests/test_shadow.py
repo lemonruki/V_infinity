@@ -79,7 +79,7 @@ def feats(monkeypatch):
 
 def _cand(K=3, H=2, feats=(("shd_amt", 1),), cid="S01"):
     return {"id": cid, "K": K, "H": H,
-            "features": [{"name": n, "sign": s, "weight": 1.0} for n, s in feats]}
+            "features": [{"name": n, "sign": s} for n, s in feats]}
 
 
 # ---------- 配置 ----------
@@ -96,6 +96,9 @@ def test_repo_config_frozen_empty():
     {"channel": "production_planfill", "candidates": [dict(_cand(), id="../x")]},
     {"channel": "production_planfill", "candidates": [dict(_cand(), modules=["os"])]},
     {"channel": "production_planfill", "candidates": [_cand(feats=(("shd_amt", 0),))]},
+    # R-20261019-07 三：不新造合成方式（不接受 weight）
+    {"channel": "production_planfill", "candidates": [dict(_cand(), features=[
+        {"name": "shd_amt", "sign": 1, "weight": 2.0}])]},
 ])
 def test_config_rejects(tmp_path, bad):
     p = tmp_path / "c.json"
@@ -130,34 +133,88 @@ def test_pick_sign_and_multi(feats):
     assert [p["code"] for p in picks] == sorted(c for c in CODES if c != "300005")
 
 
+def test_r3_multi_feature_equal_weight_pct(feats, monkeypatch):
+    """R-20261019-07 三：多特征 = 冻结方向下股票池内截面百分位等权平均。"""
+    alt = np.array([3.0, 1.0, 2.0, 5.0, 0.0, 4.0])
+    monkeypatch.setitem(registry.REGISTRY, "shd_alt",
+                        _feat("shd_alt", lambda v: np.tile(alt, (v["T"], 1))))
+    b = _hand_base()
+    picks = SH.pick(b, 2, _cand(K=5, feats=(("shd_amt", 1), ("shd_alt", -1))))[0]
+    # amt 百分位：600001 1.0, 600002 .8, 600003 .6, 000004 .4, 600006 .2
+    # −alt 百分位：600001 .6, 600002 1.0, 600003 .8, 000004 .2, 600006 .4
+    got = {p["code"]: p["score"] for p in picks}
+    assert got == pytest.approx({"600001": .8, "600002": .9, "600003": .7,
+                                 "000004": .3, "600006": .3})
+    assert [p["code"] for p in picks] == ["600002", "600001", "600003", "000004", "600006"]
+
+
 # ---------- 收益 ----------
 
-def test_cohort_returns_hand(feats):
+def _gain(px_out, px_in=10.0):
+    return px_out * (1 - FS) / (px_in * (1 + FB)) - 1
+
+
+def test_r1_unfilled_slot_is_cash(feats):
+    """R-20261019-07 一：未成交名额按现金 0、不从均值剔除；批次 = Σ名额/K；报成交率。"""
     b = _hand_base()
     t, H = 2, 2                                # 买 t+1=3 开盘，卖 t+1+H=5 开盘
     b["ohfq"][5, 0] = 12.0                     # 600001 +20%
     b["limit_up_open"][3, 2] = True            # 600003 开盘涨停 → 未成交
-    b["delist"][4:, 3] = True                  # 000004 持有期内退市 → −1
     b["traded"][3, 5] = False                  # 600006 t+1 停牌 → 未成交
-    b["traded"][5, 1] = False                  # 600002 退出日停牌 → 按收盘计价
-    b["chfq"][4, 1] = 11.0
-    b["chfq"][5, 1] = np.nan
-    b["ohfq"][5, 1] = np.nan
-    r = SH.cohort_returns(b, t, H, ["600001", "600003", "000004"], K=3)
-    win = 12 * (1 - FS) / (10 * (1 + FB)) - 1
+    r = SH.cohort_path(b, t, H, ["600001", "600003"], 3, b["T"] - 1)   # 第 3 个名额空
+    assert r["done"] and r["exit_t"] == 5
     flags = {p["code"]: (p["filled"], p["flag"]) for p in r["per_stock"]}
-    assert flags == {"600001": (True, "ok"), "600003": (False, "limit_up_open_t1"),
-                     "000004": (True, "delisted")}
-    assert r["n_filled"] == 2
-    assert r["ret_filled"] == pytest.approx((win - 1) / 2, abs=1e-9)
-    assert r["ret_slots"] == pytest.approx((win - 1) / 3, abs=1e-9)
-    # 对照池（t 日主板 5 只）：600001 win，600002 退出日停牌 11/10，600003 未成交，
-    # 000004 −1，600006 未成交
-    susp = 11 * (1 - FS) / (10 * (1 + FB)) - 1
-    assert (r["bench_n"], r["bench_n_filled"]) == (5, 3)
-    assert r["bench_ret"] == pytest.approx((win + susp - 1) / 3, abs=1e-9)
-    assert r["excess"] == pytest.approx(r["ret_filled"] - r["bench_ret"], abs=1e-12)
-    assert SH.stock_return(b, 1, t, H)["flag"] == "exit_suspended"
+    assert flags == {"600001": (True, "ok"), "600003": (False, "limit_up_open_t1")}
+    assert (r["n_filled"], r["fill_rate"]) == (1, pytest.approx(1 / 3))
+    assert r["ret"] == pytest.approx(_gain(12.0) / 3, abs=1e-12)
+    # 对照池 5 只（300005 非主板）：600001 赚、600002/000004 平价扣费、600003/600006 现金
+    bp = SH.bench_path(b, t, H, b["T"] - 1)
+    assert (bp["n_picks"], bp["n_filled"]) == (5, 3)
+    assert bp["value"] - 1 == pytest.approx((_gain(12.0) + 2 * _gain(10.0)) / 5, abs=1e-12)
+
+
+def test_r2_exit_suspension_deferred_and_delist(feats):
+    """R-20261019-07 二：退出日停牌顺延到第一个可交易日开盘卖，记顺延天数；退市 −1。"""
+    b = _hand_base()
+    t, H = 2, 2
+    b["traded"][5:7, 1] = False                # 600002 退出日 5、6 停牌
+    b["ohfq"][5:7, 1] = np.nan
+    b["ohfq"][7, 1] = 11.0                     # 7 日开盘可卖
+    s = SH.slot_path(b, 1, t, H, 9)
+    assert (s["flag"], s["exit_t"], s["defer_days"]) == ("exit_deferred", 7, 2)
+    assert s["ret"] == pytest.approx(_gain(11.0), abs=1e-12)
+    # 7 日之前还卖不出：批次不结算
+    r6 = SH.cohort_path(b, t, H, ["600002"], 1, 6)
+    assert not r6["done"] and r6["n_open"] == 1
+    assert SH.cohort_path(b, t, H, ["600002"], 1, 7)["done"]
+    # 顺延期间退市 → −1
+    b["traded"][5:, 3] = False
+    b["delist"][7:, 3] = True
+    s = SH.slot_path(b, 3, t, H, 9)
+    assert (s["flag"], s["exit_t"], s["ret"]) == ("delisted", 7, -1.0)
+    # 持有期内退市 → −1
+    b2 = _hand_base()
+    b2["delist"][4:, 0] = True
+    assert SH.slot_path(b2, 0, t, H, 9)["ret"] == -1.0
+
+
+def test_r4_daily_path_compounds_to_cohort_return(feats):
+    """批次逐日收益连乘 = 批次净收益（逐日组合的基础）。"""
+    b = _rand_base()
+    r = SH.cohort_path(b, 2, 3, ["600001", "600002", "000004"], 3, b["T"] - 1)
+    assert r["done"]
+    assert np.prod([1 + x for _, x in r["daily"]]) - 1 == pytest.approx(r["ret"], abs=1e-12)
+    assert [d for d, _ in r["daily"]] == list(range(3, r["exit_t"] + 1))
+
+
+def _rand_base(seed=3):
+    b = _hand_base()
+    rng = np.random.default_rng(seed)
+    px = 10 * np.cumprod(1 + rng.normal(0, 0.02, (b["T"], b["N"])), axis=0)
+    b["ohfq"] = px * (1 + rng.normal(0, 0.005, px.shape))
+    b["chfq"] = px.copy()
+    b["raw_close"] = px.copy()
+    return b
 
 
 def test_fees_match_engine2():
@@ -193,12 +250,16 @@ def test_truncation_catches_lookahead(feats, synth):
 
 
 def test_truncation_returns(synth):
+    """批次路径（含对照）只用到 t_end 的数据：全量与截断到 t_end 的结果逐字节相同。"""
     H = 5
     codes = [str(c) for c in synth["codes"][:20]]
-    for t in range(5, synth["T"] - H - 1, 7):
-        full = SH.cohort_returns(synth, t, H, codes, K=20)
-        cut = SH.cohort_returns(truncate_base(synth, t + 1 + H), t, H, codes, K=20)
-        assert json.dumps(full, sort_keys=True) == json.dumps(cut, sort_keys=True)
+    for t in range(5, synth["T"] - H - 3, 7):
+        for k in (t + 2, t + 1 + H, t + 3 + H):
+            full = SH.cohort_path(synth, t, H, codes, 20, k)
+            cut = SH.cohort_path(truncate_base(synth, k), t, H, codes, 20, k)
+            assert json.dumps(full, sort_keys=True) == json.dumps(cut, sort_keys=True)
+            bf, bc = SH.bench_path(synth, t, H, k), SH.bench_path(truncate_base(synth, k), t, H, k)
+            assert json.dumps(bf, sort_keys=True) == json.dumps(bc, sort_keys=True)
 
 
 # ---------- 每晚入口：顺序、隔离、幂等、失败 ----------
@@ -264,11 +325,72 @@ def test_nightly_pick_settle_idempotent(feats, env):
     assert picks[0]["a1016_plan_hash"] == "h" + b["dates"][2]
     assert [r["decision_date"] for r in rets] == [b["dates"][2]]
     assert (rets[0]["entry_date"], rets[0]["exit_date"]) == (b["dates"][3], b["dates"][5])
-    # A1016 账本一个字节不变；账本目录下只多出 shadow\S01 两个文件
+    # A1016 账本一个字节不变；账本目录下只多出 shadow\S01 下的文件
     assert _sha(env["plans"]) == before
-    assert _files(env["led"]) == sorted([os.path.join("main_300k", "plans.jsonl"),
-                                         os.path.join("shadow", "S01", "picks.jsonl"),
-                                         os.path.join("shadow", "S01", "returns.jsonl")])
+    assert _files(env["led"]) == sorted(
+        [os.path.join("main_300k", "plans.jsonl")]
+        + [os.path.join("shadow", "S01", f)
+           for f in ("picks.jsonl", "returns.jsonl", "daily.jsonl", "phases.json")])
+
+
+def test_r4_overlap_daily_mean_and_phases(feats, env):
+    """R-20261019-07 四：每批独立记账；某日组合收益 = 当日在持批次日收益等权平均；
+    另报各起始相位。"""
+    b = _rand_base()
+    env["base"].update(b)
+    H, idx = 2, range(2, b["T"])
+    for i in idx:
+        o = _run(env, b["dates"][i])
+        assert all(s["ok"] for s in o["steps"]), o
+    sd = os.path.join(env["out"], "S01")
+    picks = SH._read_jsonl(os.path.join(sd, "picks.jsonl"))
+    assert [p["phase"] for p in picks] == [(i - 2) % H for i in idx]
+    daily = SH._read_jsonl(os.path.join(sd, "daily.jsonl"))
+    assert [d["date"] for d in daily] == b["dates"][3:]
+    for row in daily:
+        k = b["dates"].index(row["date"])
+        cut = truncate_base(b, k)
+        rs, bs = [], []
+        for p in picks:
+            t = b["dates"].index(p["decision_date"])
+            if t >= k:
+                continue
+            cp = SH.cohort_path(cut, t, H, [x["code"] for x in p["picks"]], 3, k)
+            day = dict(cp["daily"])
+            if k in day:
+                rs.append(day[k])
+                bs.append(dict(SH.bench_path(cut, t, H, k)["daily"]).get(k, 0.0))
+        assert row["n_cohorts"] == len(rs) and len(rs) >= 1
+        assert row["ret"] == pytest.approx(np.mean(rs), abs=1e-9)
+        assert row["bench_ret"] == pytest.approx(np.mean(bs), abs=1e-9)
+    assert max(r["n_cohorts"] for r in daily) == H + 1   # 重叠：建仓日与上批卖出日同日
+    rets = SH._read_jsonl(os.path.join(sd, "returns.jsonl"))
+    with open(os.path.join(sd, "phases.json"), encoding="utf-8") as f:
+        ph = json.load(f)["phases"]
+    for p in ("0", "1"):
+        mine = [r for r in rets if r["phase"] == int(p)]
+        assert ph[p]["n_cohorts"] == len(mine) >= 2
+        assert ph[p]["cum_ret"] == pytest.approx(np.prod([1 + r["ret"] for r in mine]) - 1)
+        assert ph[p]["cum_excess"] == pytest.approx(
+            ph[p]["cum_ret"] - (np.prod([1 + r["bench_ret"] for r in mine]) - 1))
+
+
+def test_r5_conftest_whitelists_shadow():
+    """R-20261019-07 五：生产 ALERTS 白名单含 shadow。"""
+    with open(os.path.join(_ROOT, "tests", "conftest.py"), encoding="utf-8") as f:
+        src = f.read()
+    block = src[src.index("_PROD_JOBS = {"):]
+    assert '"shadow"' in block[:block.index("}")]
+
+
+def test_r6_config_lf_and_gitattributes():
+    """R-20261019-07 六：配置按 LF 字节算 sha；.gitattributes 防 CRLF。"""
+    with open(os.path.join(_ROOT, ".gitattributes"), encoding="utf-8") as f:
+        assert "config/*.json text eol=lf" in [ln.strip() for ln in f]
+    with open(SH.CONFIG_PATH, "rb") as f:
+        raw = f.read()
+    assert b"\r" not in raw
+    assert SH.load_config()[1] == hashlib.sha256(raw).hexdigest()
 
 
 def test_gate_requires_a1016_plan(feats, env):
@@ -289,7 +411,7 @@ def test_failure_only_reported(feats, env, monkeypatch):
     monkeypatch.setitem(registry.REGISTRY, "shd_amt", _feat("shd_amt", boom))
     o = _run(env, env["base"]["dates"][2])     # 不抛异常
     bad = [s for s in o["steps"] if not s["ok"]]
-    assert [s["name"] for s in bad] == ["pick:S01"] and "exploded" in bad[0]["error"]
+    assert [s["name"] for s in bad] == ["candidate:S01"] and "exploded" in bad[0]["error"]
     o = _run(env, env["base"]["dates"][2], loader=lambda *a: 1 / 0)
     assert o["steps"][-1]["name"] == "load_base" and not o["steps"][-1]["ok"]
     assert _sha(env["plans"]) == before

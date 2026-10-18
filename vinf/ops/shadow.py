@@ -2,24 +2,27 @@
 """影子前推（任务二，R-20261018-04：新候选样本外检验只剩 2026 一次性检验和影子前推）。
 
 每晚在 A1016 计划（job_plan 21:35）之后由 job_shadow 运行，**独立进程、独立锁**：
-1. 结算：对 accounts/shadow/<编号>/picks.jsonl 里持有期已结束的批次，按
-   t+1 开盘价 → t+1+H 开盘价（后复权 ohfq，含分红送转）算收益，同时算同日
-   主板等权股票池的收益作对照，写 returns.jsonl；
-2. 选股：按冻结配置 config/shadow_v1.json 的各候选算当日（决策日 t）选股名单，
-   写 picks.jsonl。
+1. 结算：picks.jsonl 里已全部卖出的批次 → returns.jsonl（含逐日路径、相位）；
+2. 逐日组合：daily.jsonl（当日所有在持批次日收益的等权平均）；phases.json（各起始相位）；
+3. 选股：按冻结配置 config/shadow_v1.json 的各候选算当日（决策日 t）名单 → picks.jsonl。
 
-口径（与 CLAUDE.md 红线 6/7、A1016 Engine2 一致）：
+口径 = R-20261019-07（价格：后复权 ohfq/chfq；日历：网格日期轴）：
 - 股票池 = Engine2.plan_day 的 t 日口径：主板、非 ST（st_kind>0 剔除）、非 S 前缀、
-  t 日有成交、t 日未退市、收盘价（未复权）≥ 2 元、总市值 ≥ 10 亿（ExecConfig 默认值）。
-- t+1 停牌或开盘涨停（limit_up_open）→ 未成交（filled=False，不计入收益均值）；
-  t+1 已退市同样未成交。
-- 持有期内（t+2..t+1+H）退市 → 收益记 −1。
-- 退出日停牌 → 按退出日及以前最近一个后复权收盘价计价（exit_suspended=True）。
+  t 日有成交、t 日未退市、未复权收盘价 ≥ 2 元、总市值 ≥ 10 亿（ExecConfig 默认值）。
+- 一.未成交（t+1 开盘涨停、停牌、已退市）：该名额当期按现金计、收益 0，不从均值剔除；
+  批次收益 = 各名额等权（每个 1/K）之和（名单不足 K 只，空名额也按现金）。另报成交率。
+- 二.退出日（t+1+H）停牌：顺延到第一个可交易日的开盘价卖出，记录顺延天数；
+  持有期内（含顺延期）退市 → −1。
+- 三.多特征：只复现已登记的策略定义（registry 特征，如 zscan_strata），不新造合成；
+  需要合成时 = 冻结方向（sign）下的股票池内截面百分位等权平均（不接受 weight）。
+- 四.重叠批次：每个决策日一批独立记账；某日组合收益 = 当日所有在持批次日收益的等权平均；
+  另报各起始相位（相位 = 距该候选首个决策日的开市日数 mod H）的复利结果。
 - 费率 = A1016：佣金 FEE（万 2.5）+ 按日期的印花税/过户费（engine2.fees_at）+ 滑点
   ExecConfig.slip，买卖两侧都收。没有名义本金，最低佣金 5 元不计（30 万/10 只时
   单笔佣金 7.5 元，本来就不触发）。
-- 主要指标：excess = ret_filled（候选已成交名字等权）− bench_ret（股票池已成交名字等权）。
-  ret_slots（未成交名额按现金 0 收益、除以 K）只作描述。
+- 对照 = 同日同口径主板股票池等权（规则同上，K = 池内股票数）。对照里仍在顺延的股票
+  按最近收盘价计价（bench_n_open 记数），不阻塞结算。
+- 批次内逐日按收盘价（chfq）盯市，退出日按卖出净值；逐日收益连乘 = 批次净收益。
 
 隔离：只读 A1016 账本（确认当日计划已入账），不实例化 FrozenLedger（它会建目录），
 不下单。写入只在 out_root（默认 accounts\\shadow）下，先写临时文件再改名。
@@ -41,6 +44,7 @@ WINDOW_MIN_DAYS = 120                    # 与 plan_next_day 相同的最短窗�
 # ---------- 配置 ----------
 
 def file_sha256(path):
+    """按磁盘字节计算（R-20261019-07 六：LF 字节；.gitattributes 保证检出不转 CRLF）。"""
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
 
@@ -68,6 +72,9 @@ def load_config(path=None):
         if not c.get("features"):
             raise ValueError(f"候选 {cid} 没有 features")
         for fs in c["features"]:
+            if set(fs) - {"name", "sign"}:
+                raise ValueError(f"候选 {cid} 特征只允许 name、sign（R-20261019-07 三：等权，"
+                                 f"不新造合成）：{sorted(fs)}")
             if int(fs.get("sign", 0)) not in (1, -1):
                 raise ValueError(f"候选 {cid} 特征 {fs.get('name')} 的 sign 必须是 ±1")
         for m in c.get("modules", []):
@@ -77,12 +84,11 @@ def load_config(path=None):
 
 
 def _features_of(cand):
-    """导入候选声明的模块（登记特征），返回 [(Feature, sign, weight)]。"""
+    """导入候选声明的模块（登记特征），返回 [(Feature, sign)]。"""
     from vinf.alpha import registry
     for m in cand.get("modules", []):
         importlib.import_module(m)
-    return [(registry.get(fs["name"]), int(fs["sign"]), float(fs.get("weight", 1.0)))
-            for fs in cand["features"]]
+    return [(registry.get(fs["name"]), int(fs["sign"])) for fs in cand["features"]]
 
 
 # ---------- 股票池与打分（只用 t 日及以前的数据） ----------
@@ -115,28 +121,27 @@ def _pct_rank(x, mask):
     order = np.argsort(v, kind="mergesort")
     ranks = np.empty(n)
     ranks[order] = np.arange(1, n + 1)
-    # 并列取平均秩
-    _, inv, cnt = np.unique(v, return_inverse=True, return_counts=True)
+    _, inv, cnt = np.unique(v, return_inverse=True, return_counts=True)   # 并列取平均秩
     sums = np.bincount(inv, weights=ranks)
     out[m] = (sums / cnt)[inv] / n
     return out
 
 
 def candidate_score(base, t, feats, elig):
-    """t 日综合分：单特征 = sign×值；多特征 = 各特征股票池内百分位×sign 的加权平均
-    （缺失特征的权重按可用特征重新归一）。股票池外为 NaN。"""
+    """t 日综合分：单特征 = sign×值；多特征 = 各特征 sign×值 在股票池内的百分位等权平均
+    （某特征缺失的股票按其余特征平均）。股票池外为 NaN。"""
     if len(feats) == 1:
-        f, s, _ = feats[0]
+        f, s = feats[0]
         v = s * f.compute(base)[t]
         v[~elig] = np.nan
         return v
     num = np.zeros(base["N"])
     den = np.zeros(base["N"])
-    for f, s, w in feats:
+    for f, s in feats:
         r = _pct_rank(s * f.compute(base)[t], elig)
         ok = np.isfinite(r)
-        num[ok] += w * r[ok]
-        den[ok] += w
+        num[ok] += r[ok]
+        den[ok] += 1
     out = np.where(den > 0, num / np.where(den > 0, den, 1), np.nan)
     out = np.round(out, 12)                 # 浮点求和次序造成的伪差异不影响并列判定
     out[~elig] = np.nan
@@ -165,60 +170,87 @@ def _fee_rates(d_in, d_out):
     return FEE + tr_b + slip, FEE + st_s + tr_s + slip
 
 
-def stock_return(base, j, t, H):
-    """单只股票 t 日决策、t+1 开盘买、t+1+H 开盘卖的净收益。
-    返回 dict(filled, ret, flag)；调用方保证 t+1+H < T。"""
+def slot_path(base, j, t, H, t_end):
+    """一个名额：t 日决策、t+1 开盘买、t+1+H 开盘卖（停牌顺延）。数据只用到 t_end。
+    返回 dict(filled, flag, exit_t, defer_days, ret, values={d: 收盘净值})，
+    净值以 t 日收盘 = 1 计；exit_t=None 表示到 t_end 仍未卖出。"""
     e, x = t + 1, t + 1 + H
+    cash = {"filled": False, "exit_t": x, "defer_days": 0, "ret": 0.0, "values": {}}
     if (not base["traded"][e, j]) or base["delist"][e, j]:
-        return {"filled": False, "ret": None, "flag": "suspended_or_delisted_t1"}
+        return dict(cash, flag="suspended_or_delisted_t1")
     if base["limit_up_open"][e, j]:
-        return {"filled": False, "ret": None, "flag": "limit_up_open_t1"}
+        return dict(cash, flag="limit_up_open_t1")
     p_in = float(base["ohfq"][e, j])
     if not (np.isfinite(p_in) and p_in > 0):
-        return {"filled": False, "ret": None, "flag": "no_open_t1"}
-    if np.asarray(base["delist"][e + 1:x + 1, j], bool).any():
-        return {"filled": True, "ret": -1.0, "flag": "delisted"}
-    flag = "ok"
-    p_out = float(base["ohfq"][x, j]) if base["traded"][x, j] else np.nan
-    if not (np.isfinite(p_out) and p_out > 0):
-        flag = "exit_suspended"
-        p_out = np.nan
-        for k in range(x, e - 1, -1):
-            c = float(base["chfq"][k, j])
-            if np.isfinite(c) and c > 0:
-                p_out = c
-                break
-        if not np.isfinite(p_out):
-            return {"filled": True, "ret": -1.0, "flag": "no_exit_price"}
-    fb, fs = _fee_rates(base["dates"][e], base["dates"][x])
-    return {"filled": True, "ret": p_out * (1 - fs) / (p_in * (1 + fb)) - 1.0, "flag": flag}
+        return dict(cash, flag="no_open_t1")
+    fb, _ = _fee_rates(base["dates"][e], base["dates"][e])
+    cost = p_in * (1 + fb)
+    vals, v = {}, p_in / cost
+    for d in range(e, t_end + 1):
+        if d > e and base["delist"][d, j]:
+            vals[d] = 0.0
+            return {"filled": True, "flag": "delisted", "exit_t": d,
+                    "defer_days": max(0, d - x), "ret": -1.0, "values": vals}
+        if d >= x:
+            p_out = float(base["ohfq"][d, j])
+            if base["traded"][d, j] and np.isfinite(p_out) and p_out > 0:
+                _, fs = _fee_rates(base["dates"][e], base["dates"][d])
+                vals[d] = p_out * (1 - fs) / cost
+                return {"filled": True, "flag": "ok" if d == x else "exit_deferred",
+                        "exit_t": d, "defer_days": d - x, "ret": vals[d] - 1.0,
+                        "values": vals}
+        c = float(base["chfq"][d, j])
+        if np.isfinite(c) and c > 0:
+            v = c / cost
+        vals[d] = v
+    return {"filled": True, "flag": "open", "exit_t": None,
+            "defer_days": max(0, t_end - x + 1), "ret": None, "values": vals}
 
 
-def cohort_returns(base, t, H, codes, K):
-    """一个批次（决策日 t 的选股名单）的候选与对照收益。"""
+def cohort_path(base, t, H, codes, K, t_end):
+    """一个批次（K 个名额等权，未成交/空名额按现金）。返回 dict：
+    per_stock、n_filled、fill_rate、done、exit_t、ret（done 时）、daily[(t', 日收益)]。"""
     ci = {str(c): j for j, c in enumerate(np.asarray(base["codes"]).astype(str))}
-    per = []
+    slots = []
     for c in codes:
-        r = stock_return(base, ci[c], t, H) if c in ci else \
-            {"filled": False, "ret": None, "flag": "code_missing"}
-        per.append(dict(code=c, **{k: (round(v, 10) if isinstance(v, float) else v)
-                                   for k, v in r.items()}))
-    filled = [p["ret"] for p in per if p["filled"]]
-    bench = [stock_return(base, j, t, H) for j in np.flatnonzero(eligible_mask(base, t))]
-    bfill = [b["ret"] for b in bench if b["filled"]]
-    ret_filled = float(np.mean(filled)) if filled else None
-    bench_ret = float(np.mean(bfill)) if bfill else None
-    return {
-        "per_stock": per,
-        "n_filled": len(filled),
-        "ret_filled": ret_filled,
-        "ret_slots": float(np.sum(filled)) / K if K else None,
-        "bench_ret": bench_ret,
-        "bench_n": len(bench),
-        "bench_n_filled": len(bfill),
-        "excess": (ret_filled - bench_ret
-                   if ret_filled is not None and bench_ret is not None else None),
-    }
+        s = slot_path(base, ci[c], t, H, t_end) if c in ci else \
+            {"filled": False, "flag": "code_missing", "exit_t": t + 1 + H,
+             "defer_days": 0, "ret": 0.0, "values": {}}
+        slots.append(dict(s, code=c))
+    x = t + 1 + H
+    done = x <= t_end and all(s["exit_t"] is not None for s in slots)
+    last = max([x] + [s["exit_t"] for s in slots if s["exit_t"] is not None]) \
+        if done else t_end
+    daily, prev = [], 1.0
+    for d in range(t + 1, min(last, t_end) + 1):
+        tot = 0.0
+        for s in slots:
+            if s["filled"]:
+                if d in s["values"]:
+                    tot += s["values"][d]
+                else:                                   # 已卖出：持有卖出净值（现金）
+                    tot += s["values"][max(k for k in s["values"] if k <= d)]
+            else:
+                tot += 1.0
+        cur = (tot + (K - len(slots))) / K
+        daily.append((d, cur / prev - 1.0))
+        prev = cur
+    n_f = sum(s["filled"] for s in slots)
+    per = [{"code": s["code"], "filled": s["filled"], "flag": s["flag"],
+            "defer_days": s["defer_days"],
+            "ret": None if s["ret"] is None else round(float(s["ret"]), 10)} for s in slots]
+    return {"per_stock": per, "n_picks": len(slots), "n_filled": n_f,
+            "fill_rate": n_f / K, "done": done, "exit_t": last if done else None,
+            "ret": (prev - 1.0) if done else None, "value": prev,
+            "n_open": sum(s["exit_t"] is None for s in slots), "daily": daily}
+
+
+def bench_path(base, t, H, t_end):
+    """对照：t 日主板股票池等权（K = 池内股票数），规则同候选。"""
+    codes = [str(c) for c in np.asarray(base["codes"])[eligible_mask(base, t)]]
+    if not codes:
+        return None
+    return cohort_path(base, t, H, codes, len(codes), t_end)
 
 
 # ---------- 文件 ----------
@@ -234,9 +266,16 @@ def _read_jsonl(path):
     return rows
 
 
+def _write_atomic(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
 def _append_jsonl_atomic(path, rows):
     """原内容 + 新行写临时文件再 os.replace（原有字节不变）。"""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
     old = b""
     if os.path.isfile(path):
         with open(path, "rb") as f:
@@ -244,10 +283,7 @@ def _append_jsonl_atomic(path, rows):
         if old and not old.endswith(b"\n"):
             old += b"\n"
     new = "".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows)
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(old + new.encode("utf-8"))
-    os.replace(tmp, path)
+    _write_atomic(path, old + new.encode("utf-8"))
 
 
 def a1016_plan_for(date8, ledger_root, account="main_300k"):
@@ -268,16 +304,30 @@ def a1016_plan_for(date8, ledger_root, account="main_300k"):
 
 
 def window_days(cfg):
-    """加载窗口（开市日数）：覆盖最长回看与最长持有期。"""
+    """加载窗口（开市日数）：覆盖最长回看与最长持有期（含顺延余量）。"""
     cands = cfg.get("candidates", [])
     if not cands:
         return WINDOW_MIN_DAYS
     lb = 0
     for c in cands:
-        for f, _, _ in _features_of(c):
+        for f, _ in _features_of(c):
             lb = max(lb, int(f.lookback))
     hmax = max(int(c["H"]) for c in cands)
     return max(WINDOW_MIN_DAYS, lb + 20, hmax + 30)
+
+
+def phase_summary(rets, H):
+    """R-20261019-07 四：各起始相位（同相位批次首尾相接）的复利结果。"""
+    out = {}
+    for p in range(H):
+        rows = sorted((r for r in rets if r.get("phase") == p), key=lambda r: r["decision_date"])
+        cum = float(np.prod([1 + r["ret"] for r in rows])) - 1 if rows else None
+        bch = [r for r in rows if r.get("bench_ret") is not None]
+        bcum = float(np.prod([1 + r["bench_ret"] for r in bch])) - 1 if bch else None
+        out[str(p)] = {"n_cohorts": len(rows), "cum_ret": cum, "cum_bench": bcum,
+                       "cum_excess": (cum - bcum) if rows and bch and len(bch) == len(rows)
+                       else None}
+    return out
 
 
 # ---------- 每晚入口 ----------
@@ -286,6 +336,108 @@ def _step(name, ok, **kw):
     d = {"name": name, "ok": bool(ok)}
     d.update(kw)
     return d
+
+
+def _r(v):
+    return None if v is None else round(float(v), 10)
+
+
+def _process_candidate(base, cand, sha, decision_date, a_plan, cdir, now_iso):
+    """一个候选的结算、逐日组合、相位汇总。返回 (步骤列表, 新结算数)。"""
+    dates = list(base["dates"])
+    di = {d: i for i, d in enumerate(dates)}
+    t_now = di[decision_date]
+    cid, K, H = cand["id"], int(cand["K"]), int(cand["H"])
+    cand_sha = _canon_sha(cand)
+    picks = _read_jsonl(os.path.join(cdir, "picks.jsonl"))
+    rets = _read_jsonl(os.path.join(cdir, "returns.jsonl"))
+    done_dates = {r["decision_date"] for r in rets}
+    daily_done = {r["date"] for r in _read_jsonl(os.path.join(cdir, "daily.jsonl"))}
+    new_rets, by_day, n_pending = [], {}, 0
+    for p in picks:
+        d = p["decision_date"]
+        if d == decision_date:
+            continue                                      # 当晚的批次明天才建仓
+        if d not in di:
+            if d in done_dates:
+                continue                                  # 早已结算、已出窗口
+            raise ValueError(f"批次 {d} 不在加载窗口（{dates[0]}..{dates[-1]}）")
+        t = di[d]
+        codes = [x["code"] for x in p["picks"]]
+        cp = cohort_path(base, t, H, codes, K, t_now)
+        bp = bench_path(base, t, H, t_now)
+        bd = dict(bp["daily"]) if bp else {}
+        b_after = 0.0 if bp and bp["done"] else None      # 对照已全部卖出 → 现金
+        for tt, r in cp["daily"]:
+            by_day.setdefault(tt, []).append((r, bd.get(tt, b_after)))
+        if d in done_dates:
+            continue
+        if not cp["done"]:
+            n_pending += 1
+            continue
+        bench_ret = bp["value"] - 1.0 if bp else None
+        new_rets.append({
+            "decision_date": d, "entry_date": dates[t + 1],
+            "exit_date": dates[cp["exit_t"]], "candidate": cid, "K": K, "H": H,
+            "phase": p.get("phase"), "per_stock": cp["per_stock"],
+            "n_picks": cp["n_picks"], "n_filled": cp["n_filled"],
+            "fill_rate": _r(cp["fill_rate"]), "ret": _r(cp["ret"]),
+            "bench_ret": _r(bench_ret), "bench_n": bp["n_picks"] if bp else 0,
+            "bench_fill_rate": _r(bp["fill_rate"]) if bp else None,
+            "bench_n_open": bp["n_open"] if bp else 0,
+            "excess": _r(cp["ret"] - bench_ret) if bench_ret is not None else None,
+            "daily": [[dates[tt], _r(r)] for tt, r in cp["daily"]],
+            "config_sha256": sha, "candidate_sha256": cand_sha,
+            "price": "adj_hfq", "ts": now_iso})
+    if new_rets:
+        _append_jsonl_atomic(os.path.join(cdir, "returns.jsonl"), new_rets)
+    steps = [_step(f"settle:{cid}", True, n_new=len(new_rets), n_pending=n_pending)]
+    # 逐日组合：当日所有在持批次日收益的等权平均（对照同法）
+    drows = []
+    for tt in sorted(by_day):
+        if dates[tt] in daily_done:
+            continue
+        rs = by_day[tt]
+        ret = float(np.mean([r for r, _ in rs]))
+        bs = [b for _, b in rs if b is not None]
+        bret = float(np.mean(bs)) if len(bs) == len(rs) else None
+        drows.append({"date": dates[tt], "candidate": cid, "n_cohorts": len(rs),
+                      "ret": _r(ret), "bench_ret": _r(bret),
+                      "excess": _r(ret - bret) if bret is not None else None,
+                      "config_sha256": sha, "ts": now_iso})
+    if drows:
+        _append_jsonl_atomic(os.path.join(cdir, "daily.jsonl"), drows)
+    steps.append(_step(f"daily:{cid}", True, n_new=len(drows)))
+    all_rets = rets + new_rets
+    if all_rets:
+        _write_atomic(os.path.join(cdir, "phases.json"), json.dumps(
+            {"candidate": cid, "H": H, "phases": phase_summary(all_rets, H),
+             "config_sha256": sha, "ts": now_iso},
+            ensure_ascii=False, sort_keys=True, indent=1).encode("utf-8"))
+
+    # 当日选股
+    prev = [r for r in picks if r["decision_date"] == decision_date]
+    plist, n_elig = pick(base, t_now, cand)
+    if prev:
+        same = [x["code"] for x in prev[-1]["picks"]] == [x["code"] for x in plist]
+        steps.append(_step(f"pick:{cid}", same, note="already_written",
+                           **({} if same else {"error": "当日已有不同名单，未覆盖"})))
+        return steps, len(new_rets), 0
+    if not picks:
+        phase = 0
+    else:
+        last = picks[-1]
+        if last["decision_date"] not in di:
+            raise ValueError(f"上一批 {last['decision_date']} 不在窗口，无法定相位")
+        phase = (int(last.get("phase", 0)) + t_now - di[last["decision_date"]]) % H
+    row = {"decision_date": decision_date, "candidate": cid, "K": K, "H": H,
+           "phase": phase, "picks": plist, "n_eligible": n_elig, "config_sha256": sha,
+           "candidate_sha256": cand_sha, "a1016_plan_hash": a_plan.get("hash"),
+           "ts": now_iso}
+    _append_jsonl_atomic(os.path.join(cdir, "picks.jsonl"), [row])
+    steps.append(_step(f"pick:{cid}", True, n_picks=len(plist), n_eligible=n_elig,
+                       phase=phase))
+    return steps, len(new_rets), 1
 
 
 def run_nightly(decision_date, load_base, *, config_path=None, out_root=None,
@@ -330,56 +482,15 @@ def run_nightly(decision_date, load_base, *, config_path=None, out_root=None,
     except Exception as e:
         steps.append(_step("load_base", False, error=repr(e)[:200]))
         return {"steps": steps, "metrics": metrics}
-    t_now = dates.index(decision_date)
-    di = {d: i for i, d in enumerate(dates)}
     n_settled = n_picked = 0
     for cand in cfg["candidates"]:
-        cid = cand["id"]
-        cdir = os.path.join(out_root, cid)
-        cand_sha = _canon_sha(cand)
-        K, H = int(cand["K"]), int(cand["H"])
-        # 1) 结算到期批次
         try:
-            done = {r["decision_date"] for r in _read_jsonl(os.path.join(cdir, "returns.jsonl"))}
-            new = []
-            for p in _read_jsonl(os.path.join(cdir, "picks.jsonl")):
-                d = p["decision_date"]
-                if d in done:
-                    continue
-                if d not in di:
-                    raise ValueError(f"批次 {d} 不在加载窗口（{dates[0]}..{dates[-1]}）")
-                t = di[d]
-                if t + 1 + H > t_now:
-                    continue                                  # 未到期
-                res = cohort_returns(base, t, H, [x["code"] for x in p["picks"]], K)
-                new.append(dict(res, decision_date=d, entry_date=dates[t + 1],
-                                exit_date=dates[t + 1 + H], candidate=cid, K=K, H=H,
-                                config_sha256=sha, candidate_sha256=cand_sha,
-                                price="adj_hfq_open", ts=now_iso))
-            if new:
-                _append_jsonl_atomic(os.path.join(cdir, "returns.jsonl"), new)
-            n_settled += len(new)
-            steps.append(_step(f"settle:{cid}", True, n_new=len(new)))
+            st, ns, npk = _process_candidate(base, cand, sha, decision_date, a_plan,
+                                             os.path.join(out_root, cand["id"]), now_iso)
+            steps += st
+            n_settled += ns
+            n_picked += npk
         except Exception as e:
-            steps.append(_step(f"settle:{cid}", False, error=repr(e)[:200]))
-        # 2) 当日选股
-        try:
-            prev = [r for r in _read_jsonl(os.path.join(cdir, "picks.jsonl"))
-                    if r["decision_date"] == decision_date]
-            picks, n_elig = pick(base, t_now, cand)
-            row = {"decision_date": decision_date, "candidate": cid, "K": K, "H": H,
-                   "picks": picks, "n_eligible": n_elig, "config_sha256": sha,
-                   "candidate_sha256": cand_sha,
-                   "a1016_plan_hash": a_plan.get("hash"), "ts": now_iso}
-            if prev:
-                same = [x["code"] for x in prev[-1]["picks"]] == [x["code"] for x in picks]
-                steps.append(_step(f"pick:{cid}", same, note="already_written",
-                                   **({} if same else {"error": "当日已有不同名单，未覆盖"})))
-                continue
-            _append_jsonl_atomic(os.path.join(cdir, "picks.jsonl"), [row])
-            n_picked += 1
-            steps.append(_step(f"pick:{cid}", True, n_picks=len(picks), n_eligible=n_elig))
-        except Exception as e:
-            steps.append(_step(f"pick:{cid}", False, error=repr(e)[:200]))
+            steps.append(_step(f"candidate:{cand['id']}", False, error=repr(e)[:200]))
     metrics.update(n_settled=n_settled, n_picked=n_picked)
     return {"steps": steps, "metrics": metrics}
