@@ -14,6 +14,7 @@ RELAY_DB = r"D:\stockdb\tushare_relay.db"
 # ---------- 补充十二第 3 条：只测本仓库的代码 ----------
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _origin_guard  # noqa: E402
+import _registry_guard  # noqa: E402
 
 
 def _check_origin(when):
@@ -22,16 +23,31 @@ def _check_origin(when):
         pytest.exit(f"[{when}] " + _origin_guard.message(bad), returncode=3)
 
 
+# ---------- R-20261018-01 第 4 条（补充十三）：测试不读写真实的 unseal_registry.json ----------
+def _check_registry(when):
+    bad = _registry_guard.check()
+    if bad:
+        pytest.exit(f"[{when}] " + _registry_guard.message(bad), returncode=3)
+
+
 def pytest_sessionstart(session):
     _check_origin("会话开始")
+    _registry_guard.install()                   # 注册表、日志、试验登记指向临时目录，并拦截写真实目录
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _registry_guard.uninstall()
 
 
 def pytest_collection_finish(session):
     _check_origin("收集完成")                     # 测试文件顶层的导入
 
 
+@pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_teardown(item, nextitem):
+    yield                                         # 夹具（monkeypatch）拆完以后再查
     _check_origin(f"测试 {item.nodeid} 之后")      # 测试函数体内的导入
+    _check_registry(f"测试 {item.nodeid} 之后")
 
 
 def pytest_configure(config):
