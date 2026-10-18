@@ -30,8 +30,23 @@ def main():
 
     parquet = os.path.join(OUT_DIR, f"year={day[:4]}", f"bars5m_{day}.parquet")
     if not os.path.exists(parquet):
-        print(f"[bars5m_qa] {parquet} 不存在, 退出")
-        return 2
+        # 修复(事故#12): 非交易日无 parquet 是正常情况, 返回 0 让计划任务显示成功;
+        # 交易日缺 parquet 仍返回 2(真实失败信号)。交易日历与 ops/runner._is_trade_day 同源。
+        try:
+            from vinf.data.core import connect_ro
+            from vinf.news.sessions import TradeCalendar
+            con = connect_ro()
+            cal = TradeCalendar(con)
+            is_td = day in cal.days
+            con.close()
+        except Exception as e:
+            print(f"[bars5m_qa] 交易日历查询失败 {e!r}, 按交易日处理(返回2)")
+            is_td = True
+        if is_td:
+            print(f"[bars5m_qa] {parquet} 不存在(交易日), 退出")
+            return 2
+        print(f"[bars5m_qa] {parquet} 不存在(非交易日 {day}), 正常跳过, 退出 0")
+        return 0
 
     df = pd.read_parquet(parquet)
     print(f"[bars5m_qa] parquet: {len(df)}行 {df.code.nunique()}只")
