@@ -51,6 +51,8 @@ ALLOWED_INPUTS = frozenset({
     "cyq_cost_85pct_lag",
     # SO-20261012-02（因子库）：daily.vol 成交量（手），close_t（与 raw_high / raw_low 同源；PITGrids.daily_vol）
     "raw_vol",
+    # ZSCAN 批次3：龙虎榜 top_list 事件网格（zscan_batch3.attach_grids，family 必填、连库前过 S10 守卫；上榜日的下一个交易日落在事件行上）
+    "bb_flag", "bb_net", "bb_sell_dom",
 })
 
 # 明确禁止的键及理由（报错时给出）。不在白名单里的键同样拒绝，这里只是给常见陷阱写清原因。

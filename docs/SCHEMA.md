@@ -92,6 +92,7 @@ T=交易日数（升序 YYYYMMDD），N=股票数（6 位裸码升序）。除 `
 | raw_vol | daily.vol（`PITGrids.daily_vol`；因子库，SO-20261012-02；设计期快照 v2 起才有） | 手（未复权） | close_t：trade_date = t（与 raw_high / raw_low 同源）；停牌日 NaN |
 | holder_num_chg | stk_holdernumber.holder_num（`PITGrids.holder_number`；R1c，Tushare 官方表名与字段名，待 Zcode 核对并补表结构） | 比例 | 报告期首次公告日 ann_date < t（公告日的下一个交易日起，延续）；= 本期户数 / 公告时已公告的上一期户数 − 1 |
 | lhb_inst_net / lhb_hot_net | top_inst.net_buy（exalter = “机构专用” 为机构，其余为游资；`PITGrids.lhb`；R1c，同上待核对） | 元 | 只在事件行有值：上榜日 trade_date 的下一个交易日 = t；同一席位因多个上榜理由重复列出时只算一次 |
+| bb_flag / bb_net / bb_sell_dom | top_list.net_amount / amount（不经 PITGrids：`vinf/alpha/zscan_batch3.attach_grids(base, family)` 构造，family 必填，连库前过 `_s10_family_check` 与 `guard_range`；ZSCAN 批次3） | 1/NaN、比例（net_amount ÷ amount）、1/0 | 只在事件行有值：上榜日 trade_date 的下一个交易日 = t（盘后 20:00/22:00 发布）；同一股票同一天因多个上榜理由重复列出时取其中一行（未去重） |
 | surv_inst_n | stk_surv（每行一个来访机构；`PITGrids.survey`；R1c2，Tushare 官方表名与字段名，待 Zcode 核对并补表结构） | 家 | 只在事件行有值：调研日 surv_date 的下一个交易日再往后 5 个交易日 = t（没有发布日期，保守滞后） |
 | ev_repurchase_amt | repurchase.amount（缺失时 high_limit × vol；只取 proc 含“预案”的公告；R1c2，同上待核对） | 元 | 只在事件行有值：公告日 ann_date 的下一个交易日 = t |
 | ev_block_deep_amt（ev_block_deep_n 未进白名单） | block_trade.price / amount 与 daily.close（R1c2，同上待核对） | 元（笔） | 只在事件行有值：交易日 trade_date 的下一个交易日 = t；只计折价 = 成交价 / 当天收盘价 − 1 ≤ −5% 的成交 |
