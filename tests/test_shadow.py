@@ -85,11 +85,34 @@ def _cand(K=3, H=2, feats=(("shd_amt", 1),), cid="S01"):
 
 # ---------- 配置 ----------
 
-def test_repo_config_frozen_empty():
+L1 = [("s4_turn", 1, "strata"), ("s3_hnum", -1, "strata"), ("s1_zha20", -1, "strata"),
+      ("a101_088", 1, "library"), ("a101_040", 1, "library"), ("a101_016", 1, "library"),
+      ("a101_003", 1, "library"), ("a101_006", 1, "library"), ("a158_MIN5", 1, "library"),
+      ("a158_MIN10", 1, "library"), ("a158_QTLD10", 1, "library")]
+
+
+def test_repo_config_matches_prereg():
+    """config/shadow_v1.json 与 SHADOW_PREREG @7742f65 的 v1 表逐项一致；每个因子都能
+    从仓库已登记的定义里取到（原样复现）。"""
     cfg, sha = SH.load_config()
-    assert cfg["candidates"] == [] and cfg["channel"] == "production_planfill"
     with open(SH.CONFIG_PATH, "rb") as f:
         assert sha == hashlib.sha256(f.read()).hexdigest()
+    c = {x["id"]: x for x in cfg["candidates"]}
+    assert list(c) == ["F1", "F2", "F3", "C1", "C2a"]
+    top = {k: (c[k]["K"], c[k]["H"], [(f["name"], f["sign"], f["source"]) for f in c[k]["features"]])
+           for k in ("F1", "F2", "C1", "C2a")}
+    assert top == {"F1": (10, 5, [("a191_095", -1, "library")]),
+                   "F2": (30, 10, [("a191_095", -1, "library")]),
+                   "C1": (30, 10, [("s4_mv", 1, "strata")]),
+                   "C2a": (30, 5, [("a158_MAX60", 1, "library")])}
+    f3 = c["F3"]
+    assert (f3["kind"], f3["H"], f3["cut"], f3["rank_universe"], "K" in f3) == \
+        ("pool_filter", 15, 0.10, "all_a", False)
+    assert [(f["name"], f["sign"], f["source"]) for f in f3["filters"]] == L1
+    for cand in cfg["candidates"]:
+        for feat, _ in SH._features_of(cand):
+            assert callable(feat.compute)
+    assert [f.name for f, _ in SH._features_of(f3)] == [n for n, _, _ in L1]
 
 
 @pytest.mark.parametrize("bad", [
@@ -100,6 +123,9 @@ def test_repo_config_frozen_empty():
     # R-20261019-07 三：不新造合成方式（不接受 weight）
     {"channel": "production_planfill", "candidates": [dict(_cand(), features=[
         {"name": "shd_amt", "sign": 1, "weight": 2.0}])]},
+    {"channel": "production_planfill", "candidates": [dict(_cand(), features=[
+        {"name": "shd_amt", "sign": 1, "source": "panel"}])]},
+    {"channel": "production_planfill", "candidates": [dict(_cand(), kind="other")]},
 ])
 def test_config_rejects(tmp_path, bad):
     p = tmp_path / "c.json"
@@ -282,6 +308,67 @@ def test_r8_multi_feature_min_coverage(feats, monkeypatch):
     assert {p["code"]: p["score"] for p in p2}["600002"] == pytest.approx(.8)
 
 
+def _f3(universe="all_a", cut=0.2, H=2):
+    return {"id": "F3", "kind": "pool_filter", "H": H, "cut": cut, "rank_universe": universe,
+            "filters": [{"name": "shd_amt", "sign": 1}, {"name": "shd_alt", "sign": 1}]}
+
+
+@pytest.fixture
+def alt_feat(monkeypatch):
+    alt = np.array([3.0, 1.0, 2.0, 5.0, 0.0, 4.0])
+    monkeypatch.setitem(registry.REGISTRY, "shd_alt",
+                        _feat("shd_alt", lambda v: np.tile(alt, (v["T"], 1))))
+
+
+@pytest.mark.parametrize("bad", [
+    dict(_f3(), K=10),                 # 全池持有，不设 K
+    dict(_f3(), cut=0),
+    dict(_f3(), rank_universe="main"),
+    dict(_f3(), filters=[]),
+])
+def test_f3_config_rejects(tmp_path, bad):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"channel": "production_planfill", "candidates": [bad]}),
+                 encoding="utf-8")
+    with pytest.raises(ValueError):
+        SH.load_config(str(p))
+
+
+def test_f3_pool_filter_excludes_union(feats, alt_feat):
+    """F3：每个排雷器 sign×值 在排名范围内的百分位 ≤ cut 即剔除，取并集；其余股票池内股票全部持有。"""
+    b = _hand_base()
+    # all_a（6 只，含创业板 300005）：amount 最低 600006（1/6≤.2）；alt 最低 300005（非主板）
+    picks, n = SH.pick(b, 2, _f3("all_a"))
+    assert n == 5 and [p["code"] for p in picks] == ["000004", "600001", "600002", "600003"]
+    # pool（5 只主板）：amount 最低 600006（.2），alt 最低 600002（.2）
+    picks = SH.pick(b, 2, _f3("pool"))[0]
+    assert [p["code"] for p in picks] == ["000004", "600001", "600003"]
+    # 排名范围只看当天有成交的：600006 停牌 → 不在 all_a，剩 5 只，amount 最低的 000004（.2）被剔除
+    b["traded"][2, 5] = False
+    assert [p["code"] for p in SH.pick(b, 2, _f3("all_a"))[0]] == ["600001", "600002", "600003"]
+
+
+def test_f3_nightly_equal_weight_full_list(feats, alt_feat, env):
+    """F3 每批等权持有剔除后的全部名单：K = 名单长度，批次收益 = 各名额收益均值（候选扣费）。"""
+    b = _rand_base()
+    env["base"].update(b)
+    cfg = os.path.join(os.path.dirname(env["cfg"]), "f3.json")
+    with open(cfg, "w", encoding="utf-8") as f:
+        json.dump({"channel": "production_planfill", "candidates": [_f3("all_a")]}, f)
+    for i in (2, 5):
+        o = _run(env, b["dates"][i], cfg=cfg)
+        assert all(s["ok"] for s in o["steps"]), o
+    sd = os.path.join(env["out"], "F3")
+    pk = SH._read_jsonl(os.path.join(sd, "picks.jsonl"))[0]
+    codes = [x["code"] for x in pk["picks"]]
+    assert pk["K"] == len(codes) == 4
+    r = SH._read_jsonl(os.path.join(sd, "returns.jsonl"))[0]
+    cut = truncate_base(b, 5)
+    ci = {c: j for j, c in enumerate(CODES)}
+    exp = np.mean([SH.slot_path(cut, ci[c], 2, 2, 5)["ret"] for c in codes])
+    assert r["K"] == 4 and r["ret"] == pytest.approx(exp, abs=1e-9)
+
+
 def test_r4_daily_path_compounds_to_cohort_return(feats):
     """批次逐日收益连乘 = 批次净收益（逐日组合的基础）。"""
     b = _rand_base()
@@ -385,8 +472,12 @@ def _files(root):
 
 def test_empty_config_noop(tmp_path, env):
     called = []
-    out = SH.run_nightly("20260107", lambda *a: called.append(a), out_root=env["out"],
-                         a1016_ledger_root=env["led"], lock_dir=env["locks"], now_iso="x")
+    empty = tmp_path / "empty.json"
+    empty.write_text(json.dumps({"channel": "production_planfill", "candidates": []}),
+                     encoding="utf-8")
+    out = SH.run_nightly("20260107", lambda *a: called.append(a), config_path=str(empty),
+                         out_root=env["out"], a1016_ledger_root=env["led"],
+                         lock_dir=env["locks"], now_iso="x")
     assert called == [] and not os.path.exists(env["out"])
     assert all(s["ok"] for s in out["steps"]) and out["metrics"]["n_candidates"] == 0
 

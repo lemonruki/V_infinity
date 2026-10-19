@@ -22,6 +22,9 @@
 - 费率 = A1016：佣金 FEE（万 2.5）+ 按日期的印花税/过户费（engine2.fees_at）+ 滑点
   ExecConfig.slip，买卖两侧都收。没有名义本金，最低佣金 5 元不计（30 万/10 只时
   单笔佣金 7.5 元，本来就不触发）。
+- 候选类型：topk（按 sign×因子取前 K）；pool_filter（SHADOW_PREREG F3：每个排雷器 sign×值 在
+  rank_universe 内百分位 ≤ cut 即剔除、取并集，股票池其余股票全部等权持有，K = 名单长度）。
+  因子定义按 source 取已登记的实现：library / strata（zscan_strata）/ registry。
 - 对照 = 同日同口径主板股票池等权（规则同上，K = 池内股票数）；不扣任何费用（D-SO2-8 基准约定）。
 - 批次内逐日按收盘价（chfq）盯市，退出日按卖出净值；逐日收益连乘 = 批次净收益。
 
@@ -41,6 +44,8 @@ CONFIG_PATH = os.path.join(REPO_ROOT, "config", "shadow_v1.json")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 WINDOW_MIN_DAYS = 120                    # 与 plan_next_day 相同的最短窗口
 MAX_DEFER_DAYS = 20                      # R-20261019-07 七：退出顺延上限（开市日）
+KINDS = ("topk", "pool_filter")          # pool_filter = 全池剔除后等权持有（SHADOW_PREREG F3）
+SOURCES = ("registry", "library", "strata")
 
 
 # ---------- 配置 ----------
@@ -69,28 +74,62 @@ def load_config(path=None):
         if not _ID_RE.match(cid) or cid in seen:
             raise ValueError(f"候选编号非法或重复：{cid!r}")
         seen.add(cid)
-        if int(c.get("K", 0)) < 1 or int(c.get("H", 0)) < 1:
-            raise ValueError(f"候选 {cid} 的 K、H 必须 ≥ 1")
-        if not c.get("features"):
-            raise ValueError(f"候选 {cid} 没有 features")
-        for fs in c["features"]:
-            if set(fs) - {"name", "sign"}:
-                raise ValueError(f"候选 {cid} 特征只允许 name、sign（R-20261019-07 三：等权，"
-                                 f"不新造合成）：{sorted(fs)}")
+        kind = c.get("kind", "topk")
+        if kind not in KINDS:
+            raise ValueError(f"候选 {cid} 的 kind 只能是 {KINDS}：{kind!r}")
+        if int(c.get("H", 0)) < 1:
+            raise ValueError(f"候选 {cid} 的 H 必须 ≥ 1")
+        if kind == "topk":
+            if int(c.get("K", 0)) < 1:
+                raise ValueError(f"候选 {cid} 的 K 必须 ≥ 1")
+            specs = c.get("features")
+        else:
+            if "K" in c:
+                raise ValueError(f"候选 {cid}（pool_filter）持有全池剔除后的全部股票，不设 K")
+            if not 0 < float(c.get("cut", 0)) < 1:
+                raise ValueError(f"候选 {cid} 的 cut 必须在 (0, 1)")
+            if c.get("rank_universe") not in ("all_a", "pool"):
+                raise ValueError(f"候选 {cid} 的 rank_universe 只能是 all_a / pool")
+            specs = c.get("filters")
+        if not specs:
+            raise ValueError(f"候选 {cid} 没有 features / filters")
+        for fs in specs:
+            if set(fs) - {"name", "sign", "source"}:
+                raise ValueError(f"候选 {cid} 特征只允许 name、sign、source（R-20261019-07 三："
+                                 f"等权，不新造合成）：{sorted(fs)}")
             if int(fs.get("sign", 0)) not in (1, -1):
                 raise ValueError(f"候选 {cid} 特征 {fs.get('name')} 的 sign 必须是 ±1")
+            if fs.get("source", "registry") not in SOURCES:
+                raise ValueError(f"候选 {cid} 特征 {fs.get('name')} 的 source 只能是 {SOURCES}")
         for m in c.get("modules", []):
             if not str(m).startswith("vinf.alpha."):
                 raise ValueError(f"候选 {cid} 只能导入 vinf.alpha.* 模块：{m!r}")
     return cfg, file_sha256(path)
 
 
-def _features_of(cand):
-    """导入候选声明的模块（登记特征），返回 [(Feature, sign)]。"""
+def _resolve(fs):
+    """按 source 取已登记的特征定义（原样复现，不新造）：
+    library = vinf.alpha.library.LIB_REGISTRY；strata = zscan_strata.STRATA_REGISTRY；
+    registry = vinf.alpha.registry（主登记表）。"""
+    src = fs.get("source", "registry")
+    if src == "library":
+        from vinf.alpha import library as L
+        L.load_all()
+        return L.LIB_REGISTRY[fs["name"]]
+    if src == "strata":
+        from vinf.alpha import zscan_strata as Z
+        return Z.STRATA_REGISTRY[fs["name"]]
     from vinf.alpha import registry
+    return registry.get(fs["name"])
+
+
+def _features_of(cand):
+    """导入候选声明的模块（登记特征），返回 [(Feature, sign)]（topk 用 features，
+    pool_filter 用 filters）。"""
     for m in cand.get("modules", []):
         importlib.import_module(m)
-    return [(registry.get(fs["name"]), int(fs["sign"])) for fs in cand["features"]]
+    specs = cand["features"] if cand.get("kind", "topk") == "topk" else cand["filters"]
+    return [(_resolve(fs), int(fs["sign"])) for fs in specs]
 
 
 # ---------- 股票池与打分（只用 t 日及以前的数据） ----------
@@ -152,12 +191,32 @@ def candidate_score(base, t, feats, elig):
     return out
 
 
-def pick(base, t, cand):
-    """返回 (picks[{code,rank,score}], n_eligible)。按分数降序、代码升序决定次序。"""
+def filter_excluded(base, t, cand):
+    """pool_filter 的剔除集合（ZSCAN L1 口径，与 #38 replicate_zscan filter 相同）：
+    每个排雷器 sign×值 在 rank_universe 内的截面百分位 ≤ cut 即剔除，各排雷器取并集。
+    rank_universe：all_a = 当天有成交的全部股票（base 已不含北交所）；pool = 主板股票池。"""
     feats = _features_of(cand)
+    uni = (np.asarray(base["traded"][t], bool) if cand["rank_universe"] == "all_a"
+           else eligible_mask(base, t))
+    ex = np.zeros(base["N"], bool)
+    for f, s in feats:
+        r = _pct_rank(s * f.compute(base)[t], uni)
+        ex |= np.isfinite(r) & (r <= float(cand["cut"]))
+    return ex
+
+
+def pick(base, t, cand):
+    """返回 (picks[{code,rank,score}], n_eligible)。
+    topk：按分数降序、代码升序取前 K；pool_filter：股票池剔除后的全部股票（代码升序，等权）。"""
     elig = eligible_mask(base, t)
-    sc = candidate_score(base, t, feats, elig)
     codes = np.asarray(base["codes"]).astype(str)
+    if cand.get("kind", "topk") == "pool_filter":
+        keep = np.flatnonzero(elig & ~filter_excluded(base, t, cand))
+        keep = keep[np.argsort(codes[keep], kind="stable")]
+        return ([{"code": codes[j], "rank": i + 1} for i, j in enumerate(keep)],
+                int(elig.sum()))
+    feats = _features_of(cand)
+    sc = candidate_score(base, t, feats, elig)
     idx = np.flatnonzero(np.isfinite(sc))
     idx = idx[np.lexsort((codes[idx], -sc[idx]))][:int(cand["K"])]
     return ([{"code": codes[j], "rank": i + 1, "score": round(float(sc[j]), 10)}
@@ -363,7 +422,8 @@ def _process_candidate(base, cand, sha, decision_date, a_plan, cdir, now_iso):
     dates = list(base["dates"])
     di = {d: i for i, d in enumerate(dates)}
     t_now = di[decision_date]
-    cid, K, H = cand["id"], int(cand["K"]), int(cand["H"])
+    cid, H = cand["id"], int(cand["H"])
+    K = int(cand["K"]) if cand.get("kind", "topk") == "topk" else None   # pool_filter：每批 K = 名单长度
     cand_sha = _canon_sha(cand)
     picks = _read_jsonl(os.path.join(cdir, "picks.jsonl"))
     rets = _read_jsonl(os.path.join(cdir, "returns.jsonl"))
@@ -380,7 +440,8 @@ def _process_candidate(base, cand, sha, decision_date, a_plan, cdir, now_iso):
             raise ValueError(f"批次 {d} 不在加载窗口（{dates[0]}..{dates[-1]}）")
         t = di[d]
         codes = [x["code"] for x in p["picks"]]
-        cp = cohort_path(base, t, H, codes, K, t_now)
+        k_row = int(p.get("K") or len(codes) or 1)
+        cp = cohort_path(base, t, H, codes, k_row, t_now)
         bp = bench_path(base, t, H, t_now)
         bd = dict(bp["daily"]) if bp else {}
         b_after = 0.0 if bp and bp["done"] else None      # 对照已全部卖出 → 现金
@@ -394,7 +455,7 @@ def _process_candidate(base, cand, sha, decision_date, a_plan, cdir, now_iso):
         bench_ret = bp["value"] - 1.0 if bp else None
         new_rets.append({
             "decision_date": d, "entry_date": dates[t + 1],
-            "exit_date": dates[cp["exit_t"]], "candidate": cid, "K": K, "H": H,
+            "exit_date": dates[cp["exit_t"]], "candidate": cid, "K": k_row, "H": H,
             "phase": p.get("phase"), "per_stock": cp["per_stock"],
             "n_picks": cp["n_picks"], "n_filled": cp["n_filled"],
             "fill_rate": _r(cp["fill_rate"]), "ret": _r(cp["ret"]),
@@ -446,7 +507,7 @@ def _process_candidate(base, cand, sha, decision_date, a_plan, cdir, now_iso):
         if last["decision_date"] not in di:
             raise ValueError(f"上一批 {last['decision_date']} 不在窗口，无法定相位")
         phase = (int(last.get("phase", 0)) + t_now - di[last["decision_date"]]) % H
-    row = {"decision_date": decision_date, "candidate": cid, "K": K, "H": H,
+    row = {"decision_date": decision_date, "candidate": cid, "K": K or len(plist), "H": H,
            "phase": phase, "picks": plist, "n_eligible": n_elig, "config_sha256": sha,
            "candidate_sha256": cand_sha, "a1016_plan_hash": a_plan.get("hash"),
            "ts": now_iso}
