@@ -604,6 +604,92 @@ def test_existing_different_picks_not_overwritten(feats, env):
     assert _sha(p) == before
 
 
+# ---------- 守卫改动（红线第 4 条）：PITGrids 生产通道例外 ----------
+
+def _log_lines():
+    from vinf.research import protocol as P
+    if not os.path.isfile(P.UNSEAL_LOG_P):
+        return []
+    with open(P.UNSEAL_LOG_P, encoding="utf-8") as f:
+        return [json.loads(x) for x in f if x.strip()]
+
+
+@pytest.fixture
+def fake_pit(monkeypatch):
+    """替身 PITGrids：构造时调用真实的 s10_guard（调用栈从 jobs._shadow_add_grids 进来），
+    网格方法返回合成值。"""
+    from vinf.data import pit_grids as PG
+    guard = PG.s10_guard
+
+    class FakePG:
+        def __init__(self, con, dates, codes, *, family):
+            guard(family, dates[0], dates[-1])
+            self.shape = (len(dates), len(codes))
+
+        def _g(self, *names):
+            return {n: np.ones(self.shape) for n in names}
+
+        def daily_hl(self):
+            return self._g("raw_high", "raw_low")
+
+        def daily_vol(self):
+            return self._g("raw_vol")
+
+        def daily_basic(self, cols):
+            return self._g(*cols)
+
+        def limit_touch(self):
+            return self._g("touch_lu")
+
+        def holder_number(self):
+            return self._g("holder_num_chg")
+    monkeypatch.setattr(PG, "PITGrids", FakePG)
+
+
+def test_guard_production_call_allowed_and_logged(fake_pit):
+    from vinf.ops import jobs
+    b = _hand_base()                                    # 2026-01-05..2026-01-16，早于当天
+    before = len(_log_lines())
+    out = jobs._shadow_add_grids(b, con=None)
+    assert {"raw_high", "raw_low", "raw_vol", "turnover_rate", "touch_lu",
+            "holder_num_chg"} <= set(out)
+    new = _log_lines()[before:]
+    assert len(new) == 1
+    assert (new[0]["study"], new[0]["purpose"], new[0]["range"], new[0]["segments"]) == \
+        ("production_planfill", "production_pit_grids", [b["dates"][0], b["dates"][-1]], ["2026+"])
+
+
+def test_guard_research_call_refused(fake_pit):
+    from vinf.data import pit_grids as PG
+    from vinf.research.protocol import ResearchSealedError
+    before = len(_log_lines())
+    with pytest.raises(ResearchSealedError):
+        PG.s10_guard("production_planfill", "20260105", "20260116")   # 调用栈里没有生产文件
+    with pytest.raises(ResearchSealedError):
+        PG.PITGrids(None, ["20260105", "20260106"], ["600001"], family="production_planfill")
+    assert len(_log_lines()) == before
+
+
+def test_guard_production_end_after_today_refused(fake_pit):
+    from vinf.ops import jobs
+    from vinf.research.protocol import ResearchSealedError
+    b = _hand_base()
+    b["dates"] = b["dates"][:-1] + ["20991231"]
+    before = len(_log_lines())
+    with pytest.raises(ResearchSealedError, match="晚于当天"):
+        jobs._shadow_add_grids(b, con=None)
+    assert len(_log_lines()) == before
+
+
+def test_guard_production_still_guards_2016_2019(fake_pit):
+    from vinf.ops import jobs
+    from vinf.research.protocol import ResearchSealedError
+    b = _hand_base()
+    b["dates"] = ["20190102"] + b["dates"][1:]
+    with pytest.raises(ResearchSealedError):
+        jobs._shadow_add_grids(b, con=None)
+
+
 def test_job_registered_without_schedule(monkeypatch):
     from vinf.ops import jobs
     assert jobs.JOBS["shadow"].schedule == {}

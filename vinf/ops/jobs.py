@@ -1415,8 +1415,8 @@ def job_fill_pm(rec):
 
 def _shadow_load_base(decision_date, n_days):
     """影子前推的数据读取：与 plan_next_day 相同的 production_planfill 通道。
-    放在本文件里是因为 load_base 按调用栈路径判定生产调用（protocol._PROD_PATHS
-    含 jobs.py），守卫逻辑不动。"""
+    放在本文件里是因为 load_base 与 PITGrids 都按调用栈路径判定生产调用
+    （protocol._PROD_PATHS 含 jobs.py）。"""
     from vinf.bt import planfill as PF
     from vinf.bt.engine2 import augment_base
     from vinf.data.core import connect_ro
@@ -1431,9 +1431,23 @@ def _shadow_load_base(decision_date, n_days):
         base = load_base(con, start=start, end=decision_date,
                          seal_study="production_planfill",
                          seal_purpose="forward_execution")
-        return augment_base(base, con)
+        return _shadow_add_grids(augment_base(base, con), con)
     finally:
         con.close()
+
+
+def _shadow_add_grids(base, con):
+    """影子候选（C2a、F3 的 L1）需要的 PIT 网格：raw_high/raw_low、raw_vol、turnover_rate、
+    touch_lu、holder_num_chg。PITGrids 必须在本文件里构造——它的 S10 守卫按调用栈判定生产
+    通道（protocol.is_production_caller，名单含 jobs.py），放行时追加 unseal_log。"""
+    import numpy as np
+    from vinf.data.pit_grids import PITGrids
+    g = PITGrids(con, [str(d) for d in base["dates"]], base["codes"],
+                 family="production_planfill")
+    for part in (g.daily_hl(), g.daily_vol(), g.daily_basic(cols=("turnover_rate",)),
+                 g.limit_touch(), g.holder_number()):
+        base.update({k: np.asarray(v, float) for k, v in part.items()})
+    return base
 
 
 def job_shadow(rec):
