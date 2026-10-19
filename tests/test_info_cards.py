@@ -214,12 +214,18 @@ def test_holdertrade_events_merge_and_pledge_attribute():
     assert withp["pledge_ratio"].tolist() == [pledge[3, 0], pledge[4, 1]]
 
 
+def _sf_wan(rows):
+    """share_float 测试行：(代码, 公告日, 解禁日, 解禁万股)。表里的 float_share 是“股”（补充二十一），这里 × 1e4 写进表；
+    每行一个不同的 holder_name，share_type 相同（去重键的 6 列不完全相同，不会被去重）。"""
+    return pd.DataFrame([(c, a, f, w * 1e4, f"holder{i}", "首发原股东限售股份") for i, (c, a, f, w) in enumerate(rows)],
+                        columns=list(PG.FLOAT_COLS))
+
+
 def test_unlock_event_fires_when_cumulative_known_ratio_reaches_threshold():
     """D-R1b-3：比例 = 解禁股数 ÷ 公告前一交易日的流通股本（daily_basic.float_share，万股）。"""
-    sf = pd.DataFrame([("000001.SZ", "20191001", "20200301", 3.0),        # 公告早于窗口 → 用窗口第一天 100 → 3%
+    sf = _sf_wan([("000001.SZ", "20191001", "20200301", 3.0),        # 公告早于窗口 → 用窗口第一天 100 → 3%
                        ("000001.SZ", "20200201", "20200301", 4.0),        # 前一交易日 0102 → 100 → 4%，累计 7%
-                       ("000002.SZ", "20190101", "20200301", 6.0)],       # 早就公告 → 6% → 解禁前 31 天
-                      columns=PG.FLOAT_COLS)
+                       ("000002.SZ", "20190101", "20200301", 6.0)])       # 早就公告 → 6% → 解禁前 31 天
     db = pd.DataFrame([("000001.SZ", "20200102", 100.0), ("000001.SZ", "20200203", 200.0),   # 公告后才变
                        ("000002.SZ", "20200102", 100.0), ("000002.SZ", "20200203", 100.0)],
                       columns=["ts_code", "trade_date", "float_share"])
@@ -240,11 +246,10 @@ def test_unlock_ratio_uses_pre_window_float_share_from_2017(monkeypatch):
     """D-R1b-8（用户 2026-10-12 裁定，与财报预热同一口径）：公告早于窗口时，给了 fin_history_start 就读窗口前
     daily_basic 的 float_share（只读 ts_code、trade_date、float_share 三列，trade_date ∈ [fin_start, 窗口第一天)），
     取公告日之前最近的值；公告日不晚于 fin_start 的仍退回窗口第一天的流通股本。"""
-    sf = pd.DataFrame([("000001.SZ", "20191001", "20200301", 3.0),        # 公告前最近 20190930 → 50 → 6%
+    sf = _sf_wan([("000001.SZ", "20191001", "20200301", 3.0),        # 公告前最近 20190930 → 50 → 6%
                        ("000001.SZ", "20200201", "20200301", 4.0),        # 窗口内：前一交易日 0102 → 100 → 4%
                        ("000002.SZ", "20190104", "20200301", 6.0),        # 公告前最近 20181228 → 200 → 3%
-                       ("000002.SZ", "20161201", "20200310", 5.0)],       # 早于 fin_start → 窗口第一天 100 → 5%
-                      columns=PG.FLOAT_COLS)
+                       ("000002.SZ", "20161201", "20200310", 5.0)])       # 早于 fin_start → 窗口第一天 100 → 5%
     db = pd.DataFrame([("000001.SZ", "20170103", 10.0), ("000001.SZ", "20190930", 50.0),
                        ("000001.SZ", "20191008", 70.0),                   # 公告之后 → 不能用
                        ("000002.SZ", "20181228", 200.0), ("000002.SZ", "20190104", 999.0),   # 公告当天 → 不能用

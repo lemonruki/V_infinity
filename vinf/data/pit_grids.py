@@ -11,7 +11,7 @@
 | top10_holders | 按 ann_date 对齐，公告日的**下一个交易日**起可用（盘后公告当天用不上） | ann_date < t |
 | index_member_all（申万行业成分） | 进出都滞后一个交易日：in_date 的下一个交易日起生效；out_date 之后的第一个交易日仍沿用，再往后失效；同时有效取 in_date 最晚的 | in_date < t，且 out_date ≥ t 的前一个交易日 |
 | forecast / express / stk_holdertrade（R1b：业绩预告、快报、股东增减持） | 按 ann_date 的下一个交易日落在事件行上（不向后延续） | ann_date < t |
-| share_float（R1b：限售解禁） | 解禁安排在公告日的下一个交易日起可知；第 t 行汇总 float_date 落在 [dates[t] − 7 天, dates[t] + 30 天]（自然日）且已公告的解禁；比例 = 解禁股数 ÷ 公告前一交易日的 daily_basic.float_share（D-R1b-3） | ann_date < t |
+| share_float（R1b：限售解禁） | 解禁安排在公告日的下一个交易日起可知；第 t 行汇总 float_date 落在 [dates[t] − 7 天, dates[t] + 30 天]（自然日）且已公告的解禁；比例 = 解禁股数（股 → 万股）÷ 公告前一交易日的 daily_basic.float_share（D-R1b-3）；汇总前按 6 列完全相同去重（补充二十一） | ann_date < t |
 | pledge_stat（R1b：股权质押，周度） | 没有发布日期列：截止日 end_date 的下一个交易日再往后 PLEDGE_LAG（5）个交易日起可用，向后延续 | end_date 的下一交易日 + 5 ≤ t |
 | daily 的 high / low（R1c：E1） | close_t，与 limit_touch 同源 | trade_date = t |
 | stk_holdernumber（R1c：E2 股东户数） | 按 ann_date 的下一个交易日起可用，向后延续；变化只和公告时已公告的上一期比 | ann_date < t |
@@ -69,10 +69,21 @@ FIN_TABLES = ("income", "balancesheet", "cashflow")
 FORECAST_COLS = ("ts_code", "ann_date", "end_date", "type", "p_change_min", "p_change_max")
 EXPRESS_COLS = ("ts_code", "ann_date", "end_date", "yoy_net_profit")
 HOLDERTRADE_COLS = ("ts_code", "ann_date", "holder_type", "in_de", "change_ratio")
-FLOAT_COLS = ("ts_code", "ann_date", "float_date", "float_share")   # float_share：万股（与 daily_basic 同单位，待核对）
+FLOAT_COLS = ("ts_code", "ann_date", "float_date", "float_share", "holder_name", "share_type")   # float_share：股（补充二十一）
+# 补充二十一：汇总前去重——这 6 列完全相同的行只保留一条（本机诊断：同一键重复 3,096,510 行）。
+FLOAT_DEDUP_KEY = ("ts_code", "ann_date", "float_date", "float_share", "holder_name", "share_type")
 FLOAT_BASE_COLS = ("ts_code", "trade_date", "float_share")   # D-R1b-8：窗口前的 daily_basic 只读这三列
 PLEDGE_COLS = ("ts_code", "end_date", "pledge_ratio")
 PLEDGE_LAG = 5                                  # 交易日：周度质押统计没有发布日期，按截止日后 5 个交易日才可用
+# 带报告期、且“公告日早于报告期末”不可能成立的表（审查方 10-18 15:50，补充七第 3 条）：源数据里这样的行是日期错误，
+# 读取时剔除并计数（period_drops）。forecast（业绩预告）不在内：预告可以早于报告期末公告。
+PERIOD_TABLES = ("top10_holders", "stk_holdernumber", "express", "income", "balancesheet", "cashflow")
+# 解禁比例（补充七第 3 条）：share_float.float_share 换算成万股的系数。Zcode 10-19 用 scripts/diag_unlock_ratio.py 在本机
+# 确认（设计期 20200102..20231229，implied ÷ 表内 float_ratio 的中位数 9905 ≈ 1e4）：float_share 的单位是“股”，
+# daily_basic.float_share 是万股，所以系数是 1e-4（补充二十一；以前的 1.0 把比例放大了 1 万倍）。
+# UNLOCK_RATIO_CAP：单格解禁比例之和的上限（占流通盘 %），超过的截到上限并计数。
+FLOAT_SHARE_TO_WAN = 1e-4
+UNLOCK_RATIO_CAP = 300.0
 UNLOCK_BEFORE_DAYS, UNLOCK_AFTER_DAYS = 30, 7   # 自然日：解禁前约 20 个交易日到解禁后约 5 个交易日
 # R1c（E1–E3）
 HOLDERNUM_COLS = ("ts_code", "ann_date", "end_date", "holder_num")
@@ -147,6 +158,8 @@ class PITGrids:
         self.history_start = str(history_start) if history_start else self.dates[0]
         s10_guard(family, self.dates[0], self.dates[-1], self.history_start)
         self.pre_window_reads = []                       # (表, 起点)：窗口前读取的审计记录
+        self.period_drops = {}                           # 表 → 剔除的“公告日早于报告期末”的行数
+        self.unlock_stats = {}                           # 解禁比例的分布与截断计数
         self.fin_start = self.history_start
         if fin_history_start is not None:
             fs = str(fin_history_start)
@@ -161,6 +174,17 @@ class PITGrids:
         self._suf = [to_suffix(c) for c in self.codes]
 
     # ---------- 通用 ----------
+    def _drop_ann_before_period(self, table, df, ann_col="ann"):
+        """剔除公告日早于报告期末的行（源数据日期错误；补充七第 3 条），并记下行数。只对 PERIOD_TABLES。"""
+        if table not in PERIOD_TABLES or not len(df):
+            self.period_drops.setdefault(table, 0)
+            return df
+        end = df["end_date"].astype("string").fillna("").str.strip()
+        ann = df[ann_col].astype("string").fillna("").str.strip()
+        bad = ((ann != "") & (end != "") & (ann < end)).to_numpy(bool)
+        self.period_drops[table] = self.period_drops.get(table, 0) + int(bad.sum())
+        return df[~bad]
+
     def _columns(self, table):
         return {r[1] for r in self.con.execute(f"PRAGMA table_info([{table}])")}
 
@@ -316,6 +340,7 @@ class PITGrids:
         self._need("top10_holders", ("ts_code", "ann_date", "end_date", "hold_ratio"))
         df = self._read("top10_holders", ("ts_code", "ann_date", "end_date", "hold_ratio"),
                         "ann_date>=? AND ann_date<=?", (self.history_start, self.dates[-1]))
+        df = self._drop_ann_before_period("top10_holders", df, "ann_date")
         prior = self._prior_keys("top10_holders", False, ("end_date",))
         if prior:                                  # 窗口前已公告过的报告期：不是首次公告，整期不用
             key = zip(df["ts_code"].astype(str), df["end_date"].astype(str))
@@ -369,6 +394,7 @@ class PITGrids:
                                 dtype=bool)                  # 空表时也是布尔列（否则 df[~...] 变成选列）
         df["ann"] = _ann_col(df)
         df = df[df["ann"] != ""].copy()
+        df = self._drop_ann_before_period(table, df).copy()      # 实际公告日（f_ann_date 优先）早于报告期末
         df["is_first"] = False
         first = first_announcements(df[~df["_prior"]])
         df.loc[first.index, "is_first"] = True
@@ -577,6 +603,7 @@ class PITGrids:
         df = self._read("stk_holdernumber", HOLDERNUM_COLS, "ann_date>=? AND ann_date<=?",
                         (self.history_start, self.dates[-1]))
         df["ann"] = df["ann_date"].astype(str).str.strip()
+        df = self._drop_ann_before_period("stk_holdernumber", df)
         df["n"] = _num(df["holder_num"])
         df = df[np.isfinite(df["n"].to_numpy(float)) & (df["n"] > 0)]
         first = df.groupby(["j", "end_date"])["ann"].transform("min")
@@ -640,6 +667,7 @@ class PITGrids:
     def express_events(self):
         """业绩快报（express）：yoy_net_profit = 归母净利润同比（%）。"""
         df = self._ann_events("express", EXPRESS_COLS)
+        df = self._drop_ann_before_period("express", df)
         df["yoy_net_profit"] = _num(df["yoy_net_profit"])
         return df.reset_index(drop=True)
 
@@ -656,8 +684,9 @@ class PITGrids:
         """限售解禁（share_float）：解禁安排通常很早就公告（可以早于窗口，读的是安排、不是行情），
         所以按 float_date 选行：float_date 落在窗口前 UNLOCK_AFTER_DAYS 天到窗口后 UNLOCK_BEFORE_DAYS 天、
         且 ann_date 不晚于窗口末日。
-        float_ratio（审查方裁定 D-R1b-3）= 解禁股数 float_share ÷ **公告前一交易日**的 daily_basic.float_share
-        （流通股本，两者都是万股）× 100，即占流通盘的 %；前一交易日停牌时用此前最近一个有值的交易日。
+        float_ratio（审查方裁定 D-R1b-3）= 解禁股数 float_share（股，× FLOAT_SHARE_TO_WAN 换算成万股）÷ **公告前一交易日**的
+        daily_basic.float_share（流通股本，万股）× 100，即占流通盘的 %；前一交易日停牌时用此前最近一个有值的交易日。
+        汇总前先去重：FLOAT_DEDUP_KEY 的 6 列完全相同的行只保留一条（补充二十一），去重前后的行数记在 unlock_stats。
         公告早于窗口时（用户裁定 D-R1b-8，与财报预热同一口径）：构造时给了 fin_history_start，就从窗口前
         [fin_start, 窗口第一天) 的 daily_basic 里**只读 ts_code、trade_date、float_share 三列**，取公告日之前最近
         的流通股本（base_src = "pre_window"），这次读取记在 pre_window_reads。公告日不晚于 fin_start
@@ -669,6 +698,10 @@ class PITGrids:
         hi = (pd.Timestamp(self.dates[-1]) + pd.Timedelta(days=UNLOCK_BEFORE_DAYS)).strftime("%Y%m%d")
         df = self._read("share_float", FLOAT_COLS, "float_date>=? AND float_date<=? AND ann_date<=?",
                         (lo, hi, self.dates[-1]))
+        n_raw = int(len(df))
+        df = df.drop_duplicates(list(FLOAT_DEDUP_KEY), keep="first").reset_index(drop=True)   # 补充二十一：汇总前去重
+        self.unlock_stats.update({"rows_before_dedup": n_raw, "rows_after_dedup": int(len(df)),
+                                  "dedup_dropped": n_raw - int(len(df)), "dedup_key": list(FLOAT_DEDUP_KEY)})
         df["ann"] = df["ann_date"].astype(str).str.strip()
         df["eff"] = next_trade_idx(self.dates, df["ann"].to_numpy(object))
         fs = self._daily_grids("daily_basic", ("float_share",), {"SH": 0, "SZ": 0}, False)["float_share"]
@@ -692,9 +725,18 @@ class PITGrids:
         src[fb] = "window_first"
         df["base_src"] = src
         df["base_fallback"] = fb
-        sh = _num(df["float_share"]).to_numpy(float)
+        sh = _num(df["float_share"]).to_numpy(float) * FLOAT_SHARE_TO_WAN      # 股 → 万股（补充二十一）
         with np.errstate(invalid="ignore", divide="ignore"):
             df["float_ratio"] = np.where(base > 0, sh / base * 100, np.nan)
+        r = df["float_ratio"].to_numpy(float)
+        r = r[np.isfinite(r)]
+        self.unlock_stats.update({
+            "rows": int(len(df)), "rows_ratio": int(len(r)),
+            "median": float(np.median(r)) if len(r) else np.nan,
+            "p99": float(np.quantile(r, 0.99)) if len(r) else np.nan,
+            "max": float(r.max()) if len(r) else np.nan,
+            "rows_over_100": int((r > 100).sum()), "rows_over_cap": int((r > UNLOCK_RATIO_CAP).sum()),
+            "fallback_rows": int(np.asarray(fb).sum())})
         return df.reset_index(drop=True)
 
     def _pre_window_float_share(self, anns, js):
@@ -752,7 +794,8 @@ class PITGrids:
     def unlock_ahead(self):
         """E8：unlock_ahead_ratio[t, j] = 已公告（ann_date < dates[t]）、且 float_date 落在
         [dates[t] − UNLOCK_AFTER_DAYS, dates[t] + UNLOCK_BEFORE_DAYS]（自然日）的解禁比例之和（占流通盘 %）；
-        没有为 0。只用 dates[t] 本身定窗口，不用未来的交易日历（截断一致）。"""
+        没有为 0；单格超过 UNLOCK_RATIO_CAP 的截到上限（个数记在 unlock_stats）。
+        只用 dates[t] 本身定窗口，不用未来的交易日历（截断一致）。"""
         ev = self.float_events()
         g = np.zeros((self.T, self.N))
         d = np.asarray(self.dates)
@@ -765,6 +808,10 @@ class PITGrids:
             t1 = int(np.searchsorted(d, b, side="right"))
             if t0 < t1:
                 g[t0:t1, int(j)] += float(r)
+        over = g > UNLOCK_RATIO_CAP                                     # 补充七第 3 条：上限，截断并计数
+        self.unlock_stats["cells_capped"] = int(over.sum())
+        self.unlock_stats["cap"] = UNLOCK_RATIO_CAP
+        g[over] = UNLOCK_RATIO_CAP
         return {"unlock_ahead_ratio": g}
 
     def pledge(self):
