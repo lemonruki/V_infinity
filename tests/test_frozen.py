@@ -11,6 +11,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from vinf.bt.frozen import FrozenLedger
 
+# C0：本模块写死读 D:/stockdb/tushare_relay.db 的路径一律走合成临时库（tests/fake_relay.py）
+pytestmark = pytest.mark.usefixtures("fake_relay")
+
 
 @pytest.fixture
 def ledger(tmp_path, monkeypatch):
@@ -51,11 +54,13 @@ class TestTamper:
         ledger.append_plan("20260108", ["600001"], {})
         ledger.append_plan("20260109", ["600002"], {})
         path = ledger.plan_file
-        lines = open(path, encoding="utf-8").readlines()
+        with open(path, encoding="utf-8") as _fh:
+            lines = _fh.readlines()
         entry = json.loads(lines[0])
         entry["targets"] = ["HACKED"]
         lines[0] = json.dumps(entry, ensure_ascii=False) + "\n"
-        open(path, "w", encoding="utf-8").writelines(lines)
+        with open(path, "w", encoding="utf-8") as _fh:
+            _fh.writelines(lines)
         ok, brk = ledger.verify_chain("plans")
         assert not ok and brk == 1
 
@@ -144,11 +149,13 @@ class TestR5Timestamp:
         h = self._mk_plan(ledger, monkeypatch, "20260108",
                           datetime(2026, 1, 8, 21, 35, tzinfo=tz))
         # 篡改 plan 去掉 ts
-        lines = open(ledger.plan_file, encoding="utf-8").readlines()
+        with open(ledger.plan_file, encoding="utf-8") as _fh:
+            lines = _fh.readlines()
         entry = json.loads(lines[0])
         del entry["ts"]
         lines[0] = json.dumps(entry, ensure_ascii=False) + "\n"
-        open(ledger.plan_file, "w", encoding="utf-8").writelines(lines)
+        with open(ledger.plan_file, "w", encoding="utf-8") as _fh:
+            _fh.writelines(lines)
         fill_now = datetime(2026, 1, 9, 9, 27, tzinfo=tz)
         with pytest.raises(ValueError, match="无时间戳"):
             ledger.append_fill("20260109", [], 300000, [], plan_hash=h, now=fill_now)

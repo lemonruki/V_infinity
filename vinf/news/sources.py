@@ -51,25 +51,26 @@ class SampleFileSource(BaseSource):
         out = []
         if not os.path.exists(self.path):
             return out
-        for ln in open(self.path, encoding="utf-8"):
-            ln = ln.strip()
-            if not ln:
-                continue
-            d = json.loads(ln)
-            pt = d.get("publish_time") or d.get("publish_dt") or ""
-            try:
-                dt = datetime.fromisoformat(str(pt).replace("T", " ").replace("Z", ""))
-            except ValueError:
-                dt = None
-            if dt is not None and not (window_from - timedelta(minutes=30) <= dt <= window_to + timedelta(minutes=30)):
-                continue
-            out.append(RawItem(
-                source=d.get("source") or self.name, title=d.get("title") or "",
-                url=d.get("url") or "", channel=d.get("channel") or "",
-                summary=d.get("summary") or "", content=d.get("content") or "",
-                publish_time=str(pt), publish_tz=d.get("publish_tz") or "",
-                lang=d.get("lang") or "zh", orig_id=str(d.get("orig_id") or ""),
-                raw=d))
+        with open(self.path, encoding="utf-8") as _fh:
+            for ln in _fh:
+                ln = ln.strip()
+                if not ln:
+                    continue
+                d = json.loads(ln)
+                pt = d.get("publish_time") or d.get("publish_dt") or ""
+                try:
+                    dt = datetime.fromisoformat(str(pt).replace("T", " ").replace("Z", ""))
+                except ValueError:
+                    dt = None
+                if dt is not None and not (window_from - timedelta(minutes=30) <= dt <= window_to + timedelta(minutes=30)):
+                    continue
+                out.append(RawItem(
+                    source=d.get("source") or self.name, title=d.get("title") or "",
+                    url=d.get("url") or "", channel=d.get("channel") or "",
+                    summary=d.get("summary") or "", content=d.get("content") or "",
+                    publish_time=str(pt), publish_tz=d.get("publish_tz") or "",
+                    lang=d.get("lang") or "zh", orig_id=str(d.get("orig_id") or ""),
+                    raw=d))
         return out
 
 

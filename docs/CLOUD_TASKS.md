@@ -2,7 +2,7 @@
 
 规则：一个任务一个 PR；只用合成数据；PR 合并以前由 Zcode 拉到本机，用真实数据验收，再由审查方核对。
 
-- [ ] **C0 让测试在云端（Linux、无本机数据库）全绿**（审查方 2026-10-11 23:40 在干净的 Python 3.13 环境实测）：
+- [x] **C0 让测试在云端（Linux、无本机数据库）全绿**（审查方 2026-10-11 23:40 在干净的 Python 3.13 环境实测）：
   - `pytest -q` 结果是 24 failed / 350 passed / 156 skipped。失败的测试来自 test_dryrun_routing、test_frozen、test_lastpull、test_news、test_news_hang、test_pipeline_jobs、test_planfill、test_vinf_ops，原因都是运行时连接了写死的 `D:/stockdb/tushare_relay.db`，或者依赖 Windows 路径。
   - `pytest -q -W error` 在收集阶段就报错：`pytest.mark.slow` 没有注册。
   - 修法：

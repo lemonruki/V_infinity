@@ -27,7 +27,9 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPORT_ROOT = os.path.join(ROOT, "reports", "security")
+# 报告根目录：默认 ROOT/reports/security；VINF_SECURITY_REPORT_ROOT 可改写（测试写 tmp_path，不留工作区产物）
+REPORT_ROOT = (os.environ.get("VINF_SECURITY_REPORT_ROOT")
+               or os.path.join(ROOT, "reports", "security"))
 BASELINE_P = os.path.join(ROOT, "security_baseline.json")
 # 扫描器自身的测试装置文件（里面故意放了违规样本）
 SKIP_FILES = {"tests/test_security_scan.py"}

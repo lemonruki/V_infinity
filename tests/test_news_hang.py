@@ -12,6 +12,9 @@ from vinf.news.collector import Collector
 from vinf.news.channels import CninfoSource, SecEdgarSource
 from vinf.news.sources import BaseSource, RawItem
 
+# C0：本模块写死读 D:/stockdb/tushare_relay.db 的路径一律走合成临时库（tests/fake_relay.py）
+pytestmark = pytest.mark.usefixtures("fake_relay")
+
 
 class _NeverReturnSource(BaseSource):
     """fetch 永不返回（模拟网络/DNS/解析挂起）。"""
@@ -34,9 +37,20 @@ class _GoodSource(BaseSource):
                         publish_time=now, publish_tz="+08:00", orig_id="g1")]
 
 
+_OPEN_CONS = []   # _run 返回给测试继续用的连接，每个测试结束统一关闭
+
+
+@pytest.fixture(autouse=True)
+def _close_collector_cons():
+    yield
+    while _OPEN_CONS:
+        _OPEN_CONS.pop().close()
+
+
 def _run(tmp_path, sources, **kw):
     db = str(tmp_path / "news_test.db")
     c = Collector(db_path=db)
+    _OPEN_CONS.append(c.con)
     rid = c.run(sources, slot="manual", now=kw.pop("now", datetime.now()), **kw)
     row = c.con.execute("SELECT * FROM runs WHERE run_id=?", (rid,)).fetchone()
     return rid, row, c.con
@@ -93,6 +107,7 @@ def test_watchdog_marks_timeout_and_exits_nonzero(tmp_path):
         c.run([_StuckTitleSource()], slot="manual", now=datetime.now(),
               ch_timeout_s=5.0, watchdog_s=2.0,
               _exit_hook=lambda: fired.append("exit"))
+        c.con.close()
 
     t = threading.Thread(target=_target)
     t.start()

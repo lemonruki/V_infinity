@@ -70,7 +70,8 @@ class FrozenLedger:
         if not os.path.isfile(path):
             return "genesis"
         try:
-            last = open(path, encoding="utf-8").readlines()[-1].strip()
+            with open(path, encoding="utf-8") as _fh:
+                last = _fh.readlines()[-1].strip()
             return json.loads(last).get("hash", "genesis")
         except (IndexError, json.JSONDecodeError):
             return "genesis"
@@ -86,15 +87,16 @@ class FrozenLedger:
         now 可注入时钟（历史回放用，如 2025H2 等价测试）。"""
         # R5：防重复——同一天不允许写两条计划
         if os.path.isfile(self.plan_file):
-            for ln in open(self.plan_file, encoding="utf-8"):
-                try:
-                    entry = json.loads(ln.strip())
-                    if entry.get("date") == date:
-                        raise ValueError(
-                            f"计划 {date} 已存在（hash={entry.get('hash', '?')[:8]}…），"
-                            f"拒绝重复写入（R5）")
-                except json.JSONDecodeError:
-                    continue
+            with open(self.plan_file, encoding="utf-8") as _fh:
+                for ln in _fh:
+                    try:
+                        entry = json.loads(ln.strip())
+                        if entry.get("date") == date:
+                            raise ValueError(
+                                f"计划 {date} 已存在（hash={entry.get('hash', '?')[:8]}…），"
+                                f"拒绝重复写入（R5）")
+                    except json.JSONDecodeError:
+                        continue
         prev = self._last_hash(self.plan_file)
         payload = {
             "ts": (now or now_cn()).isoformat(),   # R5：生成时刻（哈希内）
@@ -114,13 +116,14 @@ class FrozenLedger:
         if not os.path.isfile(path):
             return None
         latest = None
-        for ln in open(path, encoding='utf-8'):
-            try:
-                rec = json.loads(ln)
-                if rec.get('date') == date and 'targets' in rec:
-                    latest = rec
-            except Exception:
-                continue
+        with open(path, encoding='utf-8') as _fh:
+            for ln in _fh:
+                try:
+                    rec = json.loads(ln)
+                    if rec.get('date') == date and 'targets' in rec:
+                        latest = rec
+                except Exception:
+                    continue
         return latest
 
     def append_fill(self, date, trades, nav, positions, plan_hash=None, now=None,
@@ -138,41 +141,42 @@ class FrozenLedger:
         if plan_hash:
             plan_found = False
             if os.path.isfile(self.plan_file):
-                for ln in open(self.plan_file, encoding="utf-8"):
-                    try:
-                        entry = json.loads(ln.strip())
-                        if entry.get("hash") == plan_hash:
-                            plan_found = True
-                            plan_ts = entry.get("ts", "")
-                            plan_date = entry.get("date", "")
-                            # 校验 1：计划日期 = 成交日前一交易日
-                            prev_trade = _prev_trade_date(date)
-                            if plan_date != prev_trade:
-                                raise ValueError(
-                                    f"计划 {plan_hash[:8]} 的日期 {plan_date} ≠ "
-                                    f"前一交易日 {prev_trade}（R5）")
-                            # 校验 2：ts 必须存在且可解析，且 < 成交日 09:15
-                            if not plan_ts:
-                                raise ValueError(
-                                    f"计划 {plan_hash[:8]} 无时间戳（R5）")
-                            from datetime import datetime as _dt
-                            try:
-                                from vinf.timeutil import to_cn
-                                pt = to_cn(_dt.fromisoformat(plan_ts))
-                            except (ValueError, TypeError):
-                                raise ValueError(
-                                    f"计划 {plan_hash[:8]} 的时间戳 {plan_ts!r} "
-                                    f"无法解析（R5）")
-                            # 截止按 date（成交日）算，不按 _now
-                            cutoff = _dt(int(date[:4]), int(date[4:6]), int(date[6:8]),
-                                         9, 15, 0, tzinfo=_now.tzinfo)
-                            if pt >= cutoff:
-                                raise ValueError(
-                                    f"计划 {plan_hash[:8]} 生成于 {pt:%m-%d %H:%M}，"
-                                    f"晚于成交日 {date} 09:15（R5）")
-                            break
-                    except json.JSONDecodeError:
-                        continue
+                with open(self.plan_file, encoding="utf-8") as _fh:
+                    for ln in _fh:
+                        try:
+                            entry = json.loads(ln.strip())
+                            if entry.get("hash") == plan_hash:
+                                plan_found = True
+                                plan_ts = entry.get("ts", "")
+                                plan_date = entry.get("date", "")
+                                # 校验 1：计划日期 = 成交日前一交易日
+                                prev_trade = _prev_trade_date(date)
+                                if plan_date != prev_trade:
+                                    raise ValueError(
+                                        f"计划 {plan_hash[:8]} 的日期 {plan_date} ≠ "
+                                        f"前一交易日 {prev_trade}（R5）")
+                                # 校验 2：ts 必须存在且可解析，且 < 成交日 09:15
+                                if not plan_ts:
+                                    raise ValueError(
+                                        f"计划 {plan_hash[:8]} 无时间戳（R5）")
+                                from datetime import datetime as _dt
+                                try:
+                                    from vinf.timeutil import to_cn
+                                    pt = to_cn(_dt.fromisoformat(plan_ts))
+                                except (ValueError, TypeError):
+                                    raise ValueError(
+                                        f"计划 {plan_hash[:8]} 的时间戳 {plan_ts!r} "
+                                        f"无法解析（R5）")
+                                # 截止按 date（成交日）算，不按 _now
+                                cutoff = _dt(int(date[:4]), int(date[4:6]), int(date[6:8]),
+                                             9, 15, 0, tzinfo=_now.tzinfo)
+                                if pt >= cutoff:
+                                    raise ValueError(
+                                        f"计划 {plan_hash[:8]} 生成于 {pt:%m-%d %H:%M}，"
+                                        f"晚于成交日 {date} 09:15（R5）")
+                                break
+                        except json.JSONDecodeError:
+                            continue
             if not plan_found:
                 raise ValueError(f"计划哈希 {plan_hash[:8]} 不存在（R5）")
         prev = self._last_hash(self.fill_file)
@@ -199,19 +203,20 @@ class FrozenLedger:
         if not os.path.isfile(path):
             return True, 0
         prev = "genesis"
-        for i, ln in enumerate(open(path, encoding="utf-8"), 1):
-            try:
-                entry = json.loads(ln.strip())
-            except json.JSONDecodeError:
-                return False, i
-            if entry.get("prev") != prev:
-                return False, i
-            # 重算哈希
-            payload = {k: v for k, v in entry.items() if k not in ("prev", "hash")}
-            expected = self._make_hash(prev, payload)
-            if entry.get("hash") != expected:
-                return False, i
-            prev = entry["hash"]
+        with open(path, encoding="utf-8") as _fh:
+            for i, ln in enumerate(_fh, 1):
+                try:
+                    entry = json.loads(ln.strip())
+                except json.JSONDecodeError:
+                    return False, i
+                if entry.get("prev") != prev:
+                    return False, i
+                # 重算哈希
+                payload = {k: v for k, v in entry.items() if k not in ("prev", "hash")}
+                expected = self._make_hash(prev, payload)
+                if entry.get("hash") != expected:
+                    return False, i
+                prev = entry["hash"]
         return True, 0
 
 

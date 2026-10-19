@@ -246,5 +246,9 @@ def run_slot(slot, sources, db_path=NEWS_DB_DEFAULT, cal_con=None, now=None, win
              ch_timeout_s=120.0, watchdog_s=600.0):
     """便捷入口：slot ∈ 0830/1135/2100/0005/manual。window=(from,to) 可显式覆盖。"""
     c = Collector(db_path=db_path, cal_con=cal_con)
-    return c.run(sources, slot=slot, now=now, window=window,
-                 ch_timeout_s=ch_timeout_s, watchdog_s=watchdog_s)
+    try:
+        return c.run(sources, slot=slot, now=now, window=window,
+                     ch_timeout_s=ch_timeout_s, watchdog_s=watchdog_s)
+    finally:
+        c.con.close()                                   # 一次性入口：用完即关
+

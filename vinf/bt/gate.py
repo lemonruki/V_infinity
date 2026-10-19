@@ -163,13 +163,14 @@ def cumulative_trials(experiments_path=None):
     p = experiments_path or EXPERIMENTS_P
     n = 0
     if os.path.isfile(p):
-        for ln in open(p, encoding="utf-8"):
-            try:
-                rec = json.loads(ln)
-                if rec.get("source", "research") == "research":
-                    n += 1
-            except Exception:
-                continue
+        with open(p, encoding="utf-8") as _fh:
+            for ln in _fh:
+                try:
+                    rec = json.loads(ln)
+                    if rec.get("source", "research") == "research":
+                        n += 1
+                except Exception:
+                    continue
     return n
 
 
@@ -228,7 +229,8 @@ def run_gate(spec, *, board="main", H=(30,), K=(10,), capital=300_000,
         rep["reason"] = str(e)[:200]
         if out:
             p = os.path.join(GATE_DIR, f"{spec.name}_{stamp}_BLOCKED.json")
-            json.dump(rep, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            with open(p, "w", encoding="utf-8") as _fh:
+                json.dump(rep, _fh, ensure_ascii=False, indent=1)
         return rep
     if layer == "L1":
         if factor_panel is None or fwd_ret is None:
@@ -280,6 +282,7 @@ def run_gate(spec, *, board="main", H=(30,), K=(10,), capital=300_000,
         raise ValueError(layer)
     if out:
         p = os.path.join(GATE_DIR, f"{spec.name}_{stamp}.json")
-        json.dump(rep, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        with open(p, "w", encoding="utf-8") as _fh:
+            json.dump(rep, _fh, ensure_ascii=False, indent=1)
         rep["_report"] = p
     return rep

@@ -10,6 +10,8 @@
 未激活上下文时退化为日历口径（仅供不建面板的独立小测试）。
 所有算子只用 ≤t 的数据（严禁未来函数）。
 """
+import warnings
+
 import numpy as np
 import pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
@@ -321,7 +323,10 @@ def indneutralize(x, ind):
     for g in ids:
         cols = (ind == g).any(axis=0)
         sub = x[:, cols]
-        with np.errstate(invalid="ignore"):
+        # 某行整组全 NaN → nanmean 用 warnings.warn 报 "Mean of empty slice"
+        # （不是浮点错误，np.errstate 管不到），结果本就是 NaN，按预期静音
+        with np.errstate(invalid="ignore"), warnings.catch_warnings():
+            warnings.filterwarnings("ignore", "Mean of empty slice", RuntimeWarning)
             m = np.nanmean(sub, axis=1, keepdims=True)
         m = np.where(np.isfinite(m), m, np.nan)
         out[:, cols] = sub - m

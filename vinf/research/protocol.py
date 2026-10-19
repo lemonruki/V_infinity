@@ -140,7 +140,8 @@ UNSEAL_EXEMPT = {"A10_truncation_test", "data_quality_check", "backfill_1619_one
 
 def _load_registry():
     try:
-        return json.load(open(UNSEAL_REGISTRY, encoding="utf-8"))
+        with open(UNSEAL_REGISTRY, encoding="utf-8") as _fh:
+            return json.load(_fh)
     except (FileNotFoundError, json.JSONDecodeError):
         return {"entries": []}
 
@@ -240,8 +241,8 @@ def _save_registry_entry(reg, modified_entry):
                     and e.get("purpose") == modified_entry.get("purpose")):
                 reg["entries"][i] = modified_entry
                 break
-        json.dump(reg, open(UNSEAL_REGISTRY, "w", encoding="utf-8"),
-                  ensure_ascii=False, indent=1)
+        with open(UNSEAL_REGISTRY, "w", encoding="utf-8") as _fh:
+            json.dump(reg, _fh, ensure_ascii=False, indent=1)
     except Exception:
         pass  # 保存失败不阻塞执行
 
@@ -334,13 +335,14 @@ def experiment_count(study=None, source="research"):
     if not os.path.exists(EXPERIMENTS_P):
         return 0
     n = 0
-    for ln in open(EXPERIMENTS_P, encoding="utf-8"):
-        if not ln.strip():
-            continue
-        r = json.loads(ln)
-        if (study is None or r.get("study") == study) and \
-                (source is None or r.get("source", "research") == source):
-            n += 1
+    with open(EXPERIMENTS_P, encoding="utf-8") as _fh:
+        for ln in _fh:
+            if not ln.strip():
+                continue
+            r = json.loads(ln)
+            if (study is None or r.get("study") == study) and \
+                    (source is None or r.get("source", "research") == source):
+                n += 1
     return n
 
 
