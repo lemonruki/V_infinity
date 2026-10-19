@@ -53,10 +53,16 @@ def add_pit_grids(base, con, family, skip_tables=()):
     # R2 竞价跳过（D-R2-5）的 daily.pre_close 只有 R2 用（PortfolioConfig.gap_skip）。较早的快照（导出代码 65ddaff）
     # 没有这一列：不补 pre_close 网格并提示；之后若设了 gap_skip，PortfolioEngine 会因缺 pre_close 直接报错。
     if "daily" not in skip_tables:
-        if "pre_close" in {r[1] for r in con.execute("PRAGMA table_info([daily])")}:
+        have = {r[1] for r in con.execute("PRAGMA table_info([daily])")}
+        if "pre_close" in have:
             base.update({k: np.asarray(v, float) for k, v in g.pre_close().items()})
         else:
             print("[data] daily 没有 pre_close 列（较早的快照）：不补 pre_close 网格，R2 的 gap_skip 不可用", flush=True)
+        # 因子库的成交量（raw_vol）：快照 v2 起才有 daily.vol；没有时不补，用到成交量 / vwap 的库公式会因缺网格报错
+        if "vol" in have:
+            base.update({k: np.asarray(v, float) for k, v in g.daily_vol().items()})
+        else:
+            print("[data] daily 没有 vol 列（v2 之前的快照）：不补 raw_vol 网格，因子库里用到成交量的公式不可用", flush=True)
     return base
 
 

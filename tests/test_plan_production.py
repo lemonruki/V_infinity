@@ -113,6 +113,8 @@ class TestPlanNextDay:
             os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                          "out", "research", "unseal_registry.json"), encoding="utf-8") as _fh:
             reg = json.load(_fh)
+        from vinf.research.protocol import normalize_registry
+        reg = normalize_registry(reg)                 # 本机文件可以是顶层列表（与守卫同一读法）
         prod = [e for e in reg["entries"]
                 if e.get("study") == "production_planfill"
                 and e.get("status") == "open"]

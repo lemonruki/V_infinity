@@ -76,7 +76,7 @@ def test_3_closed_entry_rejected(registry):
 
 def test_4_max_uses_exhausted_and_autoclose(registry):
     """max_uses=1：第 1 次通过并持久化 used=1；第 2 次拒绝且条目自动关闭。"""
-    _add(registry, study="s", purpose="p",
+    _add(registry, id="T4-1", study="s", purpose="p",            # 计次条目要有唯一 id（#32 补充十四）
          range=["20260101", "20291231"], status="open", max_uses=1, used=0)
     P.guard_range("20260101", "20260131", unseal=True, study="s", purpose="p")
     reg = json.loads(registry.read_text(encoding="utf-8"))
@@ -385,7 +385,7 @@ class TestR5S10BypassFix:
         import json as _json
         tmp_reg = tmp_path / "reg.json"
         tmp_reg.write_text(_json.dumps({"entries": [{
-            "study": "holdout_test_r5", "purpose": "holdout_2425",
+            "id": "R5-1", "study": "holdout_test_r5", "purpose": "holdout_2425",   # 计次条目要有唯一 id（#32）
             "range": ["20240101", "20251231"], "status": "open",
             "max_uses": 1, "used": 0}]}))
         orig = P.UNSEAL_REGISTRY

@@ -52,6 +52,7 @@ def add_ext_grids(base, seed=7, truth=None):
             grids.update(g.limit_touch())
             grids.update(g.limit_list())
             grids.update(g.daily_hl())                   # R1c：E1
+            grids.update(g.daily_vol())                  # 因子库：raw_vol
             grids.update(g.block_trade())                # R1c2：E13
     finally:
         con.close()

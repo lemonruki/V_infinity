@@ -5,7 +5,10 @@
 所有统计量都在事先固定的口径下计算：
 - 决策在 t 日收盘，成交在 t+1 日开盘（和 Engine2 一致）；
 - 持有 h 天的远期收益 = ohfq[t+1+h] / ohfq[t+1] - 1；
-- 股票池默认：主板、非 ST、t 日有成交、未退市、价格 ≥ 2 元、总市值 ≥ 10 亿。
+- 股票池默认：主板、非 ST、t 日有成交、未退市、价格 ≥ 2 元、总市值 ≥ 10 亿；
+- 决策日下限 DECISION_FLOOR（20200102，D1a v2）：base 可以带预热段（价格网格从 20190102 起，只作特征输入），
+  预热段的决策日不进股票池、远期收益（标签）一律 NaN，所以 IC、分组收益、相关性等一切统计都只用决策日 ≥ 20200102。
+  与 pit_grids.FIN_HISTORY_FLOOR 一样是写死的常量，不随调用参数放宽。
 """
 import warnings
 
@@ -15,6 +18,7 @@ import pandas as pd
 DEFAULT_HORIZONS = (1, 5, 10, 20)
 PRIMARY_HORIZON = 10          # 淘汰规则使用的事先固定周期
 MIN_CROSS_SECTION = 100       # 截面有效股票数低于这个数，当天不计 IC
+DECISION_FLOOR = "20200102"   # 决策日下限（D1a v2 预热段只作特征输入；见模块说明）
 
 
 # ---------- 基础 ----------
@@ -38,7 +42,22 @@ def default_universe(base):
         m &= np.isfinite(mv) & (mv >= 1e5)
     if "s_prefix" in base:
         m &= ~np.asarray(base["s_prefix"], bool)
+    m[: decision_start_idx(base["dates"])] = False          # 预热段的决策日不进股票池
     return m
+
+
+def decision_start_idx(dates):
+    """第一个决策日 ≥ DECISION_FLOOR 的行号（预热段的行数）。"""
+    d = norm_dates(dates)
+    return int(np.searchsorted(np.asarray(d, dtype=object), DECISION_FLOOR))
+
+
+def check_decision_window(start):
+    """统计窗口的起点不能早于 DECISION_FLOOR（预热段只作特征输入）；越线报错。"""
+    if start is not None and norm_dates([start])[0] < DECISION_FLOOR:
+        raise ValueError(f"统计窗口起点 {start} 早于决策日下限 {DECISION_FLOOR}：预热段只作特征输入，"
+                         "标签、IC 与一切统计只用决策日 ≥ 20200102")
+    return start
 
 
 def norm_dates(dates):
@@ -60,7 +79,8 @@ def forward_returns(base, h, seal_to=None):
     - 入场：t+1 必须有成交，且（有该网格时）不是开盘涨停（买不进）→ 否则 NaN；
     - 出场：t+1+h 无价格（停牌）→ 用 (t+1, t+1+h] 内最后一个有效开盘价；
       期间退市（delist 网格为 True）→ 收益记 -1（退市归零，避免幸存者偏差）；
-    - seal_to：出场日晚于这个日期的收益一律 NaN（防止标签读到封存段）。
+    - seal_to：出场日晚于这个日期的收益一律 NaN（防止标签读到封存段）；
+    - 决策日早于 DECISION_FLOOR（预热段）的行一律 NaN（标签只从决策日 ≥ 20200102 起）。
     最后 h+1 行为 NaN。"""
     o = np.asarray(base["ohfq"], float)
     T, N = o.shape
@@ -89,6 +109,7 @@ def forward_returns(base, h, seal_to=None):
             if d[t + 1 + h] > seal_to:
                 out[t:] = np.nan
                 break
+    out[: decision_start_idx(base["dates"])] = np.nan
     return out
 
 

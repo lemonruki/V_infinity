@@ -5,8 +5,9 @@
 整手、科创板 200 股起、最低佣金 5 元、过户费、容量 1% 限制、余额不足一手不买。
 """
 import sys, os
-sys.path.insert(0, r"D:\stockdb\vinf_factors")
-sys.path.insert(0, r"D:\stockdb\vinf_factors\scripts")
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _REPO)
+sys.path.insert(0, os.path.join(_REPO, "scripts"))
 
 import numpy as np
 import pandas as pd

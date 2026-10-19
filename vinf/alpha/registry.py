@@ -49,6 +49,8 @@ ALLOWED_INPUTS = frozenset({
     "surv_inst_n", "ev_repurchase_amt", "ev_block_deep_amt",
     "cyq_winner_rate_lag", "cyq_weight_avg_lag", "cyq_cost_15pct_lag", "cyq_cost_50pct_lag",
     "cyq_cost_85pct_lag",
+    # SO-20261012-02（因子库）：daily.vol 成交量（手），close_t（与 raw_high / raw_low 同源；PITGrids.daily_vol）
+    "raw_vol",
 })
 
 # 明确禁止的键及理由（报错时给出）。不在白名单里的键同样拒绝，这里只是给常见陷阱写清原因。

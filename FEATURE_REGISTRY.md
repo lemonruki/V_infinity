@@ -42,8 +42,8 @@
 | lu_count_20 | event | 过去 20 日收盘涨停次数；频繁涨停代表游资炒作，热度消退后偏弱 | − | close_lu, traded | 20 | 1 |
 | lu_break_20 | event | 过去 20 日炸板次数（盘中触及涨停但收盘未封住）；封不住说明涨停价上抛压大，后续偏弱 | − | touch_lu, close_lu, traded | 20 | 1 |
 | lu_seal_5 | event | 过去 5 日涨停封单金额合计占流通市值；封单越大说明涨停价上买盘越坚决，短期偏延续 | + | ll_fd_amount, circ_mv, traded | 5 | 1 |
-| top10_conc | flow_chips | 前十大股东持股比例合计（股权集中度）；文献结论不一，事先不设方向 | 未知 | top10_ratio | 0 | 1 |
-| top10_conc_chg | flow_chips | 前十大股东合计持股较上一报告期的变化；文献结论不一，事先不设方向 | 未知 | top10_ratio_chg | 0 | 1 |
+| top10_conc | flow_chips | 前十大股东持股比例合计（股权集中度）；文献结论不一，事先不设方向 | 未知（冻结 +） | top10_ratio | 0 | 1 |
+| top10_conc_chg | flow_chips | 前十大股东合计持股较上一报告期的变化；文献结论不一，事先不设方向 | 未知（冻结 +） | top10_ratio_chg | 0 | 1 |
 | ni_yoy | fundamental | 归母净利润累计同比；盈利增长的信息被市场逐步吸收，存在盈利动量 | + | fin_ni_yoy | 0 | 1 |
 | rev_yoy | fundamental | 营业收入累计同比；收入增长更难被会计手段操纵，反映真实需求扩张 | + | fin_rev_yoy | 0 | 1 |
 | sue_ni | fundamental | 归母净利润 SUE（季节性随机游走）；业绩超预期后股价反应不足，公告后漂移（PEAD） | + | fin_ni_sue | 0 | 1 |

@@ -152,7 +152,7 @@ def make_synth_tables(base, seed=0, *, sz_t2_frac=0.3, margin_frac=0.6,
 
 
 def _price_limit_tables(base, truth, ts, dates, rng):
-    """daily（原价 OHLC，16:50 入库）、stk_limit（涨跌停价，09:00 发布）、
+    """daily（原价 OHLC、pre_close、vol 手、amount 千元，16:50 入库）、adj_factor（chfq / 原价收盘）、stk_limit（涨跌停价，09:00 发布）、
     limit_list_d（18:00 发布，fd_amount 封单金额元）：limit=U 收盘涨停；Z 炸板（触及涨停、收盘未封住）；
     D 收盘跌停。Z / D 行的 fd_amount 取一个很大的定值（5 亿元），混进涨停特征就会被测出来；
     不消耗随机数，不改变其他表。"""
@@ -161,13 +161,19 @@ def _price_limit_tables(base, truth, ts, dates, rng):
     code = np.array(ts)[jj]
     c = np.where(base["traded"], np.asarray(base["chfq"], float), np.nan)
     prev = pd.DataFrame(c).ffill().shift(1).to_numpy()
+    rc = np.asarray(base["raw_close"], float)
+    amt = np.asarray(base["amount"], float)[tt, jj] if "amount" in base else np.full(len(tt), np.nan)
     with np.errstate(invalid="ignore", divide="ignore"):
         pre = np.round(base["raw_close"] * prev / base["chfq"], 2)     # 除权后前收：前一交易日收盘按除权调整
-    daily = pd.DataFrame({"ts_code": code, "trade_date": d,
-                          "open": base["raw_open"][tt, jj], "high": truth["high"][tt, jj],
-                          "low": truth["low"][tt, jj], "close": base["raw_close"][tt, jj],
-                          "pre_close": pre[tt, jj],
-                          "_pub": [x + " 1650" for x in d]})
+        daily = pd.DataFrame({"ts_code": code, "trade_date": d,
+                              "open": base["raw_open"][tt, jj], "high": truth["high"][tt, jj],
+                              "low": truth["low"][tt, jj], "close": rc[tt, jj],
+                              "pre_close": pre[tt, jj], "vol": amt / rc[tt, jj] / 100.0,    # 手
+                              "amount": amt / 1000.0,                                      # 千元
+                              "_pub": [x + " 1650" for x in d]})
+        adj = pd.DataFrame({"ts_code": code, "trade_date": d,                              # 后复权因子
+                            "adj_factor": np.asarray(base["chfq"], float)[tt, jj] / rc[tt, jj],
+                            "_pub": [x + " 1650" for x in d]})
     m = np.isfinite(truth["up_limit"][tt, jj])
     stk = pd.DataFrame({"ts_code": code[m], "trade_date": d[m],
                         "up_limit": truth["up_limit"][tt, jj][m],
@@ -192,7 +198,7 @@ def _price_limit_tables(base, truth, ts, dates, rng):
                                    "limit": kind, "fd_amount": 5e8, "open_times": 0,
                                    "_pub": [dates[k] + " 1800" for k in kt]}))
     ll = pd.concat([ll, *extra], ignore_index=True)
-    return {"daily": daily, "stk_limit": stk, "limit_list_d": ll}
+    return {"daily": daily, "adj_factor": adj, "stk_limit": stk, "limit_list_d": ll}
 
 
 def _market_tables(base, dates, ts, seed, with_block=True):
