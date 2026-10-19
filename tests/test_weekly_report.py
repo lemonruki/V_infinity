@@ -235,7 +235,8 @@ def test_forward_start_registration_is_frozen(tmp_path):
         f.write('{"x": "20250102"}')
     with pytest.raises(ValueError):
         FR.load_forward_starts(fp)
-    assert FR.load_forward_starts() == {}                        # 仓库里的登记表目前为空
+    # 仓库里的登记表：A1016 的前推起始日 20261012（Zcode 在 main 上登记，提交 aa336c0；合并 PR #28 时并入，审查方 10-18 03:35 同意）
+    assert FR.load_forward_starts() == {"A1016": "20261012"}
 
 
 def test_frozen_sign_uses_only_elimination_window(tmp_path):

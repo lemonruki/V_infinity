@@ -1,0 +1,67 @@
+{
+ "_说明": "合成器（SO-20261018-01 三.1）与冲突矩阵（三.0）的配置，按审查方 R-20261018-03（docs/review/RULINGS.md，回答 COMBINER_SPEC_DRAFT 第 5 节）和 R-20261018-02（参数规则）写定，在看任何 W3 结果之前提交。描述性运行，不记 trial；ZSCAN 名单是在 2020–2025 全样本上挑出来的，这里的结果全部是样本内，只用来检查代码、不作为证据。真实数据由 Zcode 在本机运行；云端只用合成数据。",
+ "rulings": "R-20261018-02, R-20261018-03（main c38dc15）, R-20261018-05（main 55f7a60）, 补充十八（审查方）",
+ "windows": {"W2": ["20200102", "20211231"], "W3": ["20220104", "20231229"]},
+ "direction_audit": {"status": "cleared", "note": "补充二十六：Zcode 核实 ZSCAN 各网格脚本都用 frozen.get(名字, +1)，52 条存活因子里 42 条不在冻结文件中、按 +1 运行；SURVIVORS_SPEC 的方向列有 17 条不符，已作废（main ab84050）。方向来源改为 frozen.get(名字, +1)，去掉与 SURVIVORS_SPEC 一致的检查，保留 s4_mv 排序方向检查。"},
+ "param_rule": {
+  "text": "R-20261018-02：平区间内取中心，朝衰减较慢的一侧偏一档；不选峰值。只用 W2 定参，W3 只报告。规则在看 W3 结果之前写进配置并提交。规则选出的值恰好等于峰值时接受（规则是确定性的，R-20261018-03 第 5 条）。",
+  "flat_definition": "平区间 = 包含最大值、且每一档都 ≥ max(0, 0.5 × 最大值) 的最长连续档；中心 = 平区间中间那一档（偶数档时中心落在两档之间，取衰减较慢一侧的那档，两侧相同取小的那档）；衰减较慢的一侧 = 平区间两端外一档指标较高的一侧，一端是网格边界时不偏；偏一档后仍须在平区间内；没有正值时不选（R-20261018-03 第 5 条：照草案）。",
+  "flat_frac": 0.5,
+  "metric": "超额口径（EVAL_STANDARD_V2 的最差相位年化超额）；绝对口径的数字不参与任何决定（R-20261018-03 第 2 条）"
+ },
+ "selectors": {
+  "source": "docs/zscan/SURVIVORS_SPEC.md 第一节全部 52 条（R-20261018-03 第 2 条）；各自的 H* 取 docs/zscan/EXCESS_FLOORS.md 主表（两份名单必须一致，不一致报错）",
+  "include": "全部 52 条，组内等权、组间等权，不按表现挑",
+  "direction_source": "补充二十六：与 ZSCAN 相同，frozen.get(名字, +1)（冻结方向文件 out/research/zscan_frozen_signs.json、zscan_strata_frozen_signs.json），乘在 compute 输出上；报告逐条列出方向和来源（冻结文件 / 默认 +1）",
+  "direction_check": "SURVIVORS_SPEC 的方向列已作废（补充二十六），不再核对；保留 s4_mv 排序方向检查（s4_mv × 方向与 total_mv 的 Spearman < −0.9、前 10 名市值低于池中位数），不通过拒绝运行",
+  "mine_directions": "排雷因子（MINE_ROSTER、L1）同样取 frozen.get(名字, +1)；冻结文件一个都没有就拒绝运行"
+ },
+ "ranking": {
+  "rank_universe": "全 A 股去北交所（科创板、创业板、主板），其余过滤与主板股票池相同；只用于截面排名（百分位、相关）",
+  "trade_universe": "主板股票池（evaluate.default_universe，红线 7）",
+  "note": "R-20261018-03 第 8 条：排名范围与 ZSCAN 相同，不依赖快照 v3；真实数据加载由 Zcode 在本机做（scripts/combiner_run.py --source local）",
+  "check": "数据里有板块信息、排名池里却没有一只非主板股票（只按主板导出的数据）→ 拒绝运行（Zcode 10-18 R148：ZSCAN 排名 5559 只全 A 股，只含主板的数据是 3295 只）"
+ },
+ "conflict_matrix": {
+  "K": 10,
+  "mines_source": "docs/zscan/MINE_ROSTER.md v2 主列（58 条：宽度 ≥ 3 档且中心 K ≥ 10）",
+  "cut": "每个排雷器按自己的稳健比例：K 占池比例列（中心 K ÷ 主板评估池），每天按当日池内股票数换算只数",
+  "rules": {
+   "L1": {"frac": 0.10, "factors": "SURVIVORS_SPEC 五 R1 的 11 条，各自最低 10% 的并集", "use": "固定开启（R-20261018-03 第 7 条：已检验 W2 −4.6pp、W3 −3.5pp）"},
+   "consensus_trap": {"use": "不进合成器（R-20261018-03 第 7 条：扣费后宽剔除增量 ≈ 0）"}
+  },
+  "beneficial": "被剔除股票的持有期超额低于保留股票，在 W2（2020–21）和 W3（2022–23）两段都成立，并且剔除后用第 11 名起补足 10 只的组合超额不下降"
+ },
+ "combiner": {
+  "corr_window": "W2",
+  "corr_method": "逐日截面 Spearman 相关的均值（排名范围内、两边都有值的股票）",
+  "linkage": "average",
+  "corr_threshold": 0.6,
+  "corr_abs": true,
+  "group_weight": "组内等权、组间等权（截面排名百分位的平均）",
+  "mine_layer": "L1 固定开启；再对合成总策略本身按冲突矩阵的“有益”规则挑 MINE_ROSTER v2 主列排雷器（W2、W3 都满足，K = 10，持有期取 K = 10 选出的 H），命中任意一个就剔除；不用成分因子排雷器的并集或交集（R-20261018-03 第 3 条）",
+  "composite_H_grid": [5, 10, 15, 20, 30, 40, 60],
+  "composite_H_Ks": [10, 20, 30],
+  "composite_H": "对 K = 10、20、30 分别按 param_rule 在 W2 上选（指标 = 该 K 的最差相位超额；在 L1 之后、排雷层挑选之前的合成分上算）；W3 只报告",
+  "K5_H": "K10",
+  "K5_H_note": "R-20261018-05：K = 5 沿用 K = 10 的 H（K = 5 只作描述）",
+  "Ks": [5, 10, 20, 30],
+  "position": "满仓",
+  "segment_curve": {"width": 50, "upto": 1200}
+ },
+ "hooks": {
+  "_说明": "规格见 docs/ALPHA_CANDIDATES.md 的 E35–E38；实现在 vinf/alpha/holding_layer.py。全部用排雷层之后的合成分、K = 10、持有期 = K = 10 选出的 H；每个都带对照组。行业用 sw_l1（当前截面，不是 PIT，报告标注）。",
+  "E35_stratified_replication": {"enabled": true, "K": 10, "mv_buckets": 5, "industry": "sw_l1",
+   "allocation": "最大余数法（按层内股票数占比）", "control": "同样分层、层内随机选", "control_seeds": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+   "pass_rule": "最差相位超额高于随机组最差相位超额的中位数（描述，不作淘汰）",
+   "replacement": "补充十八：选中的股票在执行日停牌、退市或开盘涨停时，从同一分层里按排名往下找替补；同层没有可买的股票，该名额空仓；随机对照组在同层可买的股票里随机选"},
+  "E36_preselect_then_diversify": {"enabled": true, "preselect": 30, "pick": 10, "max_corr": 0.7, "corr_window": 60, "corr_min_obs": 20,
+   "max_per_industry": 3, "industry": "sw_l1", "controls": ["top10", "top30_equal_weight"], "shortfall": "满足约束的不足 10 只就少选，不放宽约束",
+   "replacement": "R-20261018-05：选中的股票在执行日停牌、退市或开盘涨停（口径与 Engine2 的买入跳过条件相同）时，按排名往下找下一只同时满足相关和行业限制的；前 30 名里找不到，该名额空仓"},
+  "E37_holding_buffer": {"enabled": true, "enter_rank": 10, "exit_rank_grid": [20, 30, 50], "exit_rank": "按 param_rule 在 W2 上选（指标 = 扣费后最差相位超额，K = 10）", "max_holding": "无（R-20261018-05）：每个调仓日（每 H 天）排名仍在前 N 名以内的持仓保留，空出的名额按排名从高到低补入未持有的股票",
+   "candidate_depth": "Engine2 的候选名单取前 ⌈N / K⌉ × K 名（bench_mult = max(2, ⌈N / K⌉)），保留区才看得到前 N 名",
+   "stack_on": "composite", "control": "不设缓冲区（enter = exit = 10）", "report": ["换手", "扣费前超额", "扣费后超额"]},
+  "E38_defense_switch": {"enabled": true, "mode": "describe", "defense_style": "池内总市值百分位与（−60 日波动率）百分位的平均，前 10 名", "vol_window": 60,
+   "trigger": "R3_risk_off", "trigger_note": "R-20261018-05、补充十八：R3 熊市状态 = 综合状态 risk_off（趋势 down 且涨跌家数 weak 或波动率 high；冻结阈值 regime_thresholds.json）", "note": "只能作为 2026 一次性检验或影子前推的假设；W2/W3 上只做描述，不切换、不定阈值"}
+ }
+}
