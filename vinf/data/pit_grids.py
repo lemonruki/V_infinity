@@ -28,6 +28,9 @@ close_t 假设（daily_basic、moneyflow）：这两张表在 t 日收盘后入�
 S10：构造 PITGrids 时必须显式给 family，并在这里统一过一次封存守卫：
 - 窗口触碰 2016–2019 或 2026+ → protocol.guard_range（未登记解封直接报错）；
 - 非 A1016 家族的窗口晚于 SEAL3_TO（20231229）→ protocol.check_holdout_access（一次性）；
+- 生产通道例外（#39，审查方裁定）：调用栈判定复用 protocol.is_production_caller（与 load_base
+  同一份名单）时，不过 2026+ 段与 holdout 检查；但读取结束日不得晚于当天，且每次放行追加 unseal_log。
+  2016–2019 段与窗口前历史的守卫不变；研究调用不变。
 - 公告类表要读窗口开始以前的历史（history_start 早于窗口）同样要过 guard_range；
   默认 history_start = 窗口第一天，不读窗口前的数据（窗口初期这些网格是 NaN，属预热）。
 - 例外（审查方 2026-10-12 裁定）：**财报类表**（income / balancesheet / cashflow 及其公告日期）
@@ -96,16 +99,45 @@ def _is_a1016(family):
     return family == "A1016" or str(family).startswith("A1016_")
 
 
+def _production_pass(family, start, end):
+    """生产通道例外（审查方裁定，#39“守卫改动”）：调用栈判定复用 protocol.is_production_caller
+    （与 load_base 同一份名单）；只对 PITGrids 附加两条——读取结束日不得晚于当天（北京时间），
+    放行一次就向 unseal_log 追加一行。不查注册表条目。"""
+    import json
+    import os
+    import time
+    from vinf.research import protocol as P
+    from vinf.timeutil import now_cn
+    today = now_cn().strftime("%Y%m%d")
+    if str(end) > today:
+        raise P.ResearchSealedError(
+            f"生产通道 PITGrids 读取结束日 {end} 晚于当天 {today}，拒绝")
+    if str(start) <= P.SEAL2_TO:              # 生产例外不覆盖 2016–2019 封存段：照旧过守卫
+        P.guard_range(str(start), str(end))
+    rec = {"ts": time.strftime("%F %T"), "study": family, "purpose": "production_pit_grids",
+           "range": [str(start), str(end)],
+           "segments": ["2026+"] if str(end) >= P.SEAL_FROM else [],
+           "caller": "pit_grids.s10_guard production exemption"}
+    os.makedirs(os.path.dirname(P.UNSEAL_LOG_P), exist_ok=True)
+    with open(P.UNSEAL_LOG_P, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
 def s10_guard(family, start, end, history_start=None):
-    """PIT 网格读取的封存守卫（见模块说明）。family 必填。"""
+    """PIT 网格读取的封存守卫（见模块说明）。family 必填。
+    生产通道（调用栈里有 protocol._PROD_PATHS 的文件）走 _production_pass；研究调用照旧。"""
     from vinf.research import protocol as P
     if not family or not isinstance(family, str):
         raise ValueError("PITGrids 需要显式传 family（S10）")
-    P.guard_range(str(start), str(end))
+    prod = P.is_production_caller()
+    if prod:
+        _production_pass(family, start, end)
+    else:
+        P.guard_range(str(start), str(end))
     if history_start is not None and str(history_start) < str(start):
         P.guard_range(str(history_start), str(start), unseal=True,
                       purpose="pit_history", study=family)
-    if not _is_a1016(family) and str(end) > P.SEAL3_TO:
+    if not prod and not _is_a1016(family) and str(end) > P.SEAL3_TO:
         P.check_holdout_access(family)
 
 

@@ -1413,6 +1413,50 @@ def job_fill_pm(rec):
             "metrics": {"n_accounts_ok": n_ok}}
 
 
+def _shadow_load_base(decision_date, n_days):
+    """影子前推的数据读取：与 plan_next_day 相同的 production_planfill 通道。
+    放在本文件里是因为 load_base 与 PITGrids 都按调用栈路径判定生产调用
+    （protocol._PROD_PATHS 含 jobs.py）。"""
+    from vinf.bt import planfill as PF
+    from vinf.bt.engine2 import augment_base
+    from vinf.data.core import connect_ro
+    _scripts = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), "scripts")
+    if _scripts not in sys.path:
+        sys.path.insert(0, _scripts)
+    from research_engine import load_base
+    con = connect_ro()
+    try:
+        start = PF._window_start(con, decision_date, n_days=n_days)
+        base = load_base(con, start=start, end=decision_date,
+                         seal_study="production_planfill",
+                         seal_purpose="forward_execution")
+        return _shadow_add_grids(augment_base(base, con), con)
+    finally:
+        con.close()
+
+
+def _shadow_add_grids(base, con):
+    """影子候选（C2a、F3 的 L1）需要的 PIT 网格：raw_high/raw_low、raw_vol、turnover_rate、
+    touch_lu、holder_num_chg。PITGrids 必须在本文件里构造——它的 S10 守卫按调用栈判定生产
+    通道（protocol.is_production_caller，名单含 jobs.py），放行时追加 unseal_log。"""
+    import numpy as np
+    from vinf.data.pit_grids import PITGrids
+    g = PITGrids(con, [str(d) for d in base["dates"]], base["codes"],
+                 family="production_planfill")
+    for part in (g.daily_hl(), g.daily_vol(), g.daily_basic(cols=("turnover_rate",)),
+                 g.limit_touch(), g.holder_number()):
+        base.update({k: np.asarray(v, float) for k, v in part.items()})
+    return base
+
+
+def job_shadow(rec):
+    """影子前推（vinf/ops/shadow.py）：A1016 计划之后单独运行；只写 accounts\\shadow，
+    不碰 A1016 账本、不下单。失败只经 runner 退出码 4 报警。未注册定时任务。"""
+    from . import shadow as SH
+    return SH.run_nightly(now_cn().strftime("%Y%m%d"), _shadow_load_base)
+
+
 def job_close_report(rec):
     """收盘日报 17:15（AUTH:CLOSE-REG）。"""
     from .close_report import send_close_report
@@ -1533,6 +1577,10 @@ JOBS = {
         schedule=dict(sc="DAILY", start="17:15", etl="PT5M",
                       note="交易日 17:15 收盘日报（AUTH:CLOSE-REG）；"
                            "16:50 拉取完成后发；带 VINF_NOTIFY")),
+    # 影子前推：schedule 留空 → register 不会生成 schtasks 命令（建议配置见 PR）
+    "shadow": JobSpec(
+        name="shadow", fn=job_shadow, timeout_s=900, mem_min_gb=1.5,
+        needs_trade_day=True, schedule={}),
 
     "auction_snapshot": JobSpec(
         name="auction_snapshot", fn=job_auction_snapshot, timeout_s=300, mem_min_gb=0.3,

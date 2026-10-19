@@ -1,0 +1,32 @@
+{
+  "version": "shadow_v1",
+  "status": "frozen_pending_reviewer_sha",
+  "channel": "production_planfill",
+  "run_after": "plan",
+  "prereg": "docs/review/SHADOW_PREREG.md @ 7742f65（v1 = F1、F2、F3、C1、C2a；C2b、C2c 不进 v1）",
+  "sign_rule": "sign = frozen.get(因子名, +1)，乘在因子 compute 输出上；来源 Zcode R155（zscan_frozen_signs.json、zscan_strata_frozen_signs.json）；不用 SURVIVORS_SPEC 方向列",
+  "candidates": [
+    {"id": "F1", "layer": "A", "kind": "topk", "K": 10, "H": 5,
+     "features": [{"name": "a191_095", "sign": -1, "source": "library"}]},
+    {"id": "F2", "layer": "A", "kind": "topk", "K": 30, "H": 10,
+     "features": [{"name": "a191_095", "sign": -1, "source": "library"}]},
+    {"id": "F3", "layer": "A", "kind": "pool_filter", "H": 15, "cut": 0.10, "rank_universe": "all_a",
+     "filters": [
+      {"name": "s4_turn", "sign": 1, "source": "strata"},
+      {"name": "s3_hnum", "sign": -1, "source": "strata"},
+      {"name": "s1_zha20", "sign": -1, "source": "strata"},
+      {"name": "a101_088", "sign": 1, "source": "library"},
+      {"name": "a101_040", "sign": 1, "source": "library"},
+      {"name": "a101_016", "sign": 1, "source": "library"},
+      {"name": "a101_003", "sign": 1, "source": "library"},
+      {"name": "a101_006", "sign": 1, "source": "library"},
+      {"name": "a158_MIN5", "sign": 1, "source": "library"},
+      {"name": "a158_MIN10", "sign": 1, "source": "library"},
+      {"name": "a158_QTLD10", "sign": 1, "source": "library"}
+     ]},
+    {"id": "C1", "layer": "B", "kind": "topk", "K": 30, "H": 10,
+     "features": [{"name": "s4_mv", "sign": 1, "source": "strata"}]},
+    {"id": "C2a", "layer": "B", "kind": "topk", "K": 30, "H": 5,
+     "features": [{"name": "a158_MAX60", "sign": 1, "source": "library"}]}
+  ]
+}

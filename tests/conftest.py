@@ -175,7 +175,7 @@ def _production_alerts_unchanged(request):
         "notify_morning", "db_maintenance", "data_qc", "bars5m_collect",
         "bars5m_wd", "factor_store_update", "backup_daily",
         "notify_evening", "plan", "fill_am", "fill_pm", "close_report",
-        "auction_snapshot", "auction_full", "sector_snapshot",
+        "auction_snapshot", "auction_full", "sector_snapshot", "shadow",
     }
 
     def _lines():
