@@ -13,6 +13,8 @@ REVIEW_126 红线9修复: attach_grids 改为只通过 vinf.data.core.connect_ro
 因子 19 条: mf_*10 + mt_*5 + bb_*3(与s3的lhb净额类语义去重)。
 符号先验烤进 compute 输出。
 """
+import logging
+
 import numpy as np
 import pandas as pd
 
@@ -46,6 +48,39 @@ def _pivot(df, base, col):
     return out
 
 
+# 多日累计类上榜原因：reason 含这个子串的行不用（审查方裁定 (a)，2026-10-20）。
+# 依据：D:\stockdb\gpt405\bb_toplist_dups_20261020_0001\toplist_amount_mismatch_20200102_20200106.csv
+# （sha256 f7e6723c613d0f7995caea11c590eb9710392b5e7386b9cd2c08786bf1f615e6）里 amount 不一致的 13 组，
+# 每组较大的那条都是累计类原因，写法有两种：“连续三个交易日内，涨/跌幅偏离值累计达到20%的证券”
+# 和“非ST、*ST和S证券连续三个交易日内收盘价格涨幅偏离值累计达到20%的证券”。
+MULTI_DAY_REASON_MARK = "连续三个交易日"
+
+_log = logging.getLogger(__name__)
+
+
+def merge_same_day(tl):
+    """同一股票同一天多条上榜记录的合并（审查方裁定 (a)，取代 10-19 的“净买入额求和”）：
+    1. 只用单日原因的行，reason 含 MULTI_DAY_REASON_MARK 的行排除；
+    2. 同一（股票，日期）amount 与 net_amount 完全相同的单日行去重为一条；
+    3. 去重后仍有多条且数值不同的，取 amount 最大的一条（amount 相同时取 net_amount 大的，只为结果确定），条数记进 stats；
+    4. 只有累计类行的（股票，日期）不出现在结果里，挂网格后 bb_* 全部为缺失。
+    返回 (合并后的 DataFrame, stats)。"""
+    multi = tl["reason"].astype(str).str.contains(MULTI_DAY_REASON_MARK, regex=False, na=False)
+    one = tl[~multi]
+    dedup = one.drop_duplicates(["ts_code", "trade_date", "amount", "net_amount"])
+    n = dedup.groupby(["ts_code", "trade_date"]).size()
+    picked = (dedup.sort_values(["amount", "net_amount"], ascending=False, na_position="last", kind="stable")
+              .drop_duplicates(["ts_code", "trade_date"], keep="first")
+              .sort_values(["ts_code", "trade_date"], kind="stable"))
+    only_multi = (tl[multi].set_index(["ts_code", "trade_date"]).index.unique()
+                  .difference(one.set_index(["ts_code", "trade_date"]).index.unique()))
+    stats = {"rows_in": int(len(tl)), "multi_day_rows_dropped": int(multi.sum()),
+             "identical_single_day_rows_dropped": int(len(one) - len(dedup)),
+             "groups_out": int(len(picked)), "only_multi_day_groups": int(len(only_multi)),
+             "multi_distinct_groups": {f"{c}|{d}": int(k) for (c, d), k in n[n > 1].items()}}
+    return picked[["ts_code", "trade_date", "net_amount", "amount"]].reset_index(drop=True), stats
+
+
 def attach_grids(base, family):
     """top_list → bb_flag/bb_net/bb_sell_dom。幂等。
     REVIEW_128 最终修复:
@@ -55,9 +90,10 @@ def attach_grids(base, family):
       2) guard_range(lo, hi, study=family) — 封存段日期守卫
     - connect_ro 使用 vinf.data.core 的只读连接(RELAY常量已含 mode=ro)
     日期取 min/max 自防乱序(PDR实测: trade_cal 无 ORDER BY 可能倒序,
-    倒序下 lo>hi → SQL空集。生产 base 为正序, 此处双保险)。"""
+    倒序下 lo>hi → SQL空集。生产 base 为正序, 此处双保险)。
+    同一股票同一天多条记录按 merge_same_day 合并（裁定 (a)），合并统计写日志并作为返回值；已挂过返回 None。"""
     if "bb_flag" in base:
-        return
+        return None
     from ..data.core import connect_ro as _connect_ro
     from ..research.protocol import guard_range as _guard_range
     ds = sorted(str(d) for d in base["dates"])
@@ -70,13 +106,15 @@ def attach_grids(base, family):
     con = _connect_ro()  # 只读连接(RELAY=file:...?mode=ro)
     try:
         tl = pd.read_sql(
-            "SELECT ts_code, trade_date, net_amount, amount FROM top_list "
+            "SELECT ts_code, trade_date, net_amount, amount, reason FROM top_list "
             "WHERE trade_date>=? AND trade_date<=?", con, params=(lo, hi))
     finally:
         con.close()
     # relay列可能以TEXT dtype返回(PDR实测 net_amount/amount 均str) → 强转数值
     tl["net_amount"] = pd.to_numeric(tl["net_amount"], errors="coerce")
     tl["amount"] = pd.to_numeric(tl["amount"], errors="coerce")
+    tl, stats = merge_same_day(tl)        # 在往后移一个交易日之前合并
+    _log.info("top_list 合并 %s..%s：%s", lo, hi, stats)
     tl["nb"] = tl.net_amount / tl.amount.replace(0, np.nan)
     tl["f"] = 1.0
     tl["sd"] = (tl.net_amount < 0).astype(float)
@@ -87,6 +125,7 @@ def attach_grids(base, family):
         g[1:] = g[:-1]
         g[0] = np.nan
         base[key] = g
+    return stats
 
 
 # ---------- 工具 ----------
