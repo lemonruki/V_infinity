@@ -89,7 +89,7 @@ def test_config_fixed_by_rulings_before_w3():
         elif isinstance(x, str) and x.startswith("pending"):
             pend.append(".".join(path))
     walk(cfg, [])
-    assert sorted(pend) == ["direction_audit.status"]                      # 补充二十二：方向核对未结束
+    assert sorted(pend) == []                                              # 补充二十六：方向核对已结束
     assert hk["E38_defense_switch"]["trigger"] == "R3_risk_off"                # R-20261018-05
 
 
@@ -292,39 +292,24 @@ def test_runner_end_to_end_on_synthetic(world, monkeypatch):
         R.run(late, cfg, selectors=sel, mines=[("m1", 10, 20, 0.03)], directions=dirs)
 
 
-def test_directions_from_spec_and_frozen_signs(tmp_path):
-    """Zcode 10-18 R148：SURVIVORS_SPEC 的方向 = ZSCAN 冻结方向文件里的乘子；排雷因子的方向取冻结文件
-    （没有的按 +1，与 ZSCAN 的 frozen.get(n, 1) 相同，并列出来）；两边不一致报错；冻结文件一个都没有就报错。"""
-    spec = {"s1": 1, "s2": -1, "m_both": -1}
-    d, dflt = C.resolve_directions(spec, {"s1": 1, "s2": -1, "m1": -1, "m_both": -1}, ["s1", "s2"], ["m1", "m2", "m_both"])
-    assert d == {"s1": 1, "s2": -1, "m1": -1, "m2": 1, "m_both": -1} and dflt == ["m2"]
-    with pytest.raises(ValueError, match="不在 ZSCAN 冻结方向文件里"):        # 补充二十二：选股因子不能默认 +1
-        C.resolve_directions(spec, {"s1": 1}, ["s1", "s2"], [])
-    with pytest.raises(ValueError, match="不一致"):
-        C.resolve_directions(spec, {"s2": 1}, ["s1", "s2"], [])
-    with pytest.raises(ValueError, match="不一致"):
-        C.resolve_directions(spec, {"m_both": 1}, ["s1"], ["m_both"])
-    with pytest.raises(KeyError):
-        C.resolve_directions(spec, {}, ["nope"], [])
+def test_directions_from_frozen_signs_default_plus_one(tmp_path):
+    """补充二十六：方向与 ZSCAN 相同取 frozen.get(名字, +1)，逐条记来源（冻结文件 / 默认 +1）；
+    不再核对 SURVIVORS_SPEC 的方向列（已作废）；冻结文件一个都没有就报错。"""
+    d, src = C.resolve_directions({"s2": -1, "m1": -1, "x": 1}, ["s1", "s2", "m1", "s1"])
+    assert d == {"s1": 1, "s2": -1, "m1": -1}
+    assert src == {"s1": "default+1", "s2": "frozen", "m1": "frozen"}
+    spec_all = C.parse_directions()
+    sel = [n for n, _ in C.parse_selectors()]
+    assert spec_all["a191_095"] == 1
+    d, src = C.resolve_directions({"a191_095": -1}, sel)                    # 冻结文件与作废的方向列不一致也照冻结文件
+    assert d["a191_095"] == -1 and src["a191_095"] == "frozen"
+    assert all(src[n] == "default+1" and d[n] == 1 for n in sel if n != "a191_095")
     with pytest.raises(FileNotFoundError, match="不能默认"):
         C.load_frozen_signs([str(tmp_path / "a.json")])
     (tmp_path / "a.json").write_text(json.dumps({"x": 1, "y": -1}), encoding="utf-8")
     (tmp_path / "b.json").write_text(json.dumps({"y": 1}), encoding="utf-8")
     fr, found = C.load_frozen_signs([str(tmp_path / "a.json"), str(tmp_path / "missing.json"), str(tmp_path / "b.json")])
     assert fr == {"x": 1, "y": 1} and len(found) == 2                       # 按顺序合并，与 ZSCAN 脚本相同
-    spec_all = C.parse_directions()
-    sel = [n for n, _ in C.parse_selectors()]
-    mn = [n for n, *_ in C.parse_mines()] + list(C.parse_l1())
-    with pytest.raises(ValueError, match="s4_turn"):                       # 双向因子：冻结文件里没有就按 +1，与 spec 的 −1 冲突
-        C.resolve_directions(spec_all, {}, sel, mn)
-    _, dflt = C.resolve_directions(spec_all, dict(spec_all), sel, mn)      # 冻结文件与 spec 一致时没有冲突
-    assert set(dflt) <= set(mn) and not set(dflt) & set(spec_all)
-    # 补充二十二：ZSCAN 的 W2 判定把“事先 +1、W2 IC 显著为负”的因子冻结为 −1（sign_flip）；SURVIVORS_SPEC 却列成 +1
-    # （a191_095、a191_070、a191_179 与 SO-02 LIB_W2_RESULTS 的方向 −1 不一致）——这样的冻结文件必须让运行停下
-    assert spec_all["a191_095"] == 1
-    fr = dict(spec_all, a191_095=-1)
-    with pytest.raises(ValueError, match="a191_095"):
-        C.resolve_directions(spec_all, fr, sel, mn)
 
 
 def test_rank_pool_must_include_non_main(world):
@@ -363,9 +348,16 @@ def test_sort_direction_check(world, monkeypatch):
 
 
 def test_runner_refuses_real_data_until_direction_audit_cleared(world, monkeypatch):
-    """补充二十二：方向结论出来之前，scripts/combiner_run.py 不在真实数据上运行（配置 direction_audit.status 不是 cleared）。"""
+    """补充二十二：direction_audit.status 不是 cleared 时 scripts/combiner_run.py 不在真实数据上运行；补充二十六已改为 cleared。"""
     import combiner_run as R
-    assert C.load_config()["direction_audit"]["status"] == "pending"
+    assert C.load_config()["direction_audit"]["status"] == "cleared"
+    real = C.load_config
+
+    def pending(path=C.CONFIG_PATH):
+        cfg = real(path)
+        cfg["direction_audit"] = {"status": "pending"}
+        return cfg
+    monkeypatch.setattr(C, "load_config", pending)
     with pytest.raises(SystemExit, match="方向核对未结束"):
         R.main(["--family", "t"], loader=lambda p, f: world[0])
 

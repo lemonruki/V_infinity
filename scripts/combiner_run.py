@@ -8,7 +8,7 @@
 配置 docs/COMBINER_CONFIG.json（所有参数在看 W3 结果之前写定，R-20261018-02）。数据：--source local（默认）用与 ZSCAN 相同的
 本机加载路径（scripts/zscan_lib_run.load_base_grid，到 20231229），截面排名用全 A 股去北交所、交易只在主板（裁定第 8 条）；
 --snapshot 用快照 v3（需要 #31 的 include_rank_only）。步骤：
-1. 名单：选股 = SURVIVORS_SPEC 第一节全部 52 条（H* 取 EXCESS_FLOORS 主表，两份必须一致），方向 = SURVIVORS_SPEC；
+1. 名单：选股 = SURVIVORS_SPEC 第一节全部 52 条（H* 取 EXCESS_FLOORS 主表，两份必须一致），方向 = frozen.get(名字, +1)（补充二十六，与 ZSCAN 相同）；
    排雷 = L1（固定）+ MINE_ROSTER v2 主列，各按自己的占池比例切；
 2. 冲突矩阵（三.0）：每个选股因子（K = 10，用各自的 H*）× 每个排雷器（含 L1），W2、W3 各算一次，按“有益”规则判定；
 3. 合成层：W2 上的截面相关分组（|Spearman| ≥ 0.6，average linkage），组内等权、组间等权；L1 剔除；
@@ -164,7 +164,7 @@ def run_hooks(base, cfg, final, H, U, win, bench, progress=None, family=None):
 
 
 def run(base, cfg, *, selectors=None, mines=None, directions=None, progress=None, hooks=True, family=None,
-        frozen=None, defaulted=None):
+        frozen=None, sources=None):
     from vinf.alpha import benchmark as B
     from vinf.alpha import combiner as C
     from vinf.alpha import eval_v2 as V
@@ -184,11 +184,11 @@ def run(base, cfg, *, selectors=None, mines=None, directions=None, progress=None
         selectors = C.parse_selectors()
         C.check_selectors_match(selectors)
     mines = C.parse_mines() if mines is None else mines
-    if directions is None:                                       # 方向：SURVIVORS_SPEC + ZSCAN 冻结方向文件（Zcode R148）
+    if directions is None:                                       # 方向：frozen.get(名字, +1)，与 ZSCAN 相同（补充二十六）
         if frozen is None:
-            raise FileNotFoundError("没有给 ZSCAN 冻结方向（--frozen-signs）：排雷因子的方向不能默认 +1")
-        directions, defaulted = C.resolve_directions(C.parse_directions(), frozen, [n for n, _ in selectors],
-                                                     [n for n, *_ in mines] + list(C.parse_l1()))
+            raise FileNotFoundError("没有给 ZSCAN 冻结方向（--frozen-signs）")
+        directions, sources = C.resolve_directions(frozen, [n for n, _ in selectors] + [n for n, *_ in mines]
+                                                   + list(C.parse_l1()))
     need = [n for n, _ in selectors] + [n for n, *_ in mines] + list(C.parse_l1())
     miss = [n for n in need if n not in directions]
     if miss:
@@ -197,7 +197,8 @@ def run(base, cfg, *, selectors=None, mines=None, directions=None, progress=None
     l1 = C.l1_mask(base, U, directions, vals["l1_frac"])
     mine_masks = {n: C.bottom_mask(C.factor_score(base, n, directions[n]), U, frac) for n, _, _, frac in mines}
     out = {"windows": cfg["windows"], "n_selectors": len(selectors), "n_mines": len(mines), "conflict": {}, "pairing": {},
-           "params": vals, "pools": pools, "directions_defaulted_to_plus1": list(defaulted or []),
+           "params": vals, "pools": pools,
+           "directions": {n: {"direction": int(directions[n]), "source": (sources or {}).get(n, "given")} for n in need},
            "sort_check": sort_check}
     # 三.0 冲突矩阵（排雷器含 L1）
     Kc = cfg["conflict_matrix"]["K"]
@@ -263,8 +264,9 @@ def to_markdown(out):
          f"- 选股 {out['n_selectors']} 条，排雷 {out['n_mines']} 条 + L1；窗口 {out['windows']}；不登记试验。",
          f"- 参数（配置写定）：{json.dumps(out.get('params', {}), ensure_ascii=False)}；命令行只跑名单一部分时：{json.dumps(out.get('overrides', {}), ensure_ascii=False)}。",
          f"- 股票池：{json.dumps(out.get('pools', {}), ensure_ascii=False)}（排名池 = 全 A 股去北交所，交易池 = 主板）。",
-         f"- 方向：SURVIVORS_SPEC + ZSCAN 冻结方向文件 {out.get('frozen_files', [])}；冻结文件里没有、按 +1（与 ZSCAN 相同）的排雷因子："
-         f"{', '.join(out.get('directions_defaulted_to_plus1', [])) or '无'}。",
+         f"- 方向：frozen.get(名字, +1)，与 ZSCAN 相同（补充二十六）；冻结文件 {out.get('frozen_files', [])}；"
+         f"来自冻结文件 {sum(1 for v in out.get('directions', {}).values() if v['source'] == 'frozen')} 条，"
+         f"默认 +1 {sum(1 for v in out.get('directions', {}).values() if v['source'] == 'default+1')} 条（逐条见文末）。",
          "", "## 三.0 每个选股因子的有益排雷器（K = 10）", "", "| 选股因子 | 有益的排雷器 |", "|---|---|"]
     for n, ms in out["pairing"].items():
         L.append(f"| {n} | {', '.join(ms) or '—'} |")
@@ -274,7 +276,7 @@ def to_markdown(out):
                  + f"；按参数规则选 **{h['picked']}**（{h['rule']}）。")
     if "report" not in out:
         L.append(f"- {out.get('verdict_note')}")
-        return "\n".join(L) + "\n"
+        return "\n".join(L + [""] + _direction_table(out)) + "\n"
     L += [f"- 合成总策略的排雷层：L1 + {', '.join(out['composite_mines']['chosen']) or '无'}。", ""]
     for w, r in out["report"].items():
         L += [f"## {w}", "", "| K | H | 平均年化超额 | 最差相位年化超额 | 最差相位 |", "|---|---|---|---|---|"]
@@ -330,7 +332,17 @@ def to_markdown(out):
         if "E38" in hk and hk["E38"].get("note"):
             L.append(f"- E38：{hk['E38']['note']}。")
         L.append("")
-    return "\n".join(L) + "\n"
+    return "\n".join(L + _direction_table(out)) + "\n"
+
+
+def _direction_table(out):
+    """补充二十六：逐条列出每个因子的方向和来源（冻结文件 / 默认 +1）。"""
+    if not out.get("directions"):
+        return []
+    names = {"frozen": "冻结文件", "default+1": "默认 +1"}
+    L = ["## 因子方向（补充二十六）", "", "| 因子 | 方向 | 来源 |", "|---|---|---|"]
+    L += [f"| {n} | {v['direction']:+d} | {names.get(v['source'], '调用方给定')} |" for n, v in out["directions"].items()]
+    return L + [""]
 
 
 def main(argv=None, loader=None, **kw):

@@ -2,7 +2,7 @@
  "_说明": "合成器（SO-20261018-01 三.1）与冲突矩阵（三.0）的配置，按审查方 R-20261018-03（docs/review/RULINGS.md，回答 COMBINER_SPEC_DRAFT 第 5 节）和 R-20261018-02（参数规则）写定，在看任何 W3 结果之前提交。描述性运行，不记 trial；ZSCAN 名单是在 2020–2025 全样本上挑出来的，这里的结果全部是样本内，只用来检查代码、不作为证据。真实数据由 Zcode 在本机运行；云端只用合成数据。",
  "rulings": "R-20261018-02, R-20261018-03（main c38dc15）, R-20261018-05（main 55f7a60）, 补充十八（审查方）",
  "windows": {"W2": ["20200102", "20211231"], "W3": ["20220104", "20231229"]},
- "direction_audit": {"status": "pending", "note": "补充二十二：a191_095 的方向可能与 ZSCAN 实际买入的一端相反（SURVIVORS_SPEC 标 +1；ZSCAN 按冻结方向乘、降序买入；SO-02 W2 IC −0.078、方向 −1）。结论出来之前 scripts/combiner_run.py 拒绝在真实数据上运行；审查方裁定后改为 cleared。"},
+ "direction_audit": {"status": "cleared", "note": "补充二十六：Zcode 核实 ZSCAN 各网格脚本都用 frozen.get(名字, +1)，52 条存活因子里 42 条不在冻结文件中、按 +1 运行；SURVIVORS_SPEC 的方向列有 17 条不符，已作废（main ab84050）。方向来源改为 frozen.get(名字, +1)，去掉与 SURVIVORS_SPEC 一致的检查，保留 s4_mv 排序方向检查。"},
  "param_rule": {
   "text": "R-20261018-02：平区间内取中心，朝衰减较慢的一侧偏一档；不选峰值。只用 W2 定参，W3 只报告。规则在看 W3 结果之前写进配置并提交。规则选出的值恰好等于峰值时接受（规则是确定性的，R-20261018-03 第 5 条）。",
   "flat_definition": "平区间 = 包含最大值、且每一档都 ≥ max(0, 0.5 × 最大值) 的最长连续档；中心 = 平区间中间那一档（偶数档时中心落在两档之间，取衰减较慢一侧的那档，两侧相同取小的那档）；衰减较慢的一侧 = 平区间两端外一档指标较高的一侧，一端是网格边界时不偏；偏一档后仍须在平区间内；没有正值时不选（R-20261018-03 第 5 条：照草案）。",
@@ -12,9 +12,9 @@
  "selectors": {
   "source": "docs/zscan/SURVIVORS_SPEC.md 第一节全部 52 条（R-20261018-03 第 2 条）；各自的 H* 取 docs/zscan/EXCESS_FLOORS.md 主表（两份名单必须一致，不一致报错）",
   "include": "全部 52 条，组内等权、组间等权，不按表现挑",
-  "direction_source": "SURVIVORS_SPEC 的“方向”列，乘在 compute 输出上",
-  "direction_check": "Zcode 10-18 R148 确认：方向列 = ZSCAN 冻结方向文件（out/research/zscan_frozen_signs.json、zscan_strata_frozen_signs.json）里乘在 compute 输出上的乘子",
-  "mine_directions": "排雷因子（MINE_ROSTER、L1）的方向取 ZSCAN 冻结方向文件，与 ZSCAN 相同用 frozen.get(名字, 1)（文件里没有的按 +1，报告里逐条列出）；冻结文件一个都没有就拒绝运行；与 SURVIVORS_SPEC 的方向不一致就拒绝运行"
+  "direction_source": "补充二十六：与 ZSCAN 相同，frozen.get(名字, +1)（冻结方向文件 out/research/zscan_frozen_signs.json、zscan_strata_frozen_signs.json），乘在 compute 输出上；报告逐条列出方向和来源（冻结文件 / 默认 +1）",
+  "direction_check": "SURVIVORS_SPEC 的方向列已作废（补充二十六），不再核对；保留 s4_mv 排序方向检查（s4_mv × 方向与 total_mv 的 Spearman < −0.9、前 10 名市值低于池中位数），不通过拒绝运行",
+  "mine_directions": "排雷因子（MINE_ROSTER、L1）同样取 frozen.get(名字, +1)；冻结文件一个都没有就拒绝运行"
  },
  "ranking": {
   "rank_universe": "全 A 股去北交所（科创板、创业板、主板），其余过滤与主板股票池相同；只用于截面排名（百分位、相关）",

@@ -69,7 +69,8 @@ def check_selectors_match(selectors, survivors=None):
 
 
 def parse_directions(text=None):
-    """SURVIVORS_SPEC.md 各表的“方向”列：{因子: ±1}。"""
+    """SURVIVORS_SPEC.md 各表的“方向”列：{因子: ±1}。补充二十六：这一列已作废（17 条与 ZSCAN 实际运行不一致），合成器的方向
+    改由 resolve_directions 取 frozen.get(名字, +1)；本函数只留作对照，不参与运行。"""
     text = _read(SURVIVORS_PATH) if text is None else text
     return {m.group(1): int(m.group(2)) for m in
             re.finditer(rf"^\| ({_NAME}) \| [^|]+ \| ([+-]1) \|", text, re.M)}
@@ -305,40 +306,20 @@ def load_frozen_signs(paths):
     return frozen, found
 
 
-def resolve_directions(spec, frozen, selectors, mine_names):
-    """方向。ZSCAN 的所有脚本都是 score = compute 输出 × frozen.get(名字, 1)，再按 score 降序买前 K 名（补充二十二核对）：
-    **实际买入的一端由冻结方向文件决定**。SURVIVORS_SPEC 的方向列与它不一定一致——W2 判定为 sign_flip 的因子（事先方向 +1、
-    W2 IC 显著为负）冻结为 −1，而 SURVIVORS_SPEC 至少把 a191_095、a191_070、a191_179 列成了 +1（与 SO-02 LIB_W2_RESULTS 的
-    方向 −1 不一致）。所以：
-    - 选股因子：必须在冻结文件里，并且与 SURVIVORS_SPEC 一致；不在冻结文件里或不一致 → 报错（不静默用 +1）；
-    - 排雷因子（MINE_ROSTER、L1）：与 ZSCAN 相同，取 frozen.get(名字, 1)——冻结文件里没有的按 +1，全部列进 defaulted，
-      报告里写明；SURVIVORS_SPEC 里也有方向、但与冻结文件不一致 → 报错。
-    返回 (方向 dict, defaulted 列表)。"""
-    out, bad, missing, defaulted = {}, [], [], []
-    for n in selectors:
-        if n not in spec:
-            raise KeyError(f"SURVIVORS_SPEC 里没有选股因子 {n} 的方向")
-        if n not in frozen:
-            missing.append(n)
-        elif frozen[n] != spec[n]:
-            bad.append((n, spec[n], frozen[n]))
-        out[n] = spec[n]
-    for n in mine_names:
-        d = int(frozen.get(n, 1))
-        if n not in frozen:
-            defaulted.append(n)
-        if n in spec and spec[n] != d:
-            bad.append((n, spec[n], d))
-        if n in out and out[n] != d:
-            bad.append((n, out[n], d))
-        out[n] = d
-    if bad:
-        raise ValueError(f"SURVIVORS_SPEC 的方向与 ZSCAN 冻结方向不一致（因子, spec, frozen）：{sorted(set(bad))}"
-                         f"——ZSCAN 实际买入的一端由冻结方向决定（补充二十二），拒绝运行")
-    if missing:
-        raise ValueError(f"这些选股因子不在 ZSCAN 冻结方向文件里：{missing}——ZSCAN 对它们用的是默认 +1，"
-                         f"与 SURVIVORS_SPEC 的方向是否一致无法核对（补充二十二），拒绝运行")
-    return out, sorted(set(defaulted))
+def resolve_directions(frozen, names):
+    """方向（补充二十六，审查方）：与 ZSCAN 的所有网格脚本相同，取 frozen.get(名字, +1)——乘在 compute 输出上，再按分数降序
+    买前 K 名（排雷器取最低）。Zcode 核实：52 个存活选股因子里 42 个不在冻结文件里，ZSCAN 按 +1 运行；SURVIVORS_SPEC 的
+    方向列有 17 条与实际运行不一致，已作废（main ab84050），这里不再读它。
+    返回 (方向 dict, 来源 dict)：来源是 "frozen"（冻结文件）或 "default+1"（不在冻结文件里，按 +1）。"""
+    dirs, src = {}, {}
+    for n in names:
+        if n in dirs:
+            continue
+        if n in frozen:
+            dirs[n], src[n] = int(frozen[n]), "frozen"
+        else:
+            dirs[n], src[n] = 1, "default+1"
+    return dirs, src
 
 
 def check_sort_direction(base, U, name="s4_mv", days=5):
