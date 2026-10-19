@@ -3,6 +3,7 @@
 
     python scripts/export_research_snapshot.py --out <目录> [--pilot] [--chunk-rows N]
     python scripts/export_research_snapshot.py --check-only      # 只扫描，不写任何文件
+    python scripts/export_research_snapshot.py --format 3 --out <目录> [--skip-extra-tables]   # 快照 v3
 
 - 只导出设计期 20200102..20231229 的数据；family 固定为 research_snapshot，读取全部经过 S10 守卫；
   v2：daily 另导出 pre_close、vol、amount，新增 adj_factor 表；价格网格仍从 20200102 开始，没有预热段
@@ -11,6 +12,9 @@
 - --check-only：只连本机库，按导出时同样的过滤和校验规则一次性扫描所有表、所有日期列，输出每个表各日期列的
   最大值、越线行数（剔除前 / 剔除后）、会被剔除的行数和 validate_frame 会报的错，不写任何文件；
 - --pilot：只导出一个约 50MB 的 base_grids 样本文件 + MANIFEST.json，用来试通上传和下载；
+- --format 3（SO-20261018-01 补充 10-18 02:55）：另导出创业板、科创板 2020–2023 的行情网格（只用于横截面排名，不进交易
+  股票池），以及 E20、E26 需要的表（列名写在 vinf/data/snapshot_v3_tables.json，以 Zcode 从本机库确认的为准；还是占位时
+  拒绝，--skip-extra-tables 先只导出行情部分）；
 - 输出目录不能已存在（快照只写一次，不覆盖）。上传到数据仓库 lemonruki/V_infinity_data 由 Zcode 完成；
   代码仓库不放任何数据文件。
 """
@@ -30,6 +34,9 @@ def main(argv=None, con=None, loader=None):
     ap.add_argument("--pilot", action="store_true", help="只导出约 50MB 的样本文件，试通上传和下载")
     ap.add_argument("--chunk-rows", type=int, default=None,
                     help="原始表每批读取的行数（也是分片的最大行数），默认 500000；内存紧张时调小")
+    ap.add_argument("--format", type=int, choices=(2, 3), default=2, help="快照格式（默认 2；3 = 另含只用于排名的创业板、科创板）")
+    ap.add_argument("--v3-tables", default=None, help="v3 新增表的列清单（默认 vinf/data/snapshot_v3_tables.json）")
+    ap.add_argument("--skip-extra-tables", action="store_true", help="v3：新增表的列名还没确认时，先只导出行情部分")
     a = ap.parse_args(argv)
     if not a.check_only and not a.out:
         ap.error("需要 --out（或者用 --check-only 只扫描）")
@@ -42,7 +49,7 @@ def main(argv=None, con=None, loader=None):
     t0 = time.time()
     if a.check_only:
         try:
-            rep = X.check_only(con, family=X.FAMILY, loader=loader, **kw)
+            rep = X.check_only(con, family=X.FAMILY, loader=loader, version=a.format, v3_tables_path=a.v3_tables, **kw)
         finally:
             if own:
                 con.close()
@@ -50,7 +57,8 @@ def main(argv=None, con=None, loader=None):
         print(f"[check-only] {time.time() - t0:.0f}s", flush=True)
         return 0 if rep["ok"] else 1
     try:
-        m = X.export(con, a.out, family=X.FAMILY, loader=loader, pilot=a.pilot, **kw)
+        m = X.export(con, a.out, family=X.FAMILY, loader=loader, pilot=a.pilot, version=a.format,
+                     v3_tables_path=a.v3_tables, skip_extra_tables=a.skip_extra_tables, **kw)
     finally:
         if own:
             con.close()

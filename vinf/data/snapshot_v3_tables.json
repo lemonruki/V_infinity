@@ -1,0 +1,46 @@
+{
+ "_说明": "快照 v3 新增的表（E20 指数调入调出、E26 盈利质量）。列名以 Zcode 从本机库确认的为准，云端不猜：表与键列见 docs/zscan/SNAPSHOT_V3_CHECKLIST.md 第二节（2026-10-18 查自本机库）；balancesheet.total_assets/total_liab/total_hldr_eqy_exc_min_int、cashflow.n_cashflow_act 见 docs/SCHEMA.md 财务三表“研究常用”列；cashflow.net_profit 见清单第二节列名；fina_indicator.grossprofit_margin（毛利率，E26 用；不是 gross_margin 毛利金额）由 Zcode 10-18 确认本机库有这一列（审查方补充四第 4 条）。单位：三表为元；grossprofit_margin 为 %；index_weight.weight 为百分比（0–100）。本机库里缺任何一列时导出报错（不静默跳过）。columns 为 null 或含“待”时 v3 导出拒绝执行（除非 skip_extra_tables=True，MANIFEST 记下跳过的表）。rule：fin = 财报类（COALESCE(f_ann_date, ann_date) 在 [20170101, 20231229]，ann_date ≤ 20231229）；ann = 按 ann_date；trade = 按 trade_date ∈ [20200102, 20231229]。",
+ "balancesheet": {
+  "rule": "fin",
+  "columns": [
+   "ts_code",
+   "ann_date",
+   "f_ann_date",
+   "end_date",
+   "report_type",
+   "total_assets",
+   "total_liab",
+   "total_hldr_eqy_exc_min_int"
+  ]
+ },
+ "cashflow": {
+  "rule": "fin",
+  "columns": [
+   "ts_code",
+   "ann_date",
+   "f_ann_date",
+   "end_date",
+   "report_type",
+   "net_profit",
+   "n_cashflow_act"
+  ]
+ },
+ "fina_indicator": {
+  "rule": "fin",
+  "columns": [
+   "ts_code",
+   "ann_date",
+   "end_date",
+   "grossprofit_margin"
+  ]
+ },
+ "index_weight": {
+  "rule": "trade",
+  "columns": [
+   "index_code",
+   "con_code",
+   "trade_date",
+   "weight"
+  ]
+ }
+}
