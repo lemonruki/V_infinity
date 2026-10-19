@@ -87,13 +87,15 @@ def parse_mines(text=None):
 
 
 def feature(name):
-    """在主登记表、因子库、ZSCAN 的两个独立登记表里找同名特征；找不到就报错（不猜）。"""
+    """在主登记表、因子库、ZSCAN 的三个独立登记表（strata、batch3、technical）里找同名特征；找不到就报错（不猜）。
+    zscan_technical 与 ZSCAN 本机原版逐字相同（MINE_ROSTER 主列的 tech_gap_ret 在这里）。"""
     from . import library as L
     from . import registry as R
     from . import zscan_batch3 as Z3
     from . import zscan_strata as ZS
+    from . import zscan_technical as ZT
     L.load_all()
-    for reg in (L.LIB_REGISTRY, ZS.STRATA_REGISTRY, Z3.BATCH3_REGISTRY):
+    for reg in (L.LIB_REGISTRY, ZS.STRATA_REGISTRY, Z3.BATCH3_REGISTRY, ZT.TECH_REGISTRY):
         if name in reg:
             return reg[name]
     try:
