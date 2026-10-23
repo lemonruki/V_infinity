@@ -59,8 +59,7 @@ def rebuild_a1016_inputs(con, start="20200309", end="20260930", calendar_dates=N
     # relay daily 非 BJ（runner 数据链无北交所）；范围放宽到窗口暖期起点前
     warmup_start = dates[max(0, di.get(start, 0) - 64)]
     daily = pd.read_sql_query(
-        "SELECT ts_code, trade_date, open, close, vol FROM daily "
-        "WHERE ts_code NOT LIKE '%.BJ' AND trade_date>=? AND trade_date<=?",
+        "SELECT d.ts_code, d.trade_date, d.open, d.close, d.vol FROM daily d WHERE d.ts_code IN (SELECT DISTINCT ts_code FROM daily WHERE ts_code NOT LIKE '%.BJ') AND d.ts_code NOT LIKE '%.BJ' AND d.trade_date>=? AND d.trade_date<=?",
         con, params=[warmup_start, end])
     daily["code"] = daily.ts_code.str[:6]
     for c in ("open", "close", "vol"):

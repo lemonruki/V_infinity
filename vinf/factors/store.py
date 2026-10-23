@@ -242,9 +242,7 @@ def _hfq_trio_on_axis(con, axis, df):
     数组行序 = 当日 df 按代码升序后的顺序。"""
     a0, a1 = axis[0], axis[-1]
     px = pd.read_sql_query(
-        "SELECT d.ts_code, d.trade_date, d.close, a.adj_factor FROM daily d "
-        "LEFT JOIN adj_factor a ON d.ts_code=a.ts_code AND d.trade_date=a.trade_date "
-        "WHERE d.ts_code NOT LIKE '%.BJ' AND d.trade_date>=? AND d.trade_date<=?",
+        "SELECT d.ts_code, d.trade_date, d.close, a.adj_factor FROM daily d LEFT JOIN adj_factor a ON d.ts_code=a.ts_code AND d.trade_date=a.trade_date WHERE d.ts_code IN (SELECT DISTINCT ts_code FROM daily WHERE ts_code NOT LIKE '%.BJ') AND d.ts_code NOT LIKE '%.BJ' AND d.trade_date>=? AND d.trade_date<=?",
         con, params=[a0, a1])
     if px.empty:
         return {}
