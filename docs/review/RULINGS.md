@@ -185,3 +185,15 @@ GPT 在 2b 正文中发现：生产目录的 `vinf/research/protocol.py` 没有 
    - 判断生产守卫是否仍保留“按 study/purpose 首个匹配写回”的旧缺陷，影响哪些条目（计次条目 max_uses>0 受影响，-1 的不受影响）；
    - 给出部署方案。部署属于守卫变更，须用户 AUTH，并由审查方核对。
 3. 2b 批 PR 正文通过。它如实披露了兼容缺口，可以开 PR，但合并以后也不得宣称“生产登记工具验收通过”。
+
+## R-20261024-20 RUN_REFERENCE 使用 shadow 树旧 protocol 的一次性例外
+G0-8 查明：RUN_REFERENCE 子进程加载的是 `vinf_shadow_wt\vinf\research\protocol.py`（sha 26098882…，旧版），不是 7e358d39。按 R-19 第 1 条，本应停止。审查方批准一次性例外，理由如下：
+- SHADOW-R16 条目是 `max_uses=-1`，读取走 guard_range 路径，不经过旧版“首个匹配计次写回”这条有缺陷的路径。
+- G0-8 已确认新旧版本的 range 判定和 allowed_modules 判定没有差异。
+- study 唯一，不存在“同键多个 open”的问题。
+条件：
+1. 例外只适用于 SHADOW-R16 的 RUN_REFERENCE，不能推广到其他条目，也不能推广到生产目录里的 registry_tool。
+2. 运行前，Zcode 实测子进程的 protocol `__file__` 与 sha，必须等于 26098882…；与 GPT 的静态结论不一致就停止。
+3. 运行后，unseal_log 必须出现本次运行的新记录，小注册表除 R-17 预期之外不得有任何变化（对比前后 sha）。缺记录或出现意外变化，按事故上报，重建结果作废。
+4. INSTALL 仍按 R-19 执行，即使用副本树中的 7e358d39 版。
+5. G0-8 的部署方案（生产 protocol 与 shadow protocol 分开部署）审查方另行审核。另外，新旧版 `check_holdout_access` 都没有实现 `max_uses=-1` 的语义（`used>=mu`），这一点并入部署方案，作为待裁定项单列，本次不改。
