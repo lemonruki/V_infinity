@@ -168,3 +168,5 @@ GPT 提交的候选条目（range 20261019..20261023，max_uses=1）原则上同
 3. **字段**：除候选已列的 8 个字段外，再加对照池重建所需的字段：`daily_basic.total_mv`、ST 状态（namechange / stock_basic）、上市与退市日期。对照池按 CLAUDE.md 红线 7 的原文独立重建，不导入影子运行代码；重建出的对照池与运行视图之间的差异写入差分表。
 4. **用途**：仅限前推运行重建，不得用于研究、选参或因子设计。输出只进 `vinf_shadow_wt` 下的审计目录。
 5. **执行**：须用户签发 `AUTH:SHADOW-R16-UNSEAL`；签发后由 Zcode 用 `scripts/registry_tool.py` 新增条目，dry-run 差异先交审查方核对，再正式写入。安装目标的 sha 必须等于 GPT 冻结的 sha。
+
+- 2026-10-24 15:49 用户签发 `AUTH:SHADOW-R16-UNSEAL`（范围与条件见 R-20261024-17）。
