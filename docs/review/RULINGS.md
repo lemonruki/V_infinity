@@ -219,3 +219,6 @@ G0-8 查明：RUN_REFERENCE 子进程加载的是 `vinf_shadow_wt\vinf\research\
 ## R-20261024-23 G0-4 关闭；G0-7 范围补充
 1. **G0-4 closed。** 审查方核对 result.json（sha d1fd7f57…）：两个账户 plans、fills、内嵌 state 投影在执行前后的 sha 与字节数逐项相等；只新增两份 gaps.jsonl；ledger_repo 提交 a8f48105，父提交 b92a1fe，未推送。
 2. **G0-7 补充**：影子在非交易日因 a1016_gate 拒绝而 exit 4，与 10-22 真实断链的退出码相同，告警无法区分两者。影子代码冻结，不改。由运维复核端（Zcode 22:12 复核，或 G0-7 告警脚本）按交易日历分类：非交易日 exit 4 记为 `expected_non_trade_day`，交易日 exit 4 记为 `chain_break` 并告警用户。此项并入 G0-7 的小 PR。
+
+## R-20261024-24 轻量任务内存门槛放宽（夜间不阻塞 G2）
+任务书第 1 节第 4 条补充：在禁区时段之外，可用内存 ≥2.5GB 且预计峰值 ≤500MB 的合成测试允许运行；23:30 db_maintenance 前后 10 分钟内不运行。生产与重型任务的门槛不变。
