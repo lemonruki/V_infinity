@@ -170,3 +170,8 @@ GPT 提交的候选条目（range 20261019..20261023，max_uses=1）原则上同
 5. **执行**：须用户签发 `AUTH:SHADOW-R16-UNSEAL`；签发后由 Zcode 用 `scripts/registry_tool.py` 新增条目，dry-run 差异先交审查方核对，再正式写入。安装目标的 sha 必须等于 GPT 冻结的 sha。
 
 - 2026-10-24 15:49 用户签发 `AUTH:SHADOW-R16-UNSEAL`（范围与条件见 R-20261024-17）。
+
+## R-20261024-18 接受 SHADOW-R16 dry-run 差异
+- DIFF.json（sha c26947c5…）已核对：在副本上 34 条变 35 条，原有条目全部保留，live 文件未被改动；新增条目的各字段符合 R-17。`max_uses=-1` 是守卫约定的“不限次”（见 test_registry_entry_id），由脚本按日 token 限制为每天 1 次。**接受，review-ref = R-20261024-18。**
+- registry_tool 的来源：PR #32 合入的是 `claude/so02-longrun`，并未部署到生产。现确认使用 d8f8447 版本，sha256 = `0f255865c956372f63e8828cdfdb09341cf672048a3c666c48c065977ede93e9`。安装前 Zcode 须核对交付包里那份副本的 sha 等于此值，不等就停。之后把它固定放在 `D:\stockdb\vinf_factors\scripts\registry_tool.py`，作为唯一入口，归入 [生产] 第 2b 批，与 run_bars5m_qa.cmd 一同补 PR。
+- PR #41 已核对，同意由用户合并。
