@@ -236,3 +236,23 @@ G0-8 查明：RUN_REFERENCE 子进程加载的是 `vinf_shadow_wt\vinf\research\
 发布 `docs/review/ZCODE_TASKS_20261025.md`（Z1 旧引擎差分基线、Z2 E 卡数据可行性普查、Z3 因子相关矩阵）。
 Z2 获得数据读取的有限例外：只读，只做聚合，日期上限 20231229，不导出行级数值。这是 E 卡设计前的可行性检查，不计入试验预算。
 GPT 不增加新任务，主力仍放在 G2。
+
+## R-20261025-27 Z2 普查结论：非价量 E 卡的可行性
+原件：`FEASIBILITY_CENSUS_20261025\census.csv`（sha eb5501f9…），审查方已核对。
+
+| E 卡 | 数据 | 判定 | 依据 / 限制 |
+|---|---|---|---|
+| E26 盈利质量 | income / balancesheet / cashflow | **可行，第一优先** | ann_date 与 f_ann_date 非空率均为 100%；自然键重复仅 0.14%–0.22%，说明修订版基本没有保留，须登记 `current_as_pit`（重述值有前视风险）。可得时点用 f_ann_date，公告当日视为盘后可得，次日才可用 |
+| E6 业绩预告漂移 | forecast、express | **可行，第一优先** | ann_date 100%，2019–2023 年覆盖完整 |
+| E7 增减持 / E12 回购 | stk_holdertrade、repurchase | 可行，第二优先 | ann_date 100%。注意区分计划、进展、完成三种公告，同一事件只在首次公告日记一次 |
+| 股东结构 | top10_holders | 可行，第三优先 | 季度数据，按 ann_date 才可用 |
+| E2/E3/E9/E13 资金与披露 | moneyflow、margin_detail、top_list、block_trade | 可行，第三优先 | moneyflow 覆盖接近全市场；它是供应商根据成交估算的，本质仍属价量信息，独立性有限 |
+| E8 解禁 | share_float | **待核** | 2019 年仅 379 只、2020 年 1965 只，2021 年起才有 2200 只以上，2019–2020 年疑似采集不全。核实以前只能用 2021–2023 年 |
+| E21 披露延迟 | disclose_date | **不可行** | 表不存在，须先采集（Tushare 接口权限另行核实） |
+| E20 指数事件 | index_weight | **不可行** | 只有月度快照，没有公告日 |
+
+待核两项（交 GPT 的 G2，按重要性门槛处理）：
+1. fina_indicator 自然键重复 46.6%：是多版本修订（对 PIT 有价值），还是重复入库（需去重）？抽 20 组重复键，比较 ann_date 与数值是否相同。
+2. share_float 在 2019–2020 年覆盖偏低：与 stock_basic 中当年存在限售股的股票数比较。
+
+E 卡设计顺序：**E26 → E6 → E7/E12 → 其余**。预注册草稿由审查方在 G2-MVP 发布版完成后撰写，届时引用发布版 manifest；在此之前不计算任何收益。
