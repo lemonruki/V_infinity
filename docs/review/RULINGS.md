@@ -175,3 +175,13 @@ GPT 提交的候选条目（range 20261019..20261023，max_uses=1）原则上同
 - DIFF.json（sha c26947c5…）已核对：在副本上 34 条变 35 条，原有条目全部保留，live 文件未被改动；新增条目的各字段符合 R-17。`max_uses=-1` 是守卫约定的“不限次”（见 test_registry_entry_id），由脚本按日 token 限制为每天 1 次。**接受，review-ref = R-20261024-18。**
 - registry_tool 的来源：PR #32 合入的是 `claude/so02-longrun`，并未部署到生产。现确认使用 d8f8447 版本，sha256 = `0f255865c956372f63e8828cdfdb09341cf672048a3c666c48c065977ede93e9`。安装前 Zcode 须核对交付包里那份副本的 sha 等于此值，不等就停。之后把它固定放在 `D:\stockdb\vinf_factors\scripts\registry_tool.py`，作为唯一入口，归入 [生产] 第 2b 批，与 run_bars5m_qa.cmd 一同补 PR。
 - PR #41 已核对，同意由用户合并。
+
+## R-20261024-19 生产 protocol 落后于 #32：先查清，再登记
+GPT 在 2b 正文中发现：生产目录的 `vinf/research/protocol.py` 没有 registry_tool 需要的 `registry_for_file`、`verify_chain`、`commit_registry` 等函数。这说明 #32 的守卫和协议修复（包括按 id 写回）**也没有部署到生产**。
+1. **17:32 的 INSTALL 和 RUN 可以照常执行，但须加一道前置条件**：Zcode 先报告 INSTALL_REGISTER 和 RUN_REFERENCE 实际 import 的 `vinf.research.protocol` 路径和 sha256。只有它来自 d8f8447 一脉，才继续执行。d8f8447 版 protocol.py 的 sha256 为 `7e358d39ba1bdc3c77767dbb6b36a4ad73b8ba9283b7855b8fd79518b938ecd6`；如果是后续提交的版本，须报出提交号，审查方核对后再执行。生产目录的旧 protocol 只要出现在这条调用路径上，就立即停止。
+2. **新增 G0-8（GPT，截止 10-31，只读调查）**：
+   - 对比生产 protocol 与 so02-longrun 最新版本的差异；
+   - 列出生产链上每个调用 `check_holdout_access` 的地方，及其实际 import 的路径；
+   - 判断生产守卫是否仍保留“按 study/purpose 首个匹配写回”的旧缺陷，影响哪些条目（计次条目 max_uses>0 受影响，-1 的不受影响）；
+   - 给出部署方案。部署属于守卫变更，须用户 AUTH，并由审查方核对。
+3. 2b 批 PR 正文通过。它如实披露了兼容缺口，可以开 PR，但合并以后也不得宣称“生产登记工具验收通过”。
