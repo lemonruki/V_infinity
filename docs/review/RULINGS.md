@@ -215,3 +215,7 @@ G0-8 查明：RUN_REFERENCE 子进程加载的是 `vinf_shadow_wt\vinf\research\
 3. **G0 剩余工作**只有 G0-3（索引清理 PR）、G0-7（内存告警小 PR）、G0-4 执行和 G0-8 部署方案，工作量都小。**G2-MVP 是关键路径，从现在起每天的主力工时放在 G2**；明日日报中的 G2-1 至 G2-6 须逐项写明当前子步骤，不再笼统写“进行中”。
 
 - 2026-10-24 20:16 用户签发 `AUTH:G0-4-GAPS`；授权合并 #40/#41/#42，审查方于 20:17 合并（main 47d2f54）。#42 中 run_bars5m_qa.cmd 的 Git blob sha 为 bc22cd6b…，物理文件为 3a7ae752…，差异来自行尾 CRLF/LF 转换，两者不是同一个哈希。
+
+## R-20261024-23 G0-4 关闭；G0-7 范围补充
+1. **G0-4 closed。** 审查方核对 result.json（sha d1fd7f57…）：两个账户 plans、fills、内嵌 state 投影在执行前后的 sha 与字节数逐项相等；只新增两份 gaps.jsonl；ledger_repo 提交 a8f48105，父提交 b92a1fe，未推送。
+2. **G0-7 补充**：影子在非交易日因 a1016_gate 拒绝而 exit 4，与 10-22 真实断链的退出码相同，告警无法区分两者。影子代码冻结，不改。由运维复核端（Zcode 22:12 复核，或 G0-7 告警脚本）按交易日历分类：非交易日 exit 4 记为 `expected_non_trade_day`，交易日 exit 4 记为 `chain_break` 并告警用户。此项并入 G0-7 的小 PR。
