@@ -44,3 +44,26 @@ build/
 # --- 本机 ---
 Thumbs.db
 .DS_Store
+# R-20261024-09 §2 — supplement to GitHub main .gitignore; proposal only.
+# Keep scripts/, vinf/, config/, docs/ and tests/ visible.
+/.pipcache/
+/sample/
+/accounts/
+/reports/security/
+/review/evidence/
+/review/outbox/HANDOFF_*.md
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.duckdb
+*.duckdb.wal
+*.arrow
+*.feather
+*.npz
+*.pyo
+*.g0native_*
+*.g0stage_*
+
+# Root output/log/eval/ledger patterns already exist on GitHub main.
+# No global *.json/*.md rule: frozen configs, specifications and fixtures stay visible.
