@@ -443,3 +443,10 @@ R1 重扫的是因子仓中**已有**的全部公式（价量为主），不是�
 3. **评估**：并入重扫流水线作为 R1-new 家族，用 V-EVAL 同口径评估（集中与宽倾斜两种持仓、同市值匹配），在 W0 与 W2 上做，W3 只报告。方向先验事前写死，不按结果翻转。
 4. MF1 直接使用 F-NEW 加上 R1 中的价量风险控制项作为特征，不再另造特征。
 5. 顺序：v2 发布（W0 数据）→ F-NEW → R1-new 评估 → MF1。
+
+## R-20261027-52 v2 的 W0 接入：核准方案（待用户签两项 AUTH）
+GPT 的 V2 包（ACCESS_AND_SCOPE.md）已审：没有偷换守卫，也没有手写注册表，处理正确。裁定如下：
+1. **登记工具的兼容问题不必等 G0-8 部署**：沿用 R-18 / R-20 的先例。新增条目使用 R-18 交付包中的副本树工具（`registry_cli_d8f8447`，tool sha 0f255865…，protocol sha 7e358d39…）。流程照旧：dry-run → 差异原文 → 正式写入。**预授权**：dry-run 差异只新增 1 条，且字段完全等于 ACCESS_AND_SCOPE 所列（id=V2-W0-RELEASE-2016-2019、study=v2_release_w0、purpose=w0_research、range=20160101..20191231、max_uses=-1、allowed_modules=[scripts.v2_w0_access]），其余条目一字不变的，Zcode 可直接正式写入，事后交差异原文。差异有任何偏离，就停下送审。
+2. **桥接脚本** `access_bridge_candidate.py` 安装到 `vinf_factors\scripts\v2_w0_access.py`。安装前核对 sha 与 GPT 冻结值一致。它走现行 guard_range 路径，用的是 -1 条目，不经过旧版计次写回缺陷（同 R-20 的理由）。允许的入口按 GPT 列出的白名单。
+3. **2015-06 至 2015-12 预热段**：R-46 中已作为“仅预热”列出，但用户的 AUTH 只写了 2016–2019。为避免越权，另请用户签发 `AUTH:W0-WARMUP-2015H2`。未签之前，v2 只覆盖 2016–2023，2016 年初需要回看窗口的因子按缺失处理（由 GPT 在 manifest 中写明）。
+4. 安装与写入属于实际权限变更，需要用户签发 `AUTH:V2-W0-ACCESS`。签发后执行顺序：安装桥接 → 写入条目 → RUN_COLLECT_W0 → RUN_BUILD_V2。之后由 GPT 交 Q13 的 v2 准入扩展。
