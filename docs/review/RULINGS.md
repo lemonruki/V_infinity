@@ -450,3 +450,5 @@ GPT 的 V2 包（ACCESS_AND_SCOPE.md）已审：没有偷换守卫，也没有�
 2. **桥接脚本** `access_bridge_candidate.py` 安装到 `vinf_factors\scripts\v2_w0_access.py`。安装前核对 sha 与 GPT 冻结值一致。它走现行 guard_range 路径，用的是 -1 条目，不经过旧版计次写回缺陷（同 R-20 的理由）。允许的入口按 GPT 列出的白名单。
 3. **2015-06 至 2015-12 预热段**：R-46 中已作为“仅预热”列出，但用户的 AUTH 只写了 2016–2019。为避免越权，另请用户签发 `AUTH:W0-WARMUP-2015H2`。未签之前，v2 只覆盖 2016–2023，2016 年初需要回看窗口的因子按缺失处理（由 GPT 在 manifest 中写明）。
 4. 安装与写入属于实际权限变更，需要用户签发 `AUTH:V2-W0-ACCESS`。签发后执行顺序：安装桥接 → 写入条目 → RUN_COLLECT_W0 → RUN_BUILD_V2。之后由 GPT 交 Q13 的 v2 准入扩展。
+
+- 2026-10-27 审查方签收 V-EVAL 真实验收：原件 result.json 核对无误，20/20 格与 Q10 一致，最大差 1.1e-15，单因子全网格 26 秒；evaluator sha da3bde95…，Q10 引擎 sha 3c3678c9…。重扫 R1–R9 的前置已满足。
