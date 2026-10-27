@@ -501,3 +501,11 @@ GPT 的 V2 包（ACCESS_AND_SCOPE.md）已审：没有偷换守卫，也没有�
 
 ## R-20261027-56 E 卡 V3：补齐公告事件、涨停生态、买卖点维度
 审查方承认此前的 E 卡体系缺少“公告事件”“涨停生态”“显式买卖点”三大维度（由用户举出的连板股案例暴露）。发布 `docs/review/E_CARDS_V3_CANDIDATES.md`。新增两项基础设施：D3 公告标题库（巨潮，2016–2023 年，只取标题和元数据）、D4 引擎路径相关退出（止盈、止损、移动止损、时间止损），以及 E-CC、E-BRK、E-FB、E-ABN、E-ON、E-EXIT 等卡。执行顺序见文件末尾。
+
+## R-20261028-57 F-NEW 缺表补齐（v2.1）；E_V3 不接入 W0
+1. **F-NEW 中 28 项 not_computable 的原因**：不是数据不存在，而是输入表还没有带着单位和时点合同进入已认证的发布版（见 F_NEW\SOURCE_GAPS.md）。缺的恰好都是“新信息”类因子：行业相对、股息、股本变化、回购增量、前十大股东、股东户数、质押、增减持、解禁、龙虎榜机构、大宗、两融。这些是 F-NEW 的价值所在，必须补齐。
+2. **合并为一个数据扩展包 v2.1**（同时覆盖 R-54 中 73 个旧因子缺的表）。新增表：index_member_all / index_member_hist（行业，current_as_pit）、dividend、pledge_stat、stk_holdernumber、top10_holders、stk_holdertrade、repurchase、share_float、top_inst、block_trade、margin_detail，以及 daily_basic 中的 total_share 和 float_share。期间与 v2 相同。
+   - **合同默认值（防卡死，不需要再请示）**：单位以 docs/SCHEMA.md 为准；SCHEMA 没写的，按 Tushare 官方文档的默认单位，并登记假设；可得时点取 ann_date，公告当日不可用；同一事件的多条进展只在首次公告日计入，后续进展只更新累计值，不重复累加，事件身份用 (ts_code, 计划日或首次公告日, 方向) 组合；行业用 current_as_pit，标注“非原版 PIT”。
+   - 验收按 Q6 标准：截断检查（新表 × 20 日）、覆盖报告、每表 30 条导出保真。
+   - 发布后：F-NEW 补算 28 项（FN43、FN45 仍然固定为 not_computable）；R1 补算 73 个因子。
+3. **E_V3 不接入 W0**：E-BRK、E-FB、E-ON、E-ABN 都是价量和涨停类信号。按 R-46，价量类受制度断点影响最大，只用 2020 年以后的数据（W2 选参、W3 报告）。所以不修改生产桥接，这四张卡直接按 W2/W3 计算。以后 D3 公告事件卡（E-CC 等）需要 W0 时，再单独申请把它们列入白名单。
