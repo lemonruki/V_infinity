@@ -11,9 +11,9 @@ from vinf.candidate_lane import lane as L
 def example(n=1):
     raw=dict(factor=dict(name='frozen_score',implementation_sha256='a'*64),direction=1,K=2,H=1,mode='fixed_1_over_K',
         fees=dict(model='proportional_per_side',rate='0'),pool=dict(contract_sha256='b'*64),
-        execution=dict(kernel_sha256=L.file_sha(ROOT/'vinf/candidate_lane/q10_kernel.py'),
-            implementation_sha256=L.file_sha(ROOT/'vinf/candidate_lane/lane.py'),units='Q10_hfq_100_units'))
-    c=dict(candidate_id='alpha_test',start='20200102',initial_cash='100000',
+        execution=dict(kernel_sha256=L.file_sha(ROOT/'vinf/candidate_lane/engine_v11.py'),
+            implementation_sha256=L.file_sha(ROOT/'vinf/candidate_lane/lane.py'),units='raw_100shares_hfq_total_return_units_v1.1'))
+    c=dict(candidate_id='alpha_test',start='20200102',initial_cash='300000',
         producer_contract_sha256='c'*64,review_approval_sha256='d'*64,
         **{k:dict(value=x,sha256=L.digest(x)) for k,x in raw.items()})
     sessions=['20200102','20200103','20200106','20200107','20200108']
@@ -38,11 +38,11 @@ class Candidate(unittest.TestCase):
         c,b=example();c['candidate_id']='main_300k'
         with self.assertRaisesRegex(ValueError,'reserved'):L.calculate(c,b,'20200108')
     def test_underfill_fixed_half_cash(self):
-        r=self.calc();self.assertEqual(r['daily']['cash'][0]['cash'],Decimal('50500'))
+        r=self.calc();self.assertEqual(r['daily']['cash'][0]['cash'],Decimal('150400'))
         self.assertEqual(r['held_names'],1)
     def test_equal_selected_full_investment(self):
         c,b=example(2);c['mode']=dict(value='equal_selected',sha256=L.digest('equal_selected'))
-        r=L.calculate(c,b,'20200108');self.assertEqual(r['daily']['cash'][0]['cash'],Decimal('1000'))
+        r=L.calculate(c,b,'20200108');self.assertEqual(r['daily']['cash'][0]['cash'],Decimal('0'))
     def test_remaining_pool_full_equal(self):
         c,b=example(2);c['mode']=dict(value='remaining_pool',sha256=L.digest('remaining_pool'))
         for r in b['universe']:r['score']=1
@@ -125,12 +125,12 @@ class Candidate(unittest.TestCase):
             p=Path(t)/'record.json';L.write_exclusive(p,{'v':1})
             with self.assertRaises(FileExistsError):L.write_exclusive(p,{'v':2})
             self.assertEqual(L.read(p),{'v':1})
-    def test_kernel_equals_accepted_q10_segments(self):
+    def test_kernel_equals_v11_reference_segments(self):
         import ast
-        source=(ROOT/'tests/fixtures/q10_accepted.py').read_text(encoding='utf-8')
-        self.assertEqual(L.file_sha(ROOT/'tests/fixtures/q10_accepted.py'),json.loads((ROOT/'docs/candidate_lane_SOURCE_MAP.json').read_text())['sha256'])
-        a=ast.parse(source);b=ast.parse((ROOT/'vinf/candidate_lane/q10_kernel.py').read_text())
-        for name in ('finite','lots','sellable','block','simulate'):
+        source=(ROOT/'tests/fixtures/q10_v11_accepted.py').read_text(encoding='utf-8')
+        self.assertEqual(L.file_sha(ROOT/'tests/fixtures/q10_v11_accepted.py'),json.loads((ROOT/'docs/candidate_lane_SOURCE_MAP.json').read_text())['sha256'])
+        a=ast.parse(source);b=ast.parse((ROOT/'vinf/candidate_lane/engine_v11.py').read_text())
+        for name in ('finite','lots','sellable','block','_simulate','simulate'):
             f=lambda tree:next(x for x in tree.body if isinstance(x,ast.FunctionDef) and x.name==name)
             self.assertEqual(ast.dump(f(a)),ast.dump(f(b)))
 

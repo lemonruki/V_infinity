@@ -1,0 +1,20 @@
+test_broad_first_holding_missing_close_uses_today_open (test_r83.R83.test_broad_first_holding_missing_close_uses_today_open) ... ok
+test_topK_reentry_after_full_exit_clears_old_mark (test_r83.R83.test_topK_reentry_after_full_exit_clears_old_mark) ... ok
+test_buy_is_raw_integer_lots_and_fees_raw_notional (test_v11.Engine.test_buy_is_raw_integer_lots_and_fees_raw_notional) ... ok
+test_constant_factor_scale_has_no_artificial_return (test_v11.Engine.test_constant_factor_scale_has_no_artificial_return) ... ok
+test_factor_one_equals_v1 (test_v11.Engine.test_factor_one_equals_v1) ... ok
+test_fraction_reference_blocks_and_delist (test_v11.Engine.test_fraction_reference_blocks_and_delist) ... ok
+test_fraction_reference_differential (test_v11.Engine.test_fraction_reference_differential) ... ok
+test_fractional_pool_512_names_fully_invested (test_v11.Engine.test_fractional_pool_512_names_fully_invested) ... ok
+test_no_future_signal_view (test_v11.Engine.test_no_future_signal_view) ... ok
+test_raw_price_lot_formula (test_v11.Engine.test_raw_price_lot_formula) ... ok
+test_reference_does_not_import_engines (test_v11.Engine.test_reference_does_not_import_engines) ... ok
+test_split_like_factor_change_no_nav_jump (test_v11.Engine.test_split_like_factor_change_no_nav_jump) ... ok
+test_truncated_engine_prefix (test_v11.Engine.test_truncated_engine_prefix) ... ok
+test_vector_against_Q12_fraction_each_phase (test_v11.Engine.test_vector_against_Q12_fraction_each_phase) ... ok
+test_vector_factor_one_equals_v1 (test_v11.Engine.test_vector_factor_one_equals_v1) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 19.066s
+
+OK

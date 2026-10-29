@@ -1,0 +1,62 @@
+{
+  "authority": "R83 user-approved W0 publication-quality count only",
+  "at": "2026-10-29T19:10:18.247478+00:00",
+  "period": [
+    "20160101",
+    "20191231"
+  ],
+  "family": "v2_release",
+  "usage": "publication",
+  "manifest_sha256": "4657bdb22931a5017ebb3b11aebd05d29982c98bd2ee5dba3a8f5348a9ecfede",
+  "W0_partition_manifest": {
+    "path": "D:\\stockdb\\review\\gpt_queue\\V2\\resume_\\20261027T173116_531454\\partition\\manifest_extended.json",
+    "bytes": 26892,
+    "sha256": "d93a4a941a2659b2b84d31846d179e9cabc1397fb4db6459d302097a3bd79df5"
+  },
+  "bars_artifact": {
+    "path": "D:\\stockdb\\review\\gpt_queue\\V2\\build_\\20261027T153104_851027\\partition\\bars.parquet",
+    "bytes": 137200264,
+    "sha256": "1855db96206add8070674d3627f82717b295363af19a93d2526338ac0778b6d1",
+    "rows": 2750818
+  },
+  "by_year": [
+    {
+      "year": "2016",
+      "rows": 528954,
+      "open_present_close_missing": 0,
+      "potential_entry_missing_close": 0
+    },
+    {
+      "year": "2017",
+      "rows": 596876,
+      "open_present_close_missing": 0,
+      "potential_entry_missing_close": 0
+    },
+    {
+      "year": "2018",
+      "rows": 647767,
+      "open_present_close_missing": 0,
+      "potential_entry_missing_close": 0
+    },
+    {
+      "year": "2019",
+      "rows": 695433,
+      "open_present_close_missing": 0,
+      "potential_entry_missing_close": 0
+    }
+  ],
+  "total_open_present_close_missing": 0,
+  "total_potential_entry_missing_close": 0,
+  "total_potential_entry_old_mark_differs": 0,
+  "measurement": "data-row potential entries, not realized strategy holdings/re-entry counts",
+  "private_data_values_exported": false,
+  "factor_or_return_evaluation": false,
+  "old_514_W0_evidence_created": false,
+  "memory_limit": "128MB",
+  "threads": 1,
+  "available_bytes_at_start": 4592345088,
+  "observed_process_peak_rss_bytes": 128167936,
+  "real_compute_queue_used": false,
+  "A_B_rerun": false,
+  "production_or_manifest_modified": false
+}

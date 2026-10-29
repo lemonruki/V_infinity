@@ -1,14 +1,14 @@
 {
-  "source": "D:\\stockdb\\review\\gpt_queue\\Q10\\engine.py",
-  "sha256": "3c3678c9335d0c8397a0222d74f06489fb7de80ac5309f1ed45cef5467b02f5c",
-  "extraction": "finite,lots,sellable,block,simulate: exact AST source segments; forward interval adapter only",
-  "retained_assumptions": [
-    "hfq accounting units with 100-unit lots",
-    "per-side proportional fee",
-    "open at bound blocked",
-    "missing close marked stale",
-    "delist explicit zero recovery",
-    "pending sells persist"
+  "source": "D:\\stockdb\\review\\gpt_queue\\R83_ENGINE_V11_20261030\\engine_v11.py",
+  "sha256": "87c152e4c037f1b10b643e159e94330eef991d4535c55a0156d20ebabe4a1718",
+  "engine_version": "Q10-1.1",
+  "reference": "D:\\stockdb\\review\\gpt_queue\\R83_ENGINE_V11_20261030\\fraction_reference_v11.py",
+  "legacy_A_B_sources_changed": false,
+  "policy": "raw_open buys in 100-share lots; HFQ total-return units; zero-fee fractional full-pool benchmark",
+  "assumptions": [
+    "HFQ corporate actions represented as reinvested return-equivalent units, not a legal share register",
+    "raw buy quantities snapped only below 1e-24-share inverse-conversion noise",
+    "initial decision day is cash before first next-open fill"
   ],
-  "production_modified": false
+  "R83_exception": "missing close on first holding/re-entry: use today open and clear marks after full exit; legacy v1 equivalence excludes this approved defect"
 }

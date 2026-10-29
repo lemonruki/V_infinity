@@ -10,7 +10,7 @@ from hashlib import sha256
 from pathlib import Path
 import json, math, os, re, uuid
 import pandas as pd
-from .q10_kernel import simulate
+from .engine_v11 import simulate,ENGINE_VERSION,UNITS
 
 BJ=timezone(timedelta(hours=8))
 FROZEN_KEYS=('factor','direction','K','H','mode','fees','pool','execution')
@@ -40,11 +40,11 @@ def checked_config(config):
     if v('mode') not in MODES: raise ValueError('mode')
     if not is_sha(v('factor')['implementation_sha256']): raise ValueError('factor_implementation_sha')
     if not is_sha(v('pool')['contract_sha256']): raise ValueError('pool_contract_sha')
-    if v('execution')['kernel_sha256']!=file_sha(Path(__file__).with_name('q10_kernel.py')):
+    if v('execution')['kernel_sha256']!=file_sha(Path(__file__).with_name('engine_v11.py')):
         raise ValueError('kernel_identity')
     if v('execution')['implementation_sha256']!=file_sha(Path(__file__)):
         raise ValueError('lane_identity')
-    if v('execution')['units']!='Q10_hfq_100_units': raise ValueError('unsupported_execution_units')
+    if v('execution')['units']!=UNITS: raise ValueError('unsupported_execution_units')
     fee=v('fees')
     if fee['model']!='proportional_per_side': raise ValueError('unsupported_fee_model')
     rate=Decimal(str(fee['rate']))
@@ -53,6 +53,7 @@ def checked_config(config):
         raise ValueError('missing_reviewed_producer_or_candidate_approval')
     if not Decimal(str(value['initial_cash'])).is_finite() or Decimal(str(value['initial_cash']))<=0:
         raise ValueError('initial_cash')
+    if Decimal(str(value['initial_cash'])) not in (Decimal('300000'),Decimal('500000')):raise ValueError('account_scale_must_be_300k_or_500k')
     if len(value['start'])!=8 or not value['start'].isdigit(): raise ValueError('start')
     return value
 
@@ -113,10 +114,11 @@ def calculate(config,bundle,run_date):
     cfg=dict(start=config['start'],end=asof,H=config['H']['value'],K=config['K']['value'],
              initial_cash=config['initial_cash'],fee_per_side=config['fees']['value']['rate'],
              slot_weight='fixed_1_over_K' if config['mode']['value']=='fixed_1_over_K' else 'equal_selected',
-             lookback_sessions=len(bundle['sessions']))
+             lookback_sessions=len(bundle['sessions']),
+             lot_policy='raw_100_shares' if config['mode']['value']=='fixed_1_over_K' else 'fractional_notional')
     result=simulate(signal,cfg,bars,u)
-    # Same H, fees, phase, lot and execution rules. Full eligible pool, no candidate scores.
-    benchmark=simulate(pool,dict(cfg,slot_weight='equal_selected'),bars,u)
+    # R75: same H/phase, zero-fee fractional full pool. Never raw 100-share lots.
+    benchmark=simulate(pool,dict(cfg,slot_weight='equal_selected',fee_per_side='0',lot_policy='fractional_notional'),bars,u)
     current={k:[r for r in v if r['date']==asof] for k,v in result.items()}
     orders=current['orders'];total=result['nav'][-1]['nav']
     positions=current['positions'];weights={r['code']:r['target_value']/total for r in orders} if total else {}
@@ -138,8 +140,12 @@ def calculate(config,bundle,run_date):
             targets=orders,weights=weights,current_positions=positions,
             action='rebalance_at_next_open' if orders else 'hold_positions',cash=current['cash'][0]['cash']),
         held_names=len(positions),average_held_names=sum(len([p for p in result['positions'] if p['date']==d]) for d in dates)/len(dates),
-        weekly_reports=weekly,benchmark='PIT_mainboard_full_equal_same_H_costs_execution',
-        units='Q10_hfq_100_units',status='paper_only_not_broker_orders',
+        weekly_reports=weekly,benchmark='PIT_mainboard_full_equal_same_H_phase_zero_fee_fractional',
+        benchmark_average_invested_fraction_after_seed=sum(float(r['invested_fraction']) for r in benchmark['nav'][1:])/max(1,len(benchmark['nav'])-1),
+        benchmark_seed_day_invested_fraction=float(benchmark['nav'][0]['invested_fraction']),
+        engine_version=ENGINE_VERSION,lot_policy=cfg['lot_policy'],
+        execution_feasibility='小账户不可执行，仅作信号跟踪' if cfg['lot_policy']=='fractional_notional' else 'raw_lot_paper_execution_with_HFQ_total_return_action_assumption',
+        units=UNITS,status='paper_only_not_broker_orders',
         production_accounts_modified=False,source_semantics_certified_by_review_sha=config['review_approval_sha256'])
 
 def write_exclusive(path,value):
