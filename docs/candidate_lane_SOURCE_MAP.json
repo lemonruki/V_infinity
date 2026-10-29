@@ -1,0 +1,14 @@
+{
+  "source": "D:\\stockdb\\review\\gpt_queue\\Q10\\engine.py",
+  "sha256": "3c3678c9335d0c8397a0222d74f06489fb7de80ac5309f1ed45cef5467b02f5c",
+  "extraction": "finite,lots,sellable,block,simulate: exact AST source segments; forward interval adapter only",
+  "retained_assumptions": [
+    "hfq accounting units with 100-unit lots",
+    "per-side proportional fee",
+    "open at bound blocked",
+    "missing close marked stale",
+    "delist explicit zero recovery",
+    "pending sells persist"
+  ],
+  "production_modified": false
+}
