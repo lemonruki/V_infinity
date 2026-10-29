@@ -88,6 +88,19 @@ def _simulate(signal_fn,config,bars,universe):
                 continue
             reason=block(today.get(code),'SELL')
             if reason:reject(date,code,'SELL',reason,qty);continue
+            if policy=='raw_100_shares':
+                # Partial target orders contain only executable raw-price lots.
+                # The rounded-off odd tail stays held, not as an unfillable sell.
+                if sells[code]<held[code]:
+                    sells[code]=buy_units(sells[code],today[code])
+                    if sells[code]<=0:
+                        reject(date,code,'SELL','below_sell_lot',qty);sells.pop(code,None);continue
+                    qty=min(sells[code],held[code],sellable(buy_dates.get(code,[]),date))
+                if qty<held[code]:
+                    qty=buy_units(qty,today[code])
+                    if qty<=0:reject(date,code,'SELL','below_sell_lot',0);continue
+            full_liquidation=qty==held[code]
+            raw_sold=(qty*factor(today[code])).quantize(D('1e-24'))
             price=D(today[code]['hfq_open']);value=price*qty;cost=value*fee;cash+=value-cost
             held[code]-=qty;sells[code]-=qty
             remaining=qty;newlots=[]
@@ -95,7 +108,7 @@ def _simulate(signal_fn,config,bars,universe):
                 consume=min(available,remaining) if bought<date else 0;remaining-=consume
                 if available-consume:newlots.append((bought,available-consume))
             buy_dates[code]=newlots
-            output['fills'].append(dict(date=date,code=code,side='SELL',qty=qty,price=price,fee=cost,cash_delta=value-cost))
+            output['fills'].append(dict(date=date,code=code,side='SELL',qty=qty,price=price,fee=cost,cash_delta=value-cost,raw_qty=raw_sold,raw_price=D(today[code]['open']),full_liquidation=full_liquidation))
             if not held[code]:held.pop(code);buy_dates.pop(code,None);marks.pop(code,None)
             if not sells[code]:sells.pop(code,None)
         for code in sorted(wanted):

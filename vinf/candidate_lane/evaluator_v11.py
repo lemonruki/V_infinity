@@ -88,7 +88,16 @@ def simulate_many(dates,market,targets,h,fee=.0015,initial_cash=300000.,lot=100,
             target_ok=valid&price_ok if benchmark else price_ok
             wanted[target_ok]=rounded(budgets[target_ok]/raw[target_ok])/factor[target_ok] if lot else budgets[target_ok]/op[target_ok]
             sales[p]=np.maximum(sales[p],np.maximum(qty[p]-wanted,0))
+        if lot:
+            def raw_lot_units(units):
+                shares=units*factor
+                nearest=np.rint(shares/lot)*lot
+                shares=np.where(np.abs(shares-nearest)<=1e-9,nearest,shares)
+                return rounded(shares)/factor
+            # Do not retain a fractional-lot target remainder as a sell queue.
+            sales=np.where(sell_ok&(sales<qty),raw_lot_units(sales),sales)
         sold=np.where(sell_ok,np.minimum(sales,qty),0.)
+        if lot:sold=np.where(sold<qty,raw_lot_units(sold),sold)
         value=sold*np.where(np.isfinite(op),op,0.)
         cash+=value.sum(axis=1)*(1-fee);fees+=value.sum(axis=1)*fee;turnover+=value.sum(axis=1)
         qty-=sold;sales-=sold
