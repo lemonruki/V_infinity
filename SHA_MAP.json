@@ -1,0 +1,430 @@
+{
+  "at": "2026-10-29T17:25:19.929860+00:00",
+  "repository": "lemonruki/V_infinity",
+  "private_repository_verified": true,
+  "source_count": 32,
+  "source_bytes": 217565,
+  "sources": [
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\Q10\\engine.py",
+      "bytes": 10616,
+      "sha256": "3c3678c9335d0c8397a0222d74f06489fb7de80ac5309f1ed45cef5467b02f5c",
+      "mirror": "snapshots/accepted_Q10_VEVAL_execution/Q10/engine.py",
+      "mirror_sha256": "3c3678c9335d0c8397a0222d74f06489fb7de80ac5309f1ed45cef5467b02f5c",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\VEVAL\\evaluator.py",
+      "bytes": 9531,
+      "sha256": "cdf3faea137bdb1d989cbbde5f417d3bba8fb042bed50d3b556e974da9a54f2a",
+      "mirror": "snapshots/accepted_Q10_VEVAL_execution/VEVAL/evaluator.py",
+      "mirror_sha256": "cdf3faea137bdb1d989cbbde5f417d3bba8fb042bed50d3b556e974da9a54f2a",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\RESCAN\\execution.py",
+      "bytes": 12212,
+      "sha256": "6351cda619fb0a0bb4db17b8aa4910640e46004e3f6e86062a73e260fb4a7c3b",
+      "mirror": "snapshots/accepted_Q10_VEVAL_execution/RESCAN/execution.py",
+      "mirror_sha256": "6351cda619fb0a0bb4db17b8aa4910640e46004e3f6e86062a73e260fb4a7c3b",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\factor_inputs.py",
+      "bytes": 5774,
+      "sha256": "38b010536a1a2b8bbae76a5f6e1394e9752a78efca9b2acb0fd721d16cc1ace7",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/factor_inputs.py",
+      "mirror_sha256": "38b010536a1a2b8bbae76a5f6e1394e9752a78efca9b2acb0fd721d16cc1ace7",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\kernel.py",
+      "bytes": 5245,
+      "sha256": "faa570b3e7fb29cae275a72997c731595128804bc45f9af956806d9704ba633d",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/kernel.py",
+      "mirror_sha256": "faa570b3e7fb29cae275a72997c731595128804bc45f9af956806d9704ba633d",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\m1_reference.py",
+      "bytes": 3049,
+      "sha256": "e656c988eb0ec2bdefd62e3482adc3221925d12316c2834709103d5e69631bb0",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/m1_reference.py",
+      "mirror_sha256": "e656c988eb0ec2bdefd62e3482adc3221925d12316c2834709103d5e69631bb0",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\mf1_driver.py",
+      "bytes": 5416,
+      "sha256": "5c36958e909eba30123551e88b4b212038c22eba4e488aa616c1d5c2300e8f7f",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/mf1_driver.py",
+      "mirror_sha256": "5c36958e909eba30123551e88b4b212038c22eba4e488aa616c1d5c2300e8f7f",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\mf1_reference.py",
+      "bytes": 5513,
+      "sha256": "664e25f29a1a9caa1936d01d6517af209dc8fda24f50b70ff306d188700e2ce6",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/mf1_reference.py",
+      "mirror_sha256": "664e25f29a1a9caa1936d01d6517af209dc8fda24f50b70ff306d188700e2ce6",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\model_adapters.py",
+      "bytes": 9048,
+      "sha256": "32f1c4e28b25978323320572ea14802f12b598aa84adc685204cc71975db7380",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/model_adapters.py",
+      "mirror_sha256": "32f1c4e28b25978323320572ea14802f12b598aa84adc685204cc71975db7380",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\portrait.py",
+      "bytes": 5627,
+      "sha256": "ab884a9f8e0a3863c5b0aff1a2f24573f13e3583f5b0955e75696e0a1bd6b1c6",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/portrait.py",
+      "mirror_sha256": "ab884a9f8e0a3863c5b0aff1a2f24573f13e3583f5b0955e75696e0a1bd6b1c6",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\portrait64.py",
+      "bytes": 7654,
+      "sha256": "de5f91415929b1aa5f0dd75039624e36adff79ac82dd219be7fe3432d3f84dad",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/portrait64.py",
+      "mirror_sha256": "de5f91415929b1aa5f0dd75039624e36adff79ac82dd219be7fe3432d3f84dad",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\q13_reference.py",
+      "bytes": 4123,
+      "sha256": "de8d42326317281bb7e5282898c781e88717c64fdaec3d402caad1d81c3e8fa5",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/q13_reference.py",
+      "mirror_sha256": "de8d42326317281bb7e5282898c781e88717c64fdaec3d402caad1d81c3e8fa5",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\recipe_reference.py",
+      "bytes": 4077,
+      "sha256": "e0aaf2aa07cf8ef4ae34ea1d310179f4c45bbed6486db1d3a7b0a5651ec1359f",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/recipe_reference.py",
+      "mirror_sha256": "e0aaf2aa07cf8ef4ae34ea1d310179f4c45bbed6486db1d3a7b0a5651ec1359f",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\reuse_previous.py",
+      "bytes": 1973,
+      "sha256": "0c3a3ca1e2e795a2f43a876755e135b3903a112c95236c9f72b18fffb71d845b",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/reuse_previous.py",
+      "mirror_sha256": "0c3a3ca1e2e795a2f43a876755e135b3903a112c95236c9f72b18fffb71d845b",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\role_logic.py",
+      "bytes": 4134,
+      "sha256": "388e7273f1993ecd405d2d13f994032782d79694cc8098e27e5571a22bbe4687",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/role_logic.py",
+      "mirror_sha256": "388e7273f1993ecd405d2d13f994032782d79694cc8098e27e5571a22bbe4687",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\role_tables.py",
+      "bytes": 5253,
+      "sha256": "291cb81fc6fd86fdc3064a3dd112c9136367fab4ff4ad47a08a0af866f43f6a4",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/role_tables.py",
+      "mirror_sha256": "291cb81fc6fd86fdc3064a3dd112c9136367fab4ff4ad47a08a0af866f43f6a4",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\run_mine.py",
+      "bytes": 4375,
+      "sha256": "5e6761fa5ec613e1db1dce1d003ccfd6c8c899669af5630c64043325fd3b3a6e",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/run_mine.py",
+      "mirror_sha256": "5e6761fa5ec613e1db1dce1d003ccfd6c8c899669af5630c64043325fd3b3a6e",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\run_r4.py",
+      "bytes": 6334,
+      "sha256": "ffd3408a1ab903366691bd139fd123b47f8151ef763247b51f5243f0a786601e",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/run_r4.py",
+      "mirror_sha256": "ffd3408a1ab903366691bd139fd123b47f8151ef763247b51f5243f0a786601e",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R66_HANDOFF_20261028\\application\\turnover_evaluator.py",
+      "bytes": 10083,
+      "sha256": "8de9496fe52558a97f8a39387e7c5b1883c432e3045a669307a1afe45708ec44",
+      "mirror": "snapshots/R66_application/R66_HANDOFF_20261028/application/turnover_evaluator.py",
+      "mirror_sha256": "8de9496fe52558a97f8a39387e7c5b1883c432e3045a669307a1afe45708ec44",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\RELEASE.json",
+        "bytes": 61178,
+        "sha256": "441109d22f9857fe598d5945ee77e05556d5ec0d9f45d1ebca378817ae8dc6e5"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\cold_import71.py",
+      "bytes": 573,
+      "sha256": "87c2e7c7c7c4afb85148a372e66afa88de5834f074fa9730f7282359d496553c",
+      "mirror": "snapshots/R71_R72/R71_MINE_SHARDS_20261029_FINAL2/cold_import71.py",
+      "mirror_sha256": "87c2e7c7c7c4afb85148a372e66afa88de5834f074fa9730f7282359d496553c",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\ACCEPTANCE.json",
+        "bytes": 7113,
+        "sha256": "ead777c4bfa1e673ab84d625f5131c2b94d14bf3b553dc8a6e3cc67ca8fcde4b"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\owned_job71.py",
+      "bytes": 6982,
+      "sha256": "c3700ec49bb0c671063c66cf565236d7090d352afe2bd03fc6a4f5ccddc88ae0",
+      "mirror": "snapshots/R71_R72/R71_MINE_SHARDS_20261029_FINAL2/owned_job71.py",
+      "mirror_sha256": "c3700ec49bb0c671063c66cf565236d7090d352afe2bd03fc6a4f5ccddc88ae0",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\ACCEPTANCE.json",
+        "bytes": 7113,
+        "sha256": "ead777c4bfa1e673ab84d625f5131c2b94d14bf3b553dc8a6e3cc67ca8fcde4b"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\owned_probe71.py",
+      "bytes": 463,
+      "sha256": "a401394506047b8e9f164c9b4f094e205ee16075c11e60a7e42f6c25e147b752",
+      "mirror": "snapshots/R71_R72/R71_MINE_SHARDS_20261029_FINAL2/owned_probe71.py",
+      "mirror_sha256": "a401394506047b8e9f164c9b4f094e205ee16075c11e60a7e42f6c25e147b752",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\ACCEPTANCE.json",
+        "bytes": 7113,
+        "sha256": "ead777c4bfa1e673ab84d625f5131c2b94d14bf3b553dc8a6e3cc67ca8fcde4b"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\primitives71.py",
+      "bytes": 8948,
+      "sha256": "7f13a1a9845b9c60b013b92e4224302e47c0ebf9a63bf58ab585d484943c0e99",
+      "mirror": "snapshots/R71_R72/R71_MINE_SHARDS_20261029_FINAL2/primitives71.py",
+      "mirror_sha256": "7f13a1a9845b9c60b013b92e4224302e47c0ebf9a63bf58ab585d484943c0e99",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\ACCEPTANCE.json",
+        "bytes": 7113,
+        "sha256": "ead777c4bfa1e673ab84d625f5131c2b94d14bf3b553dc8a6e3cc67ca8fcde4b"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\r72.py",
+      "bytes": 11463,
+      "sha256": "d9b2598d1284458fcb7edb13878495811802a6a637e707f1f116df0098a0bf1d",
+      "mirror": "snapshots/R71_R72/R71_MINE_SHARDS_20261029_FINAL2/r72.py",
+      "mirror_sha256": "d9b2598d1284458fcb7edb13878495811802a6a637e707f1f116df0098a0bf1d",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\ACCEPTANCE.json",
+        "bytes": 7113,
+        "sha256": "ead777c4bfa1e673ab84d625f5131c2b94d14bf3b553dc8a6e3cc67ca8fcde4b"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\run71.py",
+      "bytes": 1786,
+      "sha256": "b4f784a6777be20f77a0af9c41048837acdbebba0fd1aedc675f04f9e0501e4b",
+      "mirror": "snapshots/R71_R72/R71_MINE_SHARDS_20261029_FINAL2/run71.py",
+      "mirror_sha256": "b4f784a6777be20f77a0af9c41048837acdbebba0fd1aedc675f04f9e0501e4b",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\ACCEPTANCE.json",
+        "bytes": 7113,
+        "sha256": "ead777c4bfa1e673ab84d625f5131c2b94d14bf3b553dc8a6e3cc67ca8fcde4b"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\runtime71.py",
+      "bytes": 30080,
+      "sha256": "e2e9539fc07791093322e590ec083eadc8b261173d816e5c9484c0565f98ea12",
+      "mirror": "snapshots/R71_R72/R71_MINE_SHARDS_20261029_FINAL2/runtime71.py",
+      "mirror_sha256": "e2e9539fc07791093322e590ec083eadc8b261173d816e5c9484c0565f98ea12",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\ACCEPTANCE.json",
+        "bytes": 7113,
+        "sha256": "ead777c4bfa1e673ab84d625f5131c2b94d14bf3b553dc8a6e3cc67ca8fcde4b"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\synthetic71.py",
+      "bytes": 2542,
+      "sha256": "6f9ab9bc91ad2e77141c3df6af2b955fe674f4715572c248070832b19fbd1edd",
+      "mirror": "snapshots/R71_R72/R71_MINE_SHARDS_20261029_FINAL2/synthetic71.py",
+      "mirror_sha256": "6f9ab9bc91ad2e77141c3df6af2b955fe674f4715572c248070832b19fbd1edd",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\ACCEPTANCE.json",
+        "bytes": 7113,
+        "sha256": "ead777c4bfa1e673ab84d625f5131c2b94d14bf3b553dc8a6e3cc67ca8fcde4b"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\test71.py",
+      "bytes": 20422,
+      "sha256": "35701ab3d45db736656c232bb952b271febe25d28870c22182ff10f0dec85a9e",
+      "mirror": "snapshots/R71_R72/R71_MINE_SHARDS_20261029_FINAL2/test71.py",
+      "mirror_sha256": "35701ab3d45db736656c232bb952b271febe25d28870c22182ff10f0dec85a9e",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R71_MINE_SHARDS_20261029_FINAL2\\ACCEPTANCE.json",
+        "bytes": 7113,
+        "sha256": "ead777c4bfa1e673ab84d625f5131c2b94d14bf3b553dc8a6e3cc67ca8fcde4b"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\data_release\\mvp_2020_2023_v1\\vinf_release.py",
+      "bytes": 2668,
+      "sha256": "63721802fb9dad7c7115e9c8e43f953f10c9459b97d1e1135386e0ac16f1f3bd",
+      "mirror": "snapshots/published_readers/mvp_2020_2023_v1/vinf_release.py",
+      "mirror_sha256": "63721802fb9dad7c7115e9c8e43f953f10c9459b97d1e1135386e0ac16f1f3bd",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\data_release\\mvp_2020_2023_v1\\manifest.json",
+        "bytes": 62357,
+        "sha256": "f8a6cae82fccc185aa81b240962277ab3cf6c3fc7d3d8fd819c749cff1ef5145"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\data_release\\mvp_2020_2023_v1.1\\vinf_release.py",
+      "bytes": 2552,
+      "sha256": "5df6eb639ea97ae3973d91e929de773b0aa2ee60e876afb29ae77159501e1c14",
+      "mirror": "snapshots/published_readers/mvp_2020_2023_v1.1/vinf_release.py",
+      "mirror_sha256": "5df6eb639ea97ae3973d91e929de773b0aa2ee60e876afb29ae77159501e1c14",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\data_release\\mvp_2020_2023_v1.1\\manifest.json",
+        "bytes": 28581,
+        "sha256": "c04aecf5fc7eb8c67800dee9b7129e7518def360d1d4252e9903417b34954843"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\data_release\\mvp_201506_2023_v2\\vinf_release.py",
+      "bytes": 4023,
+      "sha256": "2449774dc3c625dc1a5e6917d1507651a3f51fc6163f5aaef02e171ef1e3bd2c",
+      "mirror": "snapshots/published_readers/mvp_201506_2023_v2/vinf_release.py",
+      "mirror_sha256": "2449774dc3c625dc1a5e6917d1507651a3f51fc6163f5aaef02e171ef1e3bd2c",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\data_release\\mvp_201506_2023_v2\\manifest.json",
+        "bytes": 2986,
+        "sha256": "4657bdb22931a5017ebb3b11aebd05d29982c98bd2ee5dba3a8f5348a9ecfede"
+      },
+      "code_execution_performed": false
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\Q13\\admission.py",
+      "bytes": 5026,
+      "sha256": "6318969fa24c8643d4684da8b01ba8c8c60c27d0a5cc28c4b27f2cf36cc55d6b",
+      "mirror": "snapshots/published_admission/Q13/admission.py",
+      "mirror_sha256": "6318969fa24c8643d4684da8b01ba8c8c60c27d0a5cc28c4b27f2cf36cc55d6b",
+      "acceptance_anchor": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\Q13_V2\\install_receipt.json",
+        "bytes": 358,
+        "sha256": "b949fd474b615c5f3ddab3b99d3e8e15c317a98afe176b3d1d1939e9f148a77b"
+      },
+      "code_execution_performed": false
+    }
+  ],
+  "excluded": [],
+  "scope": "source only; SHA mirror, not a runnable relocated release",
+  "originals_modified": false,
+  "no_business_data_or_credentials_or_registry_or_logs": true,
+  "acceptance_note": "R71/R72 acceptance is synthetic; actual multi-worker pilot later OOM and A remains serial"
+}
