@@ -12,6 +12,10 @@
 import hashlib
 import json
 import os
+
+def _text_lines(path):
+    with open(path, encoding="utf-8") as stream:
+        yield from stream
 from datetime import datetime
 
 from vinf.timeutil import now_cn
@@ -70,7 +74,8 @@ class FrozenLedger:
         if not os.path.isfile(path):
             return "genesis"
         try:
-            last = open(path, encoding="utf-8").readlines()[-1].strip()
+            with open(path, encoding="utf-8") as stream:
+                last = stream.readlines()[-1].strip()
             return json.loads(last).get("hash", "genesis")
         except (IndexError, json.JSONDecodeError):
             return "genesis"
@@ -86,7 +91,7 @@ class FrozenLedger:
         now 可注入时钟（历史回放用，如 2025H2 等价测试）。"""
         # R5：防重复——同一天不允许写两条计划
         if os.path.isfile(self.plan_file):
-            for ln in open(self.plan_file, encoding="utf-8"):
+            for ln in _text_lines(self.plan_file):
                 try:
                     entry = json.loads(ln.strip())
                     if entry.get("date") == date:
@@ -114,7 +119,7 @@ class FrozenLedger:
         if not os.path.isfile(path):
             return None
         latest = None
-        for ln in open(path, encoding='utf-8'):
+        for ln in _text_lines(path):
             try:
                 rec = json.loads(ln)
                 if rec.get('date') == date and 'targets' in rec:
@@ -124,7 +129,7 @@ class FrozenLedger:
         return latest
 
     def append_fill(self, date, trades, nav, positions, plan_hash=None, now=None,
-                    state=None):
+                    state=None, nav_status=None, executions=None):
         """写入一条成交记录（次日模拟成交后）。
         R5（REVIEW_083 二修正）：
         1. 截止时刻按传进来的成交日 date 算（不按 _now），回放/补跑判对；
@@ -138,7 +143,7 @@ class FrozenLedger:
         if plan_hash:
             plan_found = False
             if os.path.isfile(self.plan_file):
-                for ln in open(self.plan_file, encoding="utf-8"):
+                for ln in _text_lines(self.plan_file):
                     try:
                         entry = json.loads(ln.strip())
                         if entry.get("hash") == plan_hash:
@@ -180,11 +185,14 @@ class FrozenLedger:
             "ts": _now.isoformat(),
             "date": date,
             "trades": trades,
-            "nav": round(nav, 2),
+            "nav": round(nav, 2) if nav is not None else None,
+            "nav_status": nav_status or ("final" if nav is not None else "pending_close"),
             "n_positions": len(positions),
             "positions": [{"code": p.get("code", ""), "shares": p.get("shares", 0)}
                           for p in positions],
         }
+        if executions is not None:
+            payload["executions"] = executions
         if state is not None:
             payload["state"] = state
         h = self._make_hash(prev, payload)
@@ -199,7 +207,7 @@ class FrozenLedger:
         if not os.path.isfile(path):
             return True, 0
         prev = "genesis"
-        for i, ln in enumerate(open(path, encoding="utf-8"), 1):
+        for i, ln in enumerate(_text_lines(path), 1):
             try:
                 entry = json.loads(ln.strip())
             except json.JSONDecodeError:

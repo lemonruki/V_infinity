@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""邮件告警与定时摘要（C1，ZCODE_BRIEF_C1_ALERTS）。
+r"""邮件告警与定时摘要（C1，ZCODE_BRIEF_C1_ALERTS）。
 
 发送通道：smtp.qq.com:465 SSL（已测通 0.1s）。
 凭据：D:\stockdb\secrets\smtp.json（用户本人填写，Zcode 不经手不打印）。
@@ -439,7 +439,9 @@ def _plan_summary_lines(label, accounts=(("main_300k", 300_000),),
 
 def send_morning_report(con=None):
     """08:00 早报（EMAIL_POLICY v2）：持仓公告 + 今日计划 + 一行系统状态。"""
-    body_parts = ["V∞ 早报", f"{now_cn().strftime('%F %T')}", ""]
+    from .prod_reliability import production_alert_lines
+    body_parts = production_alert_lines(os.path.dirname(os.path.dirname(ALERTS_FILE)), now_cn())
+    body_parts += ["V∞ 早报", f"{now_cn().strftime('%F %T')}", ""]
 
     # 持仓公告（C2 上线后接入）
     body_parts.append("持仓公告：下周上线（C2 个股诊断完成后接入）")
@@ -465,7 +467,9 @@ def send_morning_report(con=None):
 
 def send_evening_report():
     """22:45 晚报（EMAIL_POLICY v2）：持仓表现 + 下一交易日计划 + 一行系统状态。"""
-    body_parts = ["V∞ 晚报", f"{now_cn().strftime('%F %T')}", ""]
+    from .prod_reliability import production_alert_lines
+    body_parts = production_alert_lines(os.path.dirname(os.path.dirname(ALERTS_FILE)), now_cn())
+    body_parts += ["V∞ 晚报", f"{now_cn().strftime('%F %T')}", ""]
 
     # 持仓今日表现
     body_parts.append("持仓今日表现：")

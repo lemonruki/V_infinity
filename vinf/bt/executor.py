@@ -23,6 +23,10 @@ Engine2.run —— tests/test_executor_equiv.py + scripts/executor_equiv_2025h2.
 import json
 import os
 
+def _text_lines(path):
+    with open(path, encoding="utf-8") as stream:
+        yield from stream
+
 import numpy as np
 
 
@@ -68,6 +72,7 @@ class ProductionExecutor:
         self.inception_date = str(inception_date) if inception_date else None
         self.ci = code_index or {str(c): j for j, c in enumerate(base["codes"])}
         self._trades_mark = 0          # 已写入账本的 trades 水位
+        self._executions_mark = 0
 
     # ---------- 相位（trade_cal 数开市日，不依赖网格窗口；REVIEW_095 三） ----------
 
@@ -168,11 +173,19 @@ class ProductionExecutor:
         if rebalance and plan_codes is not None:
             targets = [self.ci[c] for c in plan_codes if c in self.ci]
             eng.fill_day(targets, t - 1, K=self.K)
-        nav = eng.nav_at(t) if close_px_available else 0.0
+        nav = eng.nav_at(t) if close_px_available else None
+        executions = [dict(x) for x in eng.executions[self._executions_mark:]]
+        self._executions_mark = len(eng.executions)
+        import hashlib
+        for seq, fill in enumerate(executions):
+            identity = json.dumps([self.ledger.account, b["dates"][t], seq, fill], sort_keys=True)
+            fill["execution_id"] = hashlib.sha256(identity.encode()).hexdigest()
         new_trades = eng.trades[self._trades_mark:]
         self._trades_mark = len(eng.trades)
         rec = {
-            "date": b["dates"][t], "nav": float(nav),
+            "date": b["dates"][t], "nav": float(nav) if nav is not None else None,
+            "nav_status": "final" if close_px_available else "pending_close",
+            "executions": executions,
             "nav_pending": not close_px_available,
             "cash": float(eng.cash),
             "positions": [{"code": str(b["codes"][p["j"]]),
@@ -196,6 +209,7 @@ class ProductionExecutor:
         self.ledger.append_fill(
             rec["date"], rec["trades"], nav=rec["nav"],
             positions=rec["positions"], plan_hash=plan_hash, now=now,
+            nav_status=rec.get("nav_status"), executions=rec.get("executions", []),
             state={"cash": rec["cash"], "positions": rec["positions"],
                    "rebalance": rec["rebalance"],
                    "nav_pending": rec.get("nav_pending", False),
@@ -210,7 +224,7 @@ class ProductionExecutor:
         last = None
         import json as _j
         if os.path.isfile(self.ledger.fill_file):
-            for ln in open(self.ledger.fill_file, encoding="utf-8"):
+            for ln in _text_lines(self.ledger.fill_file):
                 try:
                     rec = _j.loads(ln)
                     if rec.get("state"):

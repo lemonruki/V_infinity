@@ -19,6 +19,8 @@ sys.path.insert(0, r"D:\stockdb\vinf_factors")
 from vinf.timeutil import now_cn, to_cn
 
 from .runner import JobSpec, PROJECT, VENV_PY
+from .prod_reliability import (read_job_budget, read_retry, bounded_connection,
+                               check_required_starts)
 from .bars5m_jobs import job_bars5m_collect, job_bars5m_wd
 
 NEWS_DB = r"D:\stockdb\news\news.db"
@@ -181,6 +183,14 @@ def job_health_check(rec):
             steps.append(_step("pull_data_fresh", False, err=repr(e)[:80]))
     # 1b) VINF_OPS 计划任务漏跑检测（SCHED_REVIEW 三.3）
     steps += _ops_due_checks(now)
+    if (now.hour, now.minute) >= (21, 40):
+        from .runner import OPS_ROOT, _is_trade_day
+        trade_day, _ = _is_trade_day()
+        if trade_day:
+            starts = check_required_starts(OPS_ROOT, now,
+                unseal_file=os.path.join(PROJECT, "out", "research", "unseal_log.jsonl"))
+            steps += [_step("started_" + job, info["started"], **info)
+                      for job, info in starts.items()]
     # 2) 新闻：最近一次 run 的新鲜度与状态（≤90 分钟应有成功运行）
     try:
         con = sqlite3.connect(f"file:{NEWS_DB}?mode=ro", uri=True)
@@ -1178,6 +1188,7 @@ def _prev_trade_date(day):
 _AUCTION_GATE_WAIT_S = 180
 
 
+@read_job_budget(510)
 def job_plan(rec):
     """B1：21:35 生成次日计划（决策基于当日截面，写入冻结账本）。
     REVIEW_095 二：**开头先做双账户收盘记账**（此时 16:50 的日线必到；
@@ -1348,6 +1359,7 @@ def job_fill_am(rec):
                 "metrics": {"error": str(e)[:120]}}
 
 
+@read_job_budget(240)
 def job_fill_pm(rec):
     """B1：16:55 收盘记账（fill_pm）。
     执行层（EXECUTION_LAYER_READY=True）后：每日按收盘价记净值（停牌按
@@ -1369,12 +1381,11 @@ def job_fill_pm(rec):
     # REVIEW_095 二：16:55 先查 daily 是否已含今天——pull_1650 预算 12 分钟，
     # 常常还没拉齐。没有 → 只写 ALERTS（已知状态，非故障），21:35 的
     # job_plan 开头会补记（幂等）。有 → 照常记账。
-    try:
-        con = sqlite3.connect(r"file:D:/stockdb/tushare_relay.db?mode=ro", uri=True)
-        mx = con.execute("SELECT MAX(trade_date) FROM daily").fetchone()[0]
-        con.close()
-    except Exception:
-        mx = None
+    def read_daily_max():
+        with bounded_connection(sqlite3.connect(
+                r"file:D:/stockdb/tushare_relay.db?mode=ro", uri=True)) as con:
+            return con.execute("SELECT MAX(trade_date) FROM daily").fetchone()[0]
+    mx = read_retry(read_daily_max, label="fill_pm.daily_max")
     if mx != today:
         from .notify import send_alert
         send_alert("fill_pm", f"daily 尚无 {today}（MAX={mx}），收盘记账"

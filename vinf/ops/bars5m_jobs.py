@@ -212,8 +212,10 @@ def _synthesize(snap_csv, today):
     # 归档原始 CSV（压缩成功 + 行数一致才删）
     archive_ok = _archive_csv(snap_csv)
 
-    ok = qa.get("pass", False) and (close_complete is not False)
-    return {"ok": ok,
+    from .prod_reliability import synthesize_status
+    assessment = synthesize_status(qa, close_complete)
+    ok = assessment["ok"]
+    return {**assessment,
             "bars": len(bars), "stocks": int(bars["code"].nunique()),
             "slots": int(bars["slot"].nunique()),
             "parquet": os.path.basename(path),

@@ -270,6 +270,11 @@ def qa_vs_daily(df: pd.DataFrame, relay_con, day: str, vol_rel_tol=0.01):
     n_slots = df.slot.nunique() if len(df) else 0
     n_hl_sampled = int(df.get("hl_sampled", pd.Series(dtype=int)).fillna(0).sum()) if len(df) else 0
     n_auction_mixed = int(df.get("auction_mixed", pd.Series(dtype=int)).fillna(0).sum()) if len(df) else 0
+    # R82: distinguish zero-comparison causes without scanning other business dates.
+    empty_reason = None
+    if n_cmp == 0:
+        present = relay_con.execute("SELECT 1 FROM daily WHERE trade_date=? LIMIT 1", (day,)).fetchone()
+        empty_reason = "source_missing_for_date" if present is None else "code_key_mismatch"
     # SELF_CHECK 三.1：比对覆盖 < 95% → 判为失败
     n_total = int(df.code.nunique())
     coverage = n_cmp / n_total if n_total else 0
@@ -279,5 +284,7 @@ def qa_vs_daily(df: pd.DataFrame, relay_con, day: str, vol_rel_tol=0.01):
             "worst_px_diff": round(worst["px"], 4), "worst_vol_rel": round(worst["vol_rel"], 5),
             "worst_amt_rel": round(worst["amt_rel"], 5),
             "n_hl_sampled": n_hl_sampled, "n_auction_mixed": n_auction_mixed,
-            "pass": (n_px_bad == 0 and n_vol_bad == 0 and n_amt_bad == 0
+            "qa_status": "not_executed" if n_cmp == 0 else "executed",
+            "qa_reason": empty_reason,
+            "pass": None if n_cmp == 0 else (n_px_bad == 0 and n_vol_bad == 0 and n_amt_bad == 0
                      and coverage >= 0.95)}

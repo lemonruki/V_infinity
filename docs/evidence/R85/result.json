@@ -1,0 +1,179 @@
+{
+  "accepted": true,
+  "records": [
+    {
+      "mode": "normal",
+      "command": [
+        "D:\\stockdb\\vinf_wt_research\\.venv_research\\Scripts\\python.exe",
+        "-B",
+        "-X",
+        "utf8",
+        "-m",
+        "pytest",
+        "-q",
+        "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\tests",
+        "--basetemp",
+        "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\acceptance\\20261029T213527_832242\\tmp_normal"
+      ],
+      "start": "2026-10-29T21:35:27.833793+00:00",
+      "end": "2026-10-29T21:35:34.965972+00:00",
+      "exit": 0,
+      "stdout": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\acceptance\\20261029T213527_832242\\normal.stdout",
+        "bytes": 101,
+        "sha256": "91da32c12115f704ca1d4a8e6f5e2be92443ad45ff7ae53eb554ac3e7e415162"
+      },
+      "stderr": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\acceptance\\20261029T213527_832242\\normal.stderr",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "mode": "strict",
+      "command": [
+        "D:\\stockdb\\vinf_wt_research\\.venv_research\\Scripts\\python.exe",
+        "-B",
+        "-X",
+        "utf8",
+        "-W",
+        "error",
+        "-m",
+        "pytest",
+        "-q",
+        "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\tests",
+        "--basetemp",
+        "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\acceptance\\20261029T213527_832242\\tmp_strict"
+      ],
+      "start": "2026-10-29T21:35:34.979097+00:00",
+      "end": "2026-10-29T21:35:42.916086+00:00",
+      "exit": 0,
+      "stdout": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\acceptance\\20261029T213527_832242\\strict.stdout",
+        "bytes": 101,
+        "sha256": "fe933c07cb3eed38f881483801c638dfb39544aa859c369a4fae7e66e2451a70"
+      },
+      "stderr": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\acceptance\\20261029T213527_832242\\strict.stderr",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "mode": "all_py_compile",
+      "exit": 0,
+      "files": [
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\notify_source_readonly.py",
+          "bytes": 22617,
+          "sha256": "77fafb3260ba57ac9caacc90292a6751794c1a5987748b63049e09258481bbf4"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\scripts\\bars5m_qa_fix.py",
+          "bytes": 8978,
+          "sha256": "38f29859969baba2c2b815e4f293a47a297b02d14882be0e3ef040453ebeea55"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\tests\\test_production_reliability.py",
+          "bytes": 15820,
+          "sha256": "9638fb9c69bd68d4f06a4c58148f5976c210e4fc507ff17ab4af7efeecfb807d"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\__init__.py",
+          "bytes": 169,
+          "sha256": "892c994dd3466e852a4c31cb89ff7e89b7363479317a54a6a800969ea87490f2"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\bt\\__init__.py",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\bt\\engine2.py",
+          "bytes": 26278,
+          "sha256": "1199db757d8fb3b90d76df3a51d5b21db8a2d0a6c584d6d4f294bd992202ef8d"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\bt\\executor.py",
+          "bytes": 11523,
+          "sha256": "4fa10758dc379a072b55808d83e3fd0fde29e2f0a672b0d5dcc9cd2f7cc35244"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\bt\\frozen.py",
+          "bytes": 10594,
+          "sha256": "7005c634fdcff38b9955689e8c5fdb1f55a7e6791eeadc36f0ed6a7509cc5822"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\bt\\planfill.py",
+          "bytes": 22380,
+          "sha256": "17fb713c8652820451f173a0ae6287ba2f12b40a9bcf3512fa124b9c26936094"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\data\\__init__.py",
+          "bytes": 852,
+          "sha256": "93c53193cf58f9029ef202f7b8a6b9654cb596312a27722ddb3f91452022db78"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\data\\bars5m.py",
+          "bytes": 14105,
+          "sha256": "64fd0a5470efd9f06d1d0a0b202560d22a2face191b9e9aa077911f206e87643"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\data\\core.py",
+          "bytes": 21801,
+          "sha256": "6e94587108b01136203b3645bb97b5df49acc3111023fee1cc834653b20a5d7f"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\ops\\__init__.py",
+          "bytes": 236,
+          "sha256": "4fc19315794c2f73fefbcd647726476485eaea153d4289fa67085953c8945ec8"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\ops\\bars5m_jobs.py",
+          "bytes": 16495,
+          "sha256": "6a20a7891fa27013110a077ad41fba72a5f7298afe306bb17a6d29ace6ad4105"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\ops\\jobs.py",
+          "bytes": 76627,
+          "sha256": "a0b5b2f28b595b52fbc1a84e189a482ff458e02290d500333cc1048b90d05a5a"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\ops\\notify.py",
+          "bytes": 22927,
+          "sha256": "5966845a7156cb3a4a4e9bb4e848619b07ad6d89e9459a02453bea3e89031465"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\ops\\prod_reliability.py",
+          "bytes": 8489,
+          "sha256": "7ce133e221ac5a69b160e1cb3eaee497146b5710aab600d718ad2ef39a77c64a"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\ops\\runner.py",
+          "bytes": 20982,
+          "sha256": "0039ccdc0c5ff91a57e9b74819aa7b7848fad18e454c98616a6b02ba91035812"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\vinf\\timeutil.py",
+          "bytes": 1081,
+          "sha256": "610c9f29f83ce96c3b40776b06b9c40141161b46ef6e674cc284fc48f8ddc907"
+        }
+      ],
+      "stdout": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\acceptance\\20261029T213527_832242\\compile.stdout",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stderr": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PROD_RELIABILITY_20261030\\acceptance\\20261029T213527_832242\\compile.stderr",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  ],
+  "original_production_unchanged": true,
+  "business_database_opened": false,
+  "synthetic_sqlite_only": true,
+  "accounts_modified": false,
+  "queue_used": false
+}

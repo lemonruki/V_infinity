@@ -69,6 +69,9 @@ def _qa_body():
         print(f"[bars5m_qa] 原始QA观察待保存（observed_data_only）")
     else:
         print(f"[bars5m_qa] dry-run, 不写状态")
+    if qa.get("qa_status") == "not_executed":
+        print("[bars5m_qa] 质检未执行: " + str(qa.get("qa_reason")))
+        return 2
     return 0 if qa['pass'] else 4
 
 
