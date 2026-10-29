@@ -838,3 +838,9 @@ PR 保持 draft，改完后重新审查。
 **v2 发布版**：读接口限 20150601–20231229，2015 年只能用于预热、不能评估；W0 分区按 SHA 绑定。manifest 中 `Q13_v2_admission: not_installed_do_not_start_backtests` 是发布当时的状态，之后 Q13_V2 已安装（有 install_receipt）。manifest 不可改，由 GPT 在下一个发布附录中注明这一状态变化，避免误读。
 **F-NEW 财报因子（fnew_finance.py）**：取公告日、实际公告日、首次公告日三者中最晚的一个作为可得时间，从下一个交易日起才可用；同一报告期有多个版本时，只取截至当日已公布的最新版本（按公告日和更新标志排序），不使用最终版回填。**结论：R-74 F4 的要求在 F-NEW 上已满足**；仍需对 B 线的旧财报类因子绑定（99 项中的旧因子）做同样的证明。
 **A 线进度凭证**：A_continue.json 显示请求 437 项、复用 47 项、补 R72 描述 36 项；缺失清单含 F-NEW 与需要 v2.1 网格的旧因子，与 A/B 分线设计一致。
+
+## R-20261030-79 授权记录：AUTH:OPS-TASKLOG-ENABLE（用户 2026-10-30 02:48）
+- 范围：只开启 Windows 任务计划程序运行历史日志，执行 `wevtutil sl Microsoft-Windows-TaskScheduler/Operational /e:true` 一次。
+- 执行前后各运行一次 `wevtutil gl Microsoft-Windows-TaskScheduler/Operational`，保存原文，确认 enabled 由 false 变为 true。
+- 不改日志大小或保留策略，不改任何任务计划、触发器、账户或其他系统设置。
+- 用途：今后可回查生产任务是否被触发。历史记录无法追溯，10-15/16 的根因仍以系统事件日志为准。
