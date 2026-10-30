@@ -999,3 +999,16 @@ PR 保持 draft，改完后重新审查。
 3. 列出所有读取 fills.jsonl 中 nav 字段的代码（报告、通知、对账、verify_chain 等），逐一证明能处理 null，并附测试。
 4. 影子运行：安装前用新代码对两个账户账本的副本跑 2 个交易日（含真实的 09:26 新格式 CSV；如该新格式只能由新采集任务产生，就先单独以影子目录运行新采集任务）。与生产结果逐项对比现金、持仓、成交、净值，差异逐条说明。
 5. 安装时间定在 fill_pm 完成后、21:35 计划之前，使次日 09:26 采集、09:27 回填和当晚计划都使用新代码。PR 描述写明回滚步骤。
+
+## R-20261031-94 R93 修订版复审：通过，进入真实核对与影子运行
+- 复审对象：R93_PROD_REVISION_20261031，RELEASE SHA256 0c372f27d6f7edf66179afd5fac6648c5177b929a76b15b7bbebddb52424ff0a。
+- 已核：
+  - 删除 ManualConfirmationRequired / check_missing，day() 不再因 missing_quote 阻断整户成交；
+  - missing_quote、suspended、no_auction_match 的持仓统一写入顺延簿，次日重试；目标股因不可交易被跳过，由 Engine2 递补；
+  - presumed_continuing 只在“决策日 suspend_d 全部为 S 且无 timing，并且当日竞价价与一档买卖价量全为 0”时成立；推定字典并入 truth 后传入 classify，实际接线已核对。
+  - R-87“换仓日人工确认”的要求按 R-93 撤销。
+- 批准（绑定上述 RELEASE）：
+  - Zcode 现在执行 CHECK_REAL_REGISTRY.cmd（只读）；
+  - 下两个交易日（11-02、11-03）执行两天影子运行（PREPARE_TWO_DAY_SHADOW → SHADOW_AM / SHADOW_PM），交逐项差分。
+  - 影子运行合格后，由审查方签复核，再由用户签 AUTH 安装，安装时间在 fill_pm 完成后、21:35 之前。
+- GitHub 追加：GPT 在审批服务恢复后，按原身份、原 payload 非强制追加到 PR #46，并保持 draft。安装以 PR 上与 RELEASE 一致的提交为准；两者不一致不得安装。
