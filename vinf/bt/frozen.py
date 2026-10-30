@@ -188,7 +188,8 @@ class FrozenLedger:
             "nav": round(nav, 2) if nav is not None else None,
             "nav_status": nav_status or ("final" if nav is not None else "pending_close"),
             "n_positions": len(positions),
-            "positions": [{"code": p.get("code", ""), "shares": p.get("shares", 0)}
+            "positions": [{"code": p.get("code", ""), "shares": p.get("shares", 0),
+                           **{k: p[k] for k in ("valuation_price", "valuation_source") if k in p}}
                           for p in positions],
         }
         if executions is not None:

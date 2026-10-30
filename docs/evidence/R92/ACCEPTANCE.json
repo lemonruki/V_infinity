@@ -1,0 +1,405 @@
+{
+  "interpreter": {
+    "path": "D:\\stockdb\\vinf_wt_research\\.venv_research\\Scripts\\python.exe",
+    "bytes": 255200,
+    "sha256": "9b7bffc26240463c965a2a2a5fada1d8e741c21c25cd2e977728c339b82d9977"
+  },
+  "compile_exit": 0,
+  "compile_raw": {
+    "started_at": "2026-10-30T22:21:30.840824+08:00",
+    "ended_at": "2026-10-30T22:21:31.507971+08:00",
+    "exit_code": 0,
+    "elapsed_s": 0.6671656999969855,
+    "stdout": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\acceptance\\20261030T222130_474326\\compile.stdout.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "stderr": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\acceptance\\20261030T222130_474326\\compile.stderr.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "peak": {
+      "peak_rss": 3813376,
+      "rss": 32768,
+      "peak_private_commit": 999424,
+      "private_commit": 77824
+    },
+    "job": {
+      "peak_job_commit": 27877376,
+      "process_commit_cap": 2684354560,
+      "job_commit_cap": 4294967296
+    }
+  },
+  "compiled": [
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\before\\scripts\\registry_tool.py",
+      "bytes": 12840,
+      "sha256": "0f255865c956372f63e8828cdfdb09341cf672048a3c666c48c065977ede93e9"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\before\\vinf\\bt\\executor.py",
+      "bytes": 11523,
+      "sha256": "4fa10758dc379a072b55808d83e3fd0fde29e2f0a672b0d5dcc9cd2f7cc35244"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\before\\vinf\\bt\\planfill.py",
+      "bytes": 22380,
+      "sha256": "17fb713c8652820451f173a0ae6287ba2f12b40a9bcf3512fa124b9c26936094"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\before\\vinf\\data\\st.py",
+      "bytes": 3560,
+      "sha256": "3c1cdc6a79f7609c457ddaa912798296013f8dea52900e7910b5682ef5df5fab"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\before\\vinf\\research\\protocol.py",
+      "bytes": 17272,
+      "sha256": "22eb53d7abfe003045b12fb3cd34eff4f1d4460a7f324e16c1bc521b795737fc"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\check_delivery.py",
+      "bytes": 2882,
+      "sha256": "e95cd9bb3d3f19f2b57e6924b3391514c4711aad0f4dd49b163d1a9c32b8118a"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\issue_review.py",
+      "bytes": 6361,
+      "sha256": "ff1ffd3ed572f070ac82d620d8820137e6e9f78b6dcf983b807e9c6837761a4d"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\run_acceptance.py",
+      "bytes": 3858,
+      "sha256": "95233f50a7b78918ebe764a4d26b0739d2dc524bc25953e8e86c310f81390b15"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\scripts\\accept_c5_walkforward.py",
+      "bytes": 4928,
+      "sha256": "01665f84762780b9335e837690c9604d98bc777c09980dee872fee190d3d1c05"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\scripts\\bars5m_qa_fix.py",
+      "bytes": 8978,
+      "sha256": "38f29859969baba2c2b815e4f293a47a297b02d14882be0e3ef040453ebeea55"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\scripts\\registry_audit.py",
+      "bytes": 2996,
+      "sha256": "036533d35314d841ce748389fa1babf743bce8c6aee3a03efba5018fec0616b9"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\scripts\\registry_tool.py",
+      "bytes": 13033,
+      "sha256": "f26ce69963c988b22aa1c9d12629c3919e5515d16bd851383d09cf25420de8ea"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\conftest.py",
+      "bytes": 1291,
+      "sha256": "c4cdc469512ceb1bfab179e46aad62f7613aed65aad8fbe8ce849d272d0b196b"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\check_delivery_support.py",
+      "bytes": 2882,
+      "sha256": "e95cd9bb3d3f19f2b57e6924b3391514c4711aad0f4dd49b163d1a9c32b8118a"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\conftest.py",
+      "bytes": 1291,
+      "sha256": "4f7cd35992425d77c0992bc4439d3a9598b62172410ea80382e1329b0b983a56"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\before\\scripts\\accept_c5_walkforward.py",
+      "bytes": 4053,
+      "sha256": "83999d9ccdadd5b1c807b2c64997f8cba8c7498269929ae7f48b5cf842036881"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\before\\scripts\\registry_audit.py",
+      "bytes": 2996,
+      "sha256": "036533d35314d841ce748389fa1babf743bce8c6aee3a03efba5018fec0616b9"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\before\\scripts\\registry_tool.py",
+      "bytes": 12840,
+      "sha256": "0f255865c956372f63e8828cdfdb09341cf672048a3c666c48c065977ede93e9"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\before\\vinf\\__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\before\\vinf\\research\\__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\before\\vinf\\research\\protocol.py",
+      "bytes": 17272,
+      "sha256": "22eb53d7abfe003045b12fb3cd34eff4f1d4460a7f324e16c1bc521b795737fc"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\c5_worker.py",
+      "bytes": 4043,
+      "sha256": "e85cd1675397197a6fabf009ade4668756d6126220bc1a0464970b42e7f4d816"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\candidate\\scripts\\accept_c5_walkforward.py",
+      "bytes": 4928,
+      "sha256": "01665f84762780b9335e837690c9604d98bc777c09980dee872fee190d3d1c05"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\candidate\\scripts\\registry_audit.py",
+      "bytes": 2996,
+      "sha256": "036533d35314d841ce748389fa1babf743bce8c6aee3a03efba5018fec0616b9"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\candidate\\scripts\\registry_tool.py",
+      "bytes": 13033,
+      "sha256": "f26ce69963c988b22aa1c9d12629c3919e5515d16bd851383d09cf25420de8ea"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\candidate\\vinf\\__init__.py",
+      "bytes": 169,
+      "sha256": "892c994dd3466e852a4c31cb89ff7e89b7363479317a54a6a800969ea87490f2"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\candidate\\vinf\\research\\__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\candidate\\vinf\\research\\protocol.py",
+      "bytes": 30135,
+      "sha256": "fe2b8f1a4cd189a957b68e590437f7b8a3ab149d061cba3f3896d9665fb160d3"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\case_worker.py",
+      "bytes": 12819,
+      "sha256": "784dd6d3ca5f676198331b8aca3b9fbe868f476f618460cdc3cf364d62e86269"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\run_dryrun.py",
+      "bytes": 10006,
+      "sha256": "9301a7b936c80d7a4c6741164c7dc93c4802aa58bc2c03e4e05d29f37dfad034"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\test_r92_auction_integration.py",
+      "bytes": 16570,
+      "sha256": "812d28e4da9f7fd4f6a99f576ce774e21e9f811d50c267ee120bfa705d723b35"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\test_r92_checker.py",
+      "bytes": 590,
+      "sha256": "5677083578fedbabe1e50ab4f82e4b088d8d68a2b968252b94eeb7a3623a4ef3"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\test_r92_import_identity.py",
+      "bytes": 797,
+      "sha256": "6ca52ef403efb6884f56040a7bd7f13e20bf8d830ec6cd92c74f9ded541f984a"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\test_r92_isolation_audit.py",
+      "bytes": 1077,
+      "sha256": "77f341cd4fe66f96bac33183cb05be140cc18880781b100ad464aab7ebdc52f4"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\test_r92_registry_compatibility.py",
+      "bytes": 4068,
+      "sha256": "799eb1a68f2f62071da10f257b8b354d58395ceec3b08f4b9a571ff93f5b5ab8"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\test_r85_production_reliability.py",
+      "bytes": 15820,
+      "sha256": "9638fb9c69bd68d4f06a4c58148f5976c210e4fc507ff17ab4af7efeecfb807d"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\__init__.py",
+      "bytes": 169,
+      "sha256": "892c994dd3466e852a4c31cb89ff7e89b7363479317a54a6a800969ea87490f2"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\auction.py",
+      "bytes": 9054,
+      "sha256": "3786fd7cd2f53b23a0e9459d8524460f371c4f6455237bb22729695e86125e9e"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\auction_io.py",
+      "bytes": 5741,
+      "sha256": "157e3ab988240316ae5d897e372d624a2b9aadf2e8bb64c3ebb8fe90914de562"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\auction_thresholds.py",
+      "bytes": 853,
+      "sha256": "793360419209e6c3b60cf57f83d1b7355d5f8ac1ac0a6839753816ae92b3a55d"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\engine2.py",
+      "bytes": 26278,
+      "sha256": "1199db757d8fb3b90d76df3a51d5b21db8a2d0a6c584d6d4f294bd992202ef8d"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\executor.py",
+      "bytes": 14446,
+      "sha256": "39e2fed41b2ba82f5de352d9e40b569c76693e7cd6e813f5fe9a543139202c6d"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\frozen.py",
+      "bytes": 10693,
+      "sha256": "6d6d24f4466ac3267109d3b8d540c834218240384ef113e3105dbd40a4d56da0"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\planfill.py",
+      "bytes": 22659,
+      "sha256": "49bbcf5c35cf488a7b6a225932c3dd6f0d510175c2ecbe721a99d8828c3d7e15"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\data\\__init__.py",
+      "bytes": 852,
+      "sha256": "93c53193cf58f9029ef202f7b8a6b9654cb596312a27722ddb3f91452022db78"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\data\\bars5m.py",
+      "bytes": 14105,
+      "sha256": "64fd0a5470efd9f06d1d0a0b202560d22a2face191b9e9aa077911f206e87643"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\data\\core.py",
+      "bytes": 21801,
+      "sha256": "6e94587108b01136203b3645bb97b5df49acc3111023fee1cc834653b20a5d7f"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\data\\st.py",
+      "bytes": 3560,
+      "sha256": "3c1cdc6a79f7609c457ddaa912798296013f8dea52900e7910b5682ef5df5fab"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\ops\\__init__.py",
+      "bytes": 236,
+      "sha256": "4fc19315794c2f73fefbcd647726476485eaea153d4289fa67085953c8945ec8"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\ops\\bars5m_jobs.py",
+      "bytes": 16495,
+      "sha256": "6a20a7891fa27013110a077ad41fba72a5f7298afe306bb17a6d29ace6ad4105"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\ops\\jobs.py",
+      "bytes": 79909,
+      "sha256": "7de361394c5c53f99acb11bd662d4585559f425eeec7cd2328cffb2865b10a77"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\ops\\notify.py",
+      "bytes": 22927,
+      "sha256": "5966845a7156cb3a4a4e9bb4e848619b07ad6d89e9459a02453bea3e89031465"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\ops\\prod_reliability.py",
+      "bytes": 8489,
+      "sha256": "7ce133e221ac5a69b160e1cb3eaee497146b5710aab600d718ad2ef39a77c64a"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\ops\\runner.py",
+      "bytes": 20982,
+      "sha256": "0039ccdc0c5ff91a57e9b74819aa7b7848fad18e454c98616a6b02ba91035812"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\research\\__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\research\\protocol.py",
+      "bytes": 30135,
+      "sha256": "fe2b8f1a4cd189a957b68e590437f7b8a3ab149d061cba3f3896d9665fb160d3"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\timeutil.py",
+      "bytes": 1081,
+      "sha256": "610c9f29f83ce96c3b40776b06b9c40141161b46ef6e674cc284fc48f8ddc907"
+    }
+  ],
+  "queue_acquired": false,
+  "production_modified": false,
+  "real_business_read": false,
+  "real_registry_or_quota_used": false,
+  "normal": {
+    "started_at": "2026-10-30T22:21:31.532384+08:00",
+    "ended_at": "2026-10-30T22:23:46.817030+08:00",
+    "exit_code": 0,
+    "elapsed_s": 135.2846653999295,
+    "stdout": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\acceptance\\20261030T222130_474326\\normal.stdout.log",
+      "bytes": 113,
+      "sha256": "4f76b5ab72700882528922be3122cb1afe4045b2ee92524a2d2dcb076c63d05c"
+    },
+    "stderr": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\acceptance\\20261030T222130_474326\\normal.stderr.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "peak": {
+      "peak_rss": 3760128,
+      "rss": 32768,
+      "peak_private_commit": 933888,
+      "private_commit": 77824
+    },
+    "job": {
+      "peak_job_commit": 226123776,
+      "process_commit_cap": 2684354560,
+      "job_commit_cap": 4294967296
+    },
+    "junit": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\acceptance\\20261030T222130_474326\\normal.xml",
+      "bytes": 9160,
+      "sha256": "24312fecd1fe5cb55e34c1b42d730fd3fbd93e9c51a08639bcbffa8c5ff80fae"
+    },
+    "imports": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\acceptance\\20261030T222130_474326\\normal.imports.json",
+      "bytes": 1513,
+      "sha256": "d79677c12711375182d934cad792374dac23192b4559ce30ce8a661d8410a859"
+    }
+  },
+  "strict": {
+    "started_at": "2026-10-30T22:23:46.837976+08:00",
+    "ended_at": "2026-10-30T22:25:58.105885+08:00",
+    "exit_code": 0,
+    "elapsed_s": 131.26792700006627,
+    "stdout": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\acceptance\\20261030T222130_474326\\strict.stdout.log",
+      "bytes": 113,
+      "sha256": "d7d7c75701279b58285c3f66a3aa3e72eed1c8fe4be17168ede5de3c12626dd3"
+    },
+    "stderr": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\acceptance\\20261030T222130_474326\\strict.stderr.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "peak": {
+      "peak_rss": 3760128,
+      "rss": 32768,
+      "peak_private_commit": 929792,
+      "private_commit": 77824
+    },
+    "job": {
+      "peak_job_commit": 227778560,
+      "process_commit_cap": 2684354560,
+      "job_commit_cap": 4294967296
+    },
+    "junit": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\acceptance\\20261030T222130_474326\\strict.xml",
+      "bytes": 9160,
+      "sha256": "4a3ba7e3df3ef0467cc512bcf21fe85de38d1e5496da658e6ae11514f37697f1"
+    },
+    "imports": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\acceptance\\20261030T222130_474326\\strict.imports.json",
+      "bytes": 1513,
+      "sha256": "d79677c12711375182d934cad792374dac23192b4559ce30ce8a661d8410a859"
+    }
+  }
+}

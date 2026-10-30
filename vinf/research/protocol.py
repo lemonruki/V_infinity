@@ -10,9 +10,11 @@
 - **D1 晋级标准（REVIEW_037 §三写死；修改须经审查方）**：见 PROMOTION_* 常量与
   promotion_check_factor / promotion_check_strategy。
 """
+import copy
 import hashlib
 import json
 import os
+import shutil
 import time
 import traceback
 
@@ -53,18 +55,19 @@ def check_holdout_access(family):
     不管 S10 holdout）。max_uses=1，用完即闭。
     未登记或已用尽 → ResearchSealedError。"""
     reg = _load_registry()
-    for e in reg.get("entries", []):
-        if (e.get("study") == family
-                and e.get("purpose") == "holdout_2425"
-                and e.get("status") == "open"):
-            mu = e.get("max_uses", 1)
-            used = e.get("used", 0)
-            if used >= mu:
-                raise ResearchSealedError(
-                    f"holdout_2425 条目 {family} 已用尽（{used}/{mu}）")
-            e["used"] = used + 1
-            _save_registry_entry(reg, e)
-            return True
+    opens = _single_open(reg, family, "holdout_2425", lambda e: e.get("status") == "open")
+    for e in opens:
+        mu = e.get("max_uses", 1)
+        used = e.get("used", 0)
+        if type(mu) is not int or mu < 0:
+            raise ResearchSealedError("unsupported_unlimited_for_holdout: max_uses must be a finite nonnegative integer")
+        if type(used) is not int or used < 0:
+            raise ResearchSealedError("invalid_holdout_used: finite nonnegative integer required")
+        if used >= mu:
+            raise ResearchSealedError(
+                f"holdout_2425 条目 {family} 已用尽（{used}/{mu}）")
+        _save_registry_entry(reg, e, {"used": used + 1}, guard="check_holdout_access")   # 放行前写回并记 unseal_log
+        return True
     raise ResearchSealedError(
         f"family='{family}' 读 2024+ 须在 unseal_registry 登记 "
         f"purpose='holdout_2425'（S10 R5）")
@@ -134,15 +137,67 @@ def promotion_check_strategy(m):
 
 
 UNSEAL_REGISTRY = os.path.join(RESEARCH_DIR, "unseal_registry.json")
+# 补充十五：注册表的每一次改动（守卫计次写回、scripts/registry_tool.py 的 add / close / migrate-ids）都在这里追加一条
+# 带哈希链的记录（prev_hash → hash），并记下改动前后注册表文件的 sha256；registry_tool.py verify 据此发现绕过工具的改动。
+# None = 与注册表同目录的 registry_changes.jsonl（注册表路径被改到别处时，记录跟着走，不会写到真实目录）。
+REGISTRY_CHAIN_P = None
+
+
+def chain_path():
+    return REGISTRY_CHAIN_P or os.path.join(os.path.dirname(UNSEAL_REGISTRY), "registry_changes.jsonl")
 # 豁免清单（R4：这些用途可以不经过注册表）
 UNSEAL_EXEMPT = {"A10_truncation_test", "data_quality_check", "backfill_1619_onetime"}
 
 
+_SHAPE = "_shape"            # 内部标记：文件原来的顶层格式（dict / list / invalid），只在内存里，不写回文件
+_OTHER = "_other_items"      # 内部：列表格式里不是 dict 的元素（不参与任何授权），写回时原样保留
+
+
+def normalize_registry(raw):
+    """注册表的两种顶层格式统一成 {"entries": [条目 dict, ...]}（SO-20261018-01 补充二，审查方 10-18 07:15）：
+    - {"entries": [...], ...}：规范格式，其余顶层键原样保留；
+    - [...]：本机现有的 unseal_registry.json 是顶层列表，按条目列表读入。
+    条目只认 dict；其它元素不授予任何权限（失败即关闭），写回时原样保留。认不出的顶层（数字、字符串、没有 entries 的 dict
+    里 entries 不是列表等）→ 没有任何条目（失败即关闭），并且不会被写回覆盖。"""
+    if isinstance(raw, list):
+        items = raw
+        reg = {_SHAPE: "list"}
+    elif isinstance(raw, dict) and isinstance(raw.get("entries", []), list):
+        items = raw.get("entries", [])
+        reg = {k: v for k, v in raw.items() if k != "entries"}
+        reg[_SHAPE] = "dict"
+    else:
+        return {"entries": [], _SHAPE: "invalid"}
+    reg["entries"] = [e for e in items if isinstance(e, dict)]
+    other = [e for e in items if not isinstance(e, dict)]
+    if other:
+        reg[_OTHER] = other
+    return reg
+
+
+def registry_for_file(reg):
+    """规范化的注册表 → 按原来的顶层格式写回文件的对象（内部标记去掉）；原格式认不出时返回 None（不写回）。"""
+    shape = reg.get(_SHAPE, "dict")
+    entries = list(reg.get("entries", [])) + list(reg.get(_OTHER, []))
+    if shape == "invalid":
+        return None
+    if shape == "list":
+        return entries
+    out = {k: v for k, v in reg.items() if k not in (_SHAPE, _OTHER, "entries")}
+    out["entries"] = entries
+    return out
+
+
 def _load_registry():
+    """读注册表并规范化成 {"entries": [...]}（文件可以是规范的字典格式，也可以是顶层列表）。"""
     try:
-        return json.load(open(UNSEAL_REGISTRY, encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
+        with open(UNSEAL_REGISTRY, encoding="utf-8") as _fh:
+            raw = json.load(_fh)
+    except FileNotFoundError:
         return {"entries": []}
+    except json.JSONDecodeError:
+        return {"entries": [], _SHAPE: "invalid"}     # 解析不了：没有任何条目，也不会被写回覆盖
+    return normalize_registry(raw)
 
 
 def _detect_caller():
@@ -186,12 +241,8 @@ def _check_unseal_registry(study, purpose, requested_start="", requested_end="")
         return False  # 非数据层脚本不允许用豁免名
 
     reg = _load_registry()
-    for entry in reg.get("entries", []):
-        if entry.get("study") != study or entry.get("purpose") != purpose:
-            continue  # AND 匹配：两者必须同时相等
-        # status 检查
-        if entry.get("status", "open") != "open":
-            continue  # 已关闭
+    # 补充十四：同一 (study, purpose) 只能有一条 open 条目（不止一条 → 直接拒绝）；写回按条目 id 定位
+    for entry in _single_open(reg, study, purpose, lambda e: e.get("status", "open") == "open"):
         # range 检查
         e_range = entry.get("range", ["00000000", "99999999"])
         if requested_start and requested_start < e_range[0]:
@@ -217,33 +268,203 @@ def _check_unseal_registry(study, purpose, requested_start="", requested_end="")
             if not ok_mod:
                 continue  # 调用方模块不在白名单
         # max_uses 检查（-1 = 不限次）
-        mu = entry.get("max_uses", -1)
+        mu = entry.get("max_uses", 1 if purpose == "holdout_2425" else -1)
+        if purpose == "holdout_2425":
+            if type(mu) is not int or mu < 0:
+                raise ResearchSealedError("unsupported_unlimited_for_holdout: finite nonnegative max_uses required")
+            used = entry.get("used", 0)
+            if type(used) is not int or used < 0:
+                raise ResearchSealedError("invalid_holdout_used")
+            if mu == 0:
+                return False
         if mu > 0:
             used = entry.get("used", 0)
             if used >= mu:
                 # 自动关闭
-                entry["status"] = "closed"
-                _save_registry_entry(reg, entry)
+                _save_registry_entry(reg, entry, {"status": "closed"}, guard="guard_range")
                 continue
             # 递减使用次数
-            entry["used"] = used + 1
-            _save_registry_entry(reg, entry)
+            _save_registry_entry(reg, entry, {"used": used + 1}, guard="guard_range")
         return True
     return False
 
 
-def _save_registry_entry(reg, modified_entry):
-    """保存修改后的注册表条目（usage count / status 变更）。"""
+def _single_open(reg, study, purpose, is_open):
+    """同一 (study, purpose) 的 open 条目：至多一条，返回 [条目] 或 []；不止一条 → ResearchSealedError（补充十四）。
+    以前按“第一个匹配”取条目，重复登记时用哪一条、写回到哪一条都不确定。"""
+    opens = [e for e in reg.get("entries", [])
+             if e.get("study") == study and e.get("purpose") == purpose and is_open(e)]
+    if len(opens) > 1:
+        raise ResearchSealedError(
+            f"注册表里 study={study} purpose={purpose} 有不止一条 open 条目（id：{[e.get('id') for e in opens]}）："
+            f"拒绝访问。先关闭多余的条目（补充十四）")
+    return opens
+
+
+def _entry_id(reg, entry):
+    """计次条目的 id：必须是非空字符串，并且在整个注册表里唯一；否则 ResearchSealedError（写回无法唯一定位）。"""
+    eid = entry.get("id")
+    if not (isinstance(eid, str) and eid.strip()):
+        raise ResearchSealedError(
+            f"注册表条目 study={entry.get('study')} purpose={entry.get('purpose')} 没有 id（或 id 不是非空字符串）："
+            f"计次条目必须有唯一的 id，写回按 id 定位（补充十四），拒绝访问")
+    n = sum(1 for e in reg.get("entries", []) if e.get("id") == eid)
+    if n != 1:
+        raise ResearchSealedError(f"注册表条目 id={eid!r} 出现 {n} 次（必须唯一）：拒绝访问")
+    return eid
+
+
+def _write_registry_file(out):
+    """写临时文件、fsync、os.replace（不留写了一半的注册表）。任何失败 → ResearchSealedError。"""
+    tmp = UNSEAL_REGISTRY + ".tmp"
     try:
-        for i, e in enumerate(reg.get("entries", [])):
-            if (e.get("study") == modified_entry.get("study")
-                    and e.get("purpose") == modified_entry.get("purpose")):
-                reg["entries"][i] = modified_entry
-                break
-        json.dump(reg, open(UNSEAL_REGISTRY, "w", encoding="utf-8"),
-                  ensure_ascii=False, indent=1)
-    except Exception:
-        pass  # 保存失败不阻塞执行
+        with open(tmp, "w", encoding="utf-8") as _fh:
+            json.dump(out, _fh, ensure_ascii=False, indent=1)
+            _fh.flush()
+            os.fsync(_fh.fileno())
+        os.replace(tmp, UNSEAL_REGISTRY)
+    except Exception as ex:  # noqa: BLE001  任何写回失败都拒绝访问
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        raise ResearchSealedError(f"注册表写回失败（{type(ex).__name__}: {ex}）：使用次数记不下来，拒绝访问") from ex
+
+
+def _file_sha256(path):
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def _chain_hash(prev, rec):
+    body = json.dumps({k: v for k, v in rec.items() if k != "hash"}, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256((str(prev) + "\n" + body).encode("utf-8")).hexdigest()
+
+
+def read_chain(path=None):
+    """读改动记录（registry_changes.jsonl）：[记录]；文件不存在 → []。"""
+    path = chain_path() if path is None else path
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return [json.loads(ln) for ln in fh if ln.strip()]
+
+
+def verify_chain(recs):
+    """哈希链核对：返回问题列表（空 = 完整）。第一条的 prev_hash 是 "genesis"。"""
+    bad, prev = [], "genesis"
+    for k, r in enumerate(recs):
+        if r.get("prev_hash") != prev:
+            bad.append(f"第 {k + 1} 条记录的 prev_hash 与上一条的 hash 不符")
+        if r.get("hash") != _chain_hash(r.get("prev_hash"), r):
+            bad.append(f"第 {k + 1} 条记录的 hash 与内容不符（记录被改过）")
+        prev = r.get("hash")
+    return bad
+
+
+def _append_chain(rec):
+    recs = read_chain()
+    prob = verify_chain(recs)
+    if prob:
+        raise ResearchSealedError(f"注册表改动记录的哈希链不完整（{prob[0]}）：拒绝改动注册表")
+    rec = dict(rec, prev_hash=recs[-1]["hash"] if recs else "genesis")
+    rec["hash"] = _chain_hash(rec["prev_hash"], rec)
+    cp = chain_path()
+    d = os.path.dirname(cp)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    with open(cp, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    return rec
+
+
+def commit_registry(cur, new, record):
+    """把注册表从 cur（当前文件内容，规范化后）改成 new，失败即拒绝。守卫的计次写回和 registry_tool.py 都只走这里：
+    1. 先备份成 <注册表>.bak.<纳秒时间戳>（备份失败 → 拒绝）；
+    2. 按文件原来的顶层格式原子写回（临时文件 + fsync + os.replace）；
+    3. 写回后重读，整个文件必须与预期完全一致，否则用备份恢复并拒绝；
+    4. 在 registry_changes.jsonl 追加一条带哈希链的记录（record + 改动前后文件的 sha256 + 备份路径），写不进去 → 拒绝。
+    返回追加的记录。"""
+    expected = registry_for_file(new)
+    if registry_for_file(cur) is None or expected is None:
+        raise ResearchSealedError("注册表格式认不出：不覆盖原文件，拒绝改动")
+    before_sha = _file_sha256(UNSEAL_REGISTRY)
+    bak = f"{UNSEAL_REGISTRY}.bak.{time.time_ns()}"
+    try:
+        shutil.copy2(UNSEAL_REGISTRY, bak)
+    except Exception as ex:  # noqa: BLE001
+        raise ResearchSealedError(f"注册表写回前备份失败（{type(ex).__name__}: {ex}）：拒绝访问") from ex
+    _write_registry_file(copy.deepcopy(expected))            # 核对用的预期值不经过写文件的代码
+    back = registry_for_file(_load_registry())
+    if back != expected:
+        restored = "已用备份恢复"
+        try:
+            shutil.copy2(bak, UNSEAL_REGISTRY + ".tmp")
+            os.replace(UNSEAL_REGISTRY + ".tmp", UNSEAL_REGISTRY)
+        except Exception as ex:  # noqa: BLE001
+            restored = f"用备份恢复失败（{type(ex).__name__}: {ex}），备份在 {bak}"
+        raise ResearchSealedError(f"注册表写回后读回核对不通过：只能改动{record.get('target', '目标条目')}，"
+                                  f"实际文件与预期不一致（{restored}）：拒绝访问")
+    rec = dict(record, ts=time.strftime("%F %T"), before_sha256=before_sha,
+               after_sha256=_file_sha256(UNSEAL_REGISTRY), backup=bak)
+    try:
+        return _append_chain(rec)
+    except ResearchSealedError:
+        raise
+    except Exception as ex:  # noqa: BLE001
+        raise ResearchSealedError(f"注册表改动记录写不进去（{type(ex).__name__}: {ex}）：拒绝访问") from ex
+
+
+def _save_registry_entry(reg, entry, changes, guard="guard"):
+    """把 changes（{"used": 新值} 或 {"status": "closed"}）写到 id 与 entry 相同的那一条条目上。
+
+    失败即拒绝（补充三第 2 条）：守卫在交出数据之前调用本函数，写回并核对通过才返回；任何一步不通过 →
+    ResearchSealedError，守卫不放行、不交出数据。
+
+    按 id 定位（补充十四，审查方 10-18 20:15）：以前按 (study, purpose) 找第一个匹配的条目写回，同一 (study, purpose)
+    有一条旧的 closed 条目排在前面时，新条目的内容被写到旧条目的位置上（旧条目被复活成 open），下一次调用又匹配到它。
+    现在的步骤：
+    1. entry 必须有唯一的 id；重新读一次文件，按 id 找到目标条目，它的 study、purpose 和要改的字段必须还是读到时的值
+       （读和写之间被别人改过 → 拒绝，不覆盖别人的改动）；
+    2. 只改目标条目的这几个字段，经 commit_registry 写回（备份、原子写、整文件读回核对、哈希链记录）；
+    3. 在 unseal_log 追加一条 registry_writeback 记录：守卫名、调用方文件、id、used / status 从几变成几、备份文件
+       （补充十五第 3 条；写不进去 → 拒绝）。"""
+    if registry_for_file(reg) is None:
+        raise ResearchSealedError("注册表格式认不出：不覆盖原文件，使用次数记不下来，拒绝访问")
+    eid = _entry_id(reg, entry)
+    cur = _load_registry()                                   # 写回以文件的当前内容为准，不用内存里可能过期的副本
+    if registry_for_file(cur) is None:
+        raise ResearchSealedError("注册表格式认不出：不覆盖原文件，使用次数记不下来，拒绝访问")
+    idx = [i for i, e in enumerate(cur.get("entries", [])) if e.get("id") == eid]
+    if len(idx) != 1:
+        raise ResearchSealedError(f"写回时注册表里 id={eid!r} 有 {len(idx)} 条（必须恰好 1 条）：拒绝访问")
+    i = idx[0]
+    target = cur["entries"][i]
+    keys = ("study", "purpose") + tuple(changes)
+    if any(target.get(k) != entry.get(k) for k in keys):
+        raise ResearchSealedError(f"注册表条目 id={eid} 在读取之后被改动（{ {k: target.get(k) for k in keys} }）："
+                                  f"不覆盖，拒绝访问")
+    new = copy.deepcopy(cur)
+    new["entries"][i] = dict(target, **changes)
+    caller = _detect_caller()
+    base = {"id": eid, "study": entry.get("study"), "purpose": entry.get("purpose"),
+            "used_from": target.get("used"), "used_to": new["entries"][i].get("used"),
+            "status_from": target.get("status"), "status_to": new["entries"][i].get("status"),
+            "guard": guard, "caller": caller}
+    chained = commit_registry(cur, new, dict(base, op="guard_writeback", target=f"目标条目 id={eid} 的 {list(changes)}"))
+    rec = dict(base, ts=chained["ts"], event="registry_writeback", backup=chained["backup"], chain_hash=chained["hash"])
+    try:
+        d = os.path.dirname(UNSEAL_LOG_P)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        with open(UNSEAL_LOG_P, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception as ex:  # noqa: BLE001
+        raise ResearchSealedError(f"注册表写回记录写不进 unseal_log（{type(ex).__name__}: {ex}）：拒绝访问") from ex
+    entry.update(changes)
 
 
 def guard_range(start, end, *, unseal=False, purpose="", study=""):
@@ -334,13 +555,14 @@ def experiment_count(study=None, source="research"):
     if not os.path.exists(EXPERIMENTS_P):
         return 0
     n = 0
-    for ln in open(EXPERIMENTS_P, encoding="utf-8"):
-        if not ln.strip():
-            continue
-        r = json.loads(ln)
-        if (study is None or r.get("study") == study) and \
-                (source is None or r.get("source", "research") == source):
-            n += 1
+    with open(EXPERIMENTS_P, encoding="utf-8") as _fh:
+        for ln in _fh:
+            if not ln.strip():
+                continue
+            r = json.loads(ln)
+            if (study is None or r.get("study") == study) and \
+                    (source is None or r.get("source", "research") == source):
+                n += 1
     return n
 
 

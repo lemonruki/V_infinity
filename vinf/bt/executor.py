@@ -13,7 +13,7 @@
      元数据）数第 30k 个交易日，不依赖网格窗口（窗口 ~130 日会滑出锚点）。
   3) **状态持久化**：每日 现金/持仓(含 px_in、cost、buy_date)/rebalance/
      nav_pending/inception 写入 fills.jsonl 的 state 字段；每日新进程恢复。
-  4) **无未来数据**：上午行 nav=0+nav_pending，收盘净值由晚间任务补
+  4) **无未来数据**：上午行 nav=null+nav_pending，收盘净值由晚间任务补
      （09:27 不把当日收盘价写进账本）。
 
 等价性：2025H2 全量回放（含"执行日无日线、只有竞价"的真实形态）对照
@@ -73,6 +73,9 @@ class ProductionExecutor:
         self.ci = code_index or {str(c): j for j, c in enumerate(base["codes"])}
         self._trades_mark = 0          # 已写入账本的 trades 水位
         self._executions_mark = 0
+        self.r89_deferred_book = {}
+        self.quote_statuses = {}
+        self.quote_context = None
 
     # ---------- 相位（trade_cal 数开市日，不依赖网格窗口；REVIEW_095 三） ----------
 
@@ -124,6 +127,8 @@ class ProductionExecutor:
         b["traded"] = np.vstack([b["traded"], np.zeros((1, N), bool)])
         b["one_word_up"] = np.vstack([b["one_word_up"], np.zeros((1, N), bool)])
         b["one_word_dn"] = np.vstack([b["one_word_dn"], np.zeros((1, N), bool)])
+        for flag, old in (("limit_up_open", "one_word_up"), ("open_le_dn", "one_word_dn")):
+            b[flag] = np.vstack([b[flag], np.zeros((1, N), bool)]) if flag in b else b[old].copy()
         if "delist" in b:
             b["delist"] = np.vstack([b["delist"], b["delist"][-1:, :].copy()])
         if "st_kind" in b:
@@ -134,18 +139,35 @@ class ProductionExecutor:
         b["dates"] = list(b["dates"]) + [str(exec_date)]
         b["T"] = T + 1
         t = T
+        from . import auction as A
+        self.quote_statuses = {str(code): A.classify(q, q.get("official_suspended"))
+                               for code, q in (quotes or {}).items()}
         for code, q in (quotes or {}).items():
             j = self.ci.get(str(code))
             if j is None:
                 continue
-            px = float(q.get("px") or 0)
-            if q.get("suspended") or px <= 0:
-                continue                          # 停牌/无竞价：traded=False
+            if self.quote_statuses[str(code)]["status"] != "matched_quote":
+                continue
+            px = float(q["px"])
             b["raw_open"][t, j] = px
             b["traded"][t, j] = True
             b["one_word_up"][t, j] = bool(q.get("at_limit_up"))
             b["one_word_dn"][t, j] = bool(q.get("at_limit_down"))
+            b["limit_up_open"][t, j] = b["one_word_up"][t, j]
+            b["open_le_dn"][t, j] = b["one_word_dn"][t, j]
         return t
+
+    def has_due_deferred(self, date):
+        return any(v["next_attempt_date"] <= str(date) and v["last_attempt_date"] != str(date)
+                   for v in self.r89_deferred_book.values())
+
+    def next_exchange_date(self, date):
+        from .auction import next_exchange_date
+        con = _cal_con()
+        try:
+            return next_exchange_date(con, date)
+        finally:
+            con.close()
 
     # ---------- 每日驱动 ----------
 
@@ -158,7 +180,7 @@ class ProductionExecutor:
                     None 且非执行日 → 只记净值）。
         quotes: 仅在网格**未含**执行日行时由 append_execution_day 使用；
                 网格已含执行日（收盘记账形态）传 None。
-        close_px_available: False = 上午执行，nav 记 0 + nav_pending
+        close_px_available: False = 上午执行，nav 记 null + nav_pending
                     （收盘后由晚间任务补真实净值）。
         apply_events: 换仓日的**收盘补记**（同日第二次进入）必须传 False
                     ——分红/退市平仓已在上午执行时计过，重复计会把分红
@@ -166,13 +188,33 @@ class ProductionExecutor:
         返回 dict 日结。
         """
         eng, b = self.eng, self.base
+        from . import auction as A
+        date = str(b["dates"][t])
+        rebalance = self.is_exec_day(t)
+        targets = [self.ci[c] for c in (plan_codes or []) if c in self.ci]
+        if not close_px_available and self.quote_statuses:
+            relevant = (list(plan_codes or []) + [str(b["codes"][p["j"]]) for p in eng.positions]
+                        if rebalance else [v["code"] for v in self.r89_deferred_book.values()
+                                           if v["next_attempt_date"] <= date and v["last_attempt_date"] != date])
+            A.check_missing(relevant, self.quote_statuses, False)
         if apply_events:
             eng._dividends_at(t)
             eng._close_delisted(t)
-        rebalance = self.is_exec_day(t)
+        live = {A.key(eng, p) for p in eng.positions}
+        for identity in list(self.r89_deferred_book):
+            if identity not in live:
+                self.r89_deferred_book.pop(identity)
+        deferred_events = []
         if rebalance and plan_codes is not None:
-            targets = [self.ci[c] for c in plan_codes if c in self.ci]
-            eng.fill_day(targets, t - 1, K=self.K)
+            if not close_px_available and self.quote_statuses:
+                needs_next = any(self.quote_statuses.get(str(b["codes"][p["j"]]), {}).get("status") == "no_auction_match" for p in eng.positions)
+                A.fill(eng, t, targets, self.K, self.quote_statuses, self.r89_deferred_book,
+                       self.next_exchange_date(date) if needs_next else None)
+            else:
+                eng.fill_day(targets, t - 1, K=self.K)
+        elif not close_px_available and self.has_due_deferred(date):
+            deferred_events = A.retry_next_day(eng, t, self.quote_statuses, self.r89_deferred_book,
+                                               self.next_exchange_date(date))
         nav = eng.nav_at(t) if close_px_available else None
         executions = [dict(x) for x in eng.executions[self._executions_mark:]]
         self._executions_mark = len(eng.executions)
@@ -188,12 +230,11 @@ class ProductionExecutor:
             "executions": executions,
             "nav_pending": not close_px_available,
             "cash": float(eng.cash),
-            "positions": [{"code": str(b["codes"][p["j"]]),
-                           "shares": int(p["shares"]),
-                           "px_in": float(p["px_in"]),
-                           "cost": float(p["cost"]),
-                           "buy_date": b["dates"][p["buy_t"]]}
-                          for p in eng.positions],
+            "positions": A.marked_positions(eng, t, close_px_available),
+            "r89_deferred_book": self.r89_deferred_book,
+            "deferred_events": deferred_events,
+            "am_events_applied": bool(apply_events and not close_px_available),
+            "auction_observation": self.quote_context,
             "rebalance": bool(rebalance),
             "inception_dec": self.inception_date,
             "trades": [dict(code=tr["code"], shares=tr["shares"],
@@ -213,7 +254,10 @@ class ProductionExecutor:
             state={"cash": rec["cash"], "positions": rec["positions"],
                    "rebalance": rec["rebalance"],
                    "nav_pending": rec.get("nav_pending", False),
-                   "inception_dec": rec.get("inception_dec")})
+                   "inception_dec": rec.get("inception_dec"),
+                   "r89_deferred_book": rec.get("r89_deferred_book", {}),
+                   "am_events_applied": rec.get("am_events_applied", False),
+                   "auction_observation": rec.get("auction_observation")})
 
     # ---------- 状态恢复 ----------
 
@@ -237,13 +281,17 @@ class ProductionExecutor:
         if st.get("inception_dec"):
             self.inception_date = str(st["inception_dec"])
         self.eng.cash = float(st["cash"])
+        self.r89_deferred_book = st.get("r89_deferred_book", {})
+        if not isinstance(self.r89_deferred_book, dict):
+            raise ValueError("invalid_persisted_r89_deferred_book")
+        self.quote_context = st.get("auction_observation")
         pos = []
         for p in st.get("positions", []):
             j = self.ci.get(str(p.get("code")))
             t = dates_idx.get(str(p.get("buy_date")))
             if j is None or t is None:
-                continue
+                raise ValueError("persisted_holding_axis_missing_no_silent_drop:" + str(p.get("code")))
             pos.append(dict(j=j, shares=int(p["shares"]),
                             px_in=float(p["px_in"]), cost=float(p["cost"]),
-                            buy_t=t))
+                            buy_t=t, buy_date=str(p["buy_date"])))
         self.eng.positions = pos

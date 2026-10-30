@@ -267,7 +267,7 @@ def _am_exec_line_exists(ledger, date8):
     if not last or last.get("date") != str(date8):
         return False
     st = last.get("state") or {}
-    return bool(st.get("rebalance")) and bool(st.get("nav_pending"))
+    return bool(st.get("rebalance") or st.get("am_events_applied")) and bool(st.get("nav_pending"))
 
 
 def _day_already_marked(ledger, date8, mode):
@@ -292,14 +292,14 @@ def _day_already_marked(ledger, date8, mode):
         return False
     st = last.get("state") or {}
     if mode == "execute":
-        return bool(st.get("rebalance")) or not st.get("nav_pending", False)
+        return bool(st.get("rebalance") or st.get("am_events_applied")) or not st.get("nav_pending", False)
     return not st.get("nav_pending", False)
 
 
 def execute_day_for_account(account, capital, decision_date, exec_date, quotes,
                             base=None, ledger_root=None, K=10, H=30,
                             plan_required=True, close_px_available=True,
-                            now=None, nav_only=False):
+                            now=None, nav_only=False, quote_context=None):
     """生产执行层：一个账户一个交易日的完整执行（REVIEW_092 §2.2；
     REVIEW_095 一/二/三 修正版）。
 
@@ -307,7 +307,7 @@ def execute_day_for_account(account, capital, decision_date, exec_date, quotes,
       daily 还没有执行日行），执行日用竞价报价补一行
       （executor.append_execution_day：raw_open=竞价价、traded=非停牌、
       涨/跌停旗标来自竞价、delist/st_kind 沿用决策日、其余 NaN）。
-      当日 nav 记 0+pending（不提前写收盘价）。
+      当日 nav 记 null+pending（不提前写收盘价）。
     - **nav_only 模式**（收盘记账）：网格加载到执行日（需 daily 已含该日，
       否则抛 DataNotReadyError——交给 21:35 job_plan 补记）。
     - 相位（REVIEW_095 三）：换仓日按 trade_cal 从账本首份计划决策日数
@@ -350,6 +350,8 @@ def execute_day_for_account(account, capital, decision_date, exec_date, quotes,
                             code_index={str(c): j
                                         for j, c in enumerate(base["codes"])})
     ex.restore_from_ledger({d: i for i, d in enumerate(dates)})
+    if quote_context is not None:
+        ex.quote_context = quote_context
 
     # R81: phase and restored holdings, not yesterday's plan, drive non-rebalance marks.
     phase = ex.cal_offset(exec_date)
@@ -375,14 +377,15 @@ def execute_day_for_account(account, capital, decision_date, exec_date, quotes,
     if decision_date not in dates:
         raise ValueError(
             f"决策日 {decision_date} 不在网格（{dates[0]}..{dates[-1]}）")
-    if not ex.is_exec_date(exec_date):
+    if not ex.is_exec_date(exec_date) and not ex.has_due_deferred(exec_date):
         # 非换仓执行日：上午无事可做
         return None, None
     t = ex.append_execution_day(exec_date, quotes)
     plan_codes = ([str(c) for c in plan.get("targets", [])]
                   if plan is not None else None)
-    rec = ex.day(t, plan_codes=plan_codes, close_px_available=False)
-    ph = plan.get("hash") if plan is not None else None
+    rebalance = ex.is_exec_date(exec_date)
+    rec = ex.day(t, plan_codes=plan_codes if rebalance else None, close_px_available=False)
+    ph = plan.get("hash") if plan is not None and rebalance else None
     ex.write_day(rec, plan_hash=ph, now=now)
     return rec, ph
 
