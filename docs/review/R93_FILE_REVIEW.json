@@ -1,0 +1,82 @@
+[
+  {
+    "repository_path": "vinf/bt/auction.py",
+    "before": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\auction.py",
+      "bytes": 9054,
+      "sha256": "3786fd7cd2f53b23a0e9459d8524460f371c4f6455237bb22729695e86125e9e"
+    },
+    "after": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R93_PROD_REVISION_20261031\\vinf\\bt\\auction.py",
+      "bytes": 9841,
+      "sha256": "1c7cde4fdaecbc349b3614c49ebec4f13616eb59a8f53672573715b3a114f67e"
+    },
+    "authority": "R-20261031-93 items 1 and 3",
+    "impact": "PR_BODY_R93.md",
+    "rollback": "post-user-authorized-install actual before byte snapshot; no ledger rollback"
+  },
+  {
+    "repository_path": "vinf/bt/auction_io.py",
+    "before": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\auction_io.py",
+      "bytes": 5741,
+      "sha256": "157e3ab988240316ae5d897e372d624a2b9aadf2e8bb64c3ebb8fe90914de562"
+    },
+    "after": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R93_PROD_REVISION_20261031\\vinf\\bt\\auction_io.py",
+      "bytes": 5793,
+      "sha256": "05c686e028b14cc8feb0a9a4f89c19c78b119a4a337764bfb695c821461cf1e4"
+    },
+    "authority": "R-20261031-93 items 1 and 3",
+    "impact": "PR_BODY_R93.md",
+    "rollback": "post-user-authorized-install actual before byte snapshot; no ledger rollback"
+  },
+  {
+    "repository_path": "vinf/bt/executor.py",
+    "before": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\executor.py",
+      "bytes": 14446,
+      "sha256": "39e2fed41b2ba82f5de352d9e40b569c76693e7cd6e813f5fe9a543139202c6d"
+    },
+    "after": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R93_PROD_REVISION_20261031\\vinf\\bt\\executor.py",
+      "bytes": 14029,
+      "sha256": "334cb974f08dc62df0ea97423868571f6a66b6bb4507581a4afd4bd1d82cf783"
+    },
+    "authority": "R-20261031-93 items 1 and 3",
+    "impact": "PR_BODY_R93.md",
+    "rollback": "post-user-authorized-install actual before byte snapshot; no ledger rollback"
+  },
+  {
+    "repository_path": "vinf/ops/jobs.py",
+    "before": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\ops\\jobs.py",
+      "bytes": 79909,
+      "sha256": "7de361394c5c53f99acb11bd662d4585559f425eeec7cd2328cffb2865b10a77"
+    },
+    "after": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R93_PROD_REVISION_20261031\\vinf\\ops\\jobs.py",
+      "bytes": 80408,
+      "sha256": "3a53160ed86afd0ebf83263aab643533d0beb8b766d12e22b462563930af836c"
+    },
+    "authority": "R-20261031-93 items 1 and 3",
+    "impact": "PR_BODY_R93.md",
+    "rollback": "post-user-authorized-install actual before byte snapshot; no ledger rollback"
+  },
+  {
+    "repository_path": "vinf/ops/notify.py",
+    "before": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\ops\\notify.py",
+      "bytes": 22927,
+      "sha256": "5966845a7156cb3a4a4e9bb4e848619b07ad6d89e9459a02453bea3e89031465"
+    },
+    "after": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R93_PROD_REVISION_20261031\\vinf\\ops\\notify.py",
+      "bytes": 22974,
+      "sha256": "7d8f23644d125a134337aed9270d6e4ddcab3d7d1a2f49d42c835d1eb55ddc4f"
+    },
+    "authority": "R-20261031-93 items 1 and 3",
+    "impact": "PR_BODY_R93.md",
+    "rollback": "post-user-authorized-install actual before byte snapshot; no ledger rollback"
+  }
+]

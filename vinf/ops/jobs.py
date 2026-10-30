@@ -1332,15 +1332,21 @@ def job_fill_am(rec):
                                    fetch=_auction_fetch_quotes, clock=now_cn, sleep=time.sleep)
             quotes = prepared["quotes"]
             pool = AQ.pool_summary(quotes, prepared["states"])
+            missing_by_reason = {}
+            for code,state in sorted(prepared["states"].items()):
+                if state["status"] == "missing_quote":
+                    missing_by_reason.setdefault(state["reason"],[]).append(code)
             audit = QIO.archive_attempt(AUCTION_FULL_DIR, today, dict(
                 original_csv=prepared["original_csv"], retries=prepared["retries"],
                 suspension_crosscheck=prepared["suspension_crosscheck"], pool=pool,
+                missing_by_reason=missing_by_reason,
                 required_statuses={c:prepared["states"][c] for c in sorted(relevant)}))
             quote_context = dict(original_csv=prepared["original_csv"], audit=audit, pool=pool,
+                                 missing_by_reason=missing_by_reason,
                                  relevant_statuses={c:prepared["states"][c] for c in sorted(relevant)})
-            if pool["status"] == "ALERT":
+            if pool["status"] == "ALERT" or missing_by_reason:
                 from .notify import send_alert
-                reason = "D3 pool quote ALERT: " + json.dumps(pool, ensure_ascii=False)
+                reason = "D3/quote ALERT: " + json.dumps(dict(pool=pool,missing_by_reason=missing_by_reason,quote_audit=audit), ensure_ascii=False)
                 send_alert("fill_am", reason, sender="user_action")
             n_ok, errs, n_skip = 0, [], 0
             for acc, cap in accounts:
@@ -1356,9 +1362,9 @@ def job_fill_am(rec):
                 except Exception as e:
                     errs.append(f"{acc}: {e!r}"[:120])
             ok = (n_ok + n_skip) == 2 and not errs
-            if pool["status"] == "ALERT" or errs:
+            if pool["status"] == "ALERT" or missing_by_reason or errs:
                 reason = json.dumps(dict(D3=pool["reasons"], counts=pool["counts"], errors=errs,
-                                         quote_audit=audit), ensure_ascii=False)
+                                         missing_by_reason=missing_by_reason,quote_audit=audit), ensure_ascii=False)
                 append_production_alert(os.environ.get("VINF_OPS_ROOT",r"D:\stockdb\ops"),
                                         "fill_am", run_timestamp,
                                         4 if errs else "D3", reason)

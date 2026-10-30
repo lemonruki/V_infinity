@@ -40,10 +40,11 @@ def test_real_executor_no_match_backfills_and_matches_actual_engine(tmp_path,pha
     ex.base['raw_close'][t,:]=12.;reference.b['raw_close'][t,:]=12.
     closing=ex.day(t,plan_codes=None,close_px_available=True,apply_events=False)
     assert closing['nav']==reference.nav_at(t) and not closing['executions']
-def test_missing_quote_blocks_before_events_or_fills(tmp_path,phase):
+def test_missing_quote_skips_and_backfills_without_blocking_account(tmp_path,phase):
     ex=executor(tmp_path);q=quotes();q['600001']=dict(px=0,name='普通公司');t=ex.append_execution_day(DAYS[1],q)
-    with pytest.raises(A.ManualConfirmationRequired):ex.day(t,plan_codes=list(q),close_px_available=False)
-    assert ex.eng.cash==300000 and not ex.eng.positions and not ex.eng.executions and not Path(ex.ledger.fill_file).exists()
+    rec=ex.day(t,plan_codes=list(q),close_px_available=False)
+    assert [p['code'] for p in rec['positions']]==['600002','600003'] and rec['nav'] is None
+    assert [v['side'] for v in rec['executions']]==['BUY','BUY']
 def test_true_close_valuation_source_is_written_in_real_ledger(tmp_path,phase):
     ex=executor(tmp_path,days=2);ex.eng.positions=[dict(j=0,shares=100,px_in=10.,cost=1000.,buy_t=0)];ex.eng.cash=299000.;ex.base['traded'][1,0]=False
     rec=ex.day(1,plan_codes=None,close_px_available=True)
@@ -132,7 +133,8 @@ def test_sina_parser_preserves_provider_date_and_clock():
     parsed=_parse_sina_hq('var hq_str_sh600001="'+','.join(fields)+'";')['600001']
     assert parsed['quote_date']=='2023-01-03' and parsed['quote_time']=='09:25:00'
 
-def test_real_fill_am_two_accounts_uses_book_backfill_and_appends_once(tmp_path,phase,monkeypatch):
+@pytest.mark.parametrize('quote_state',['no_auction_match','missing_quote'])
+def test_real_fill_am_two_accounts_uses_book_backfill_and_appends_once(tmp_path,phase,monkeypatch,quote_state):
     from vinf.ops import jobs as J,notify
     from vinf.data import core
     monkeypatch.setattr(J,'now_cn',lambda:NOW)
@@ -140,7 +142,8 @@ def test_real_fill_am_two_accounts_uses_book_backfill_and_appends_once(tmp_path,
     folder=tmp_path/'auction';folder.mkdir();path=folder/'auction_full_20230103_0926.csv'
     records=[]
     for code,q in quotes().items():
-        records.append(dict(code=code,name='普通公司',auction_px=0 if code=='600001' else 10,bid1_px=10,ask1_px=10.1,bid1_vol=100,ask1_vol=100,at_limit_up=0,at_limit_down=0,limit_up=11,limit_down=9,suspended=1 if code=='600001' else 0,ts=NOW.replace(minute=26).isoformat(),quote_date='2023-01-03',quote_time='09:25:00'))
+        absent=code=='600001' and quote_state=='missing_quote'
+        records.append(dict(code=code,name='普通公司',auction_px=0 if code=='600001' else 10,bid1_px=0 if absent else 10,ask1_px=0 if absent else 10.1,bid1_vol=0 if absent else 100,ask1_vol=0 if absent else 100,at_limit_up=0,at_limit_down=0,limit_up=11,limit_down=9,suspended=1 if code=='600001' else 0,ts=NOW.replace(minute=26).isoformat(),quote_date='2023-01-03',quote_time='09:25:00'))
     with path.open('w',encoding='utf-8',newline='') as f:w=csv.DictWriter(f,fieldnames=list(records[0]));w.writeheader();w.writerows(records)
     monkeypatch.setattr(J,'AUCTION_FULL_DIR',str(folder));monkeypatch.setattr(PF,'LEDGER_DIR',str(tmp_path/'accounts'))
     for acc in ('main_300k','main_500k'):
@@ -148,14 +151,18 @@ def test_real_fill_am_two_accounts_uses_book_backfill_and_appends_once(tmp_path,
     def memory_connection():
         c=sqlite3.connect(':memory:');c.execute('CREATE TABLE suspend_d(ts_code,trade_date,suspend_type,suspend_timing)');return c
     monkeypatch.setattr(core,'connect_ro',memory_connection)
-    monkeypatch.setattr(J,'_auction_fetch_quotes',lambda codes:(_ for _ in ()).throw(AssertionError('valid_no_match_is_not_missing')))
+    monkeypatch.setattr(J,'_auction_fetch_quotes',lambda codes:({},[]) if quote_state=='missing_quote' else (_ for _ in ()).throw(AssertionError('valid_no_match_is_not_missing')))
+    monkeypatch.setattr(J.time,'sleep',lambda seconds:None)
     monkeypatch.setattr(notify,'send_alert',lambda *a,**k:None)
     original=PF.execute_day_for_account
     def actual_with_fixture(*args,**kwargs):return original(*args,base=base(),**kwargs)
     monkeypatch.setattr(PF,'execute_day_for_account',actual_with_fixture)
     result=J.job_fill_am(dict(started_at=NOW.isoformat()))
     assert result['steps'][0]['ok'] and result['steps'][0]['n_accounts']==2
-    assert result['steps'][0]['D3_pool']['counts']['no_auction_match']==1
+    assert result['steps'][0]['D3_pool']['counts'][quote_state]==1
+    if quote_state=='missing_quote':
+        alerts=(tmp_path/'ops/status/ALERTS_PROD.md').read_text('utf-8')
+        assert '600001' in alerts and 'unusable_price_or_insufficient_book' in alerts
     before={}
     for acc in ('main_300k','main_500k'):
         ledger=FrozenLedger(acc,root=PF.LEDGER_DIR);rows=Path(ledger.fill_file).read_text('utf-8').splitlines();assert len(rows)==1

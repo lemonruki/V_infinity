@@ -383,9 +383,10 @@ def _plan_summary_lines(label, accounts=(("main_300k", 300_000),),
         entry = None
         try:
             p = os.path.join(ACCOUNTS_DIR, acc, "plans.jsonl")
-            for ln in open(p, encoding="utf-8"):
-                if ln.strip():
-                    entry = ln
+            with open(p, encoding="utf-8") as stream:
+                for ln in stream:
+                    if ln.strip():
+                        entry = ln
         except Exception:
             entry = None
         if not entry:

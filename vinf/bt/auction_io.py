@@ -38,7 +38,7 @@ def statuses(quotes,truth):return {code:classify(q,truth.get(code)) for code,q i
 
 def prepare(path,day,*,official,required_codes,fetch,clock,sleep,retry_seconds=5,max_retries=2):
     """Only missing packets retry, at most twice and strictly before 09:29:30."""
-    quotes,source=read_csv(path,day);truth=official['truth'];events=[]
+    quotes,source=read_csv(path,day);truth=dict(official.get('presumptions',{}));truth.update(official['truth']);events=[]
     for code in required_codes:
         if code not in quotes:quotes[code]=dict(name='',source_valid=False,source=source)
     states=statuses(quotes,truth)

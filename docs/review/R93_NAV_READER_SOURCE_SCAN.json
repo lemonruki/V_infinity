@@ -1,0 +1,231 @@
+{
+  "scope": "source_text_only; canonical production and worktree mirrors; excludes out/review/tests/site-packages/secrets/cloud_repo",
+  "paths": [
+    {
+      "path": "D:\\stockdb\\vinf_gh_combiner\\vinf\\bt\\planfill.py",
+      "sha256": "f0944bca2133ab6a405d1431ffe011ff9b8586ad8b221027da00c12607e77775",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_combiner\\vinf\\bt\\frozen.py",
+      "sha256": "f7699a835659737250d21157dde2b91ac032899926a0b65fccd195a04014174e",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_combiner\\vinf\\bt\\executor.py",
+      "sha256": "ee655429f31453bf4b1cd98afbb73f40f8f116b81791f7b77a586dc2d9f8ce96",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_factors_wt\\vinf\\bt\\frozen.py",
+      "sha256": "a67cb0c6a4987385baa73803976ca97df309d798c7a9eca1657a5b14a38adfd3",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_factors\\vinf\\bt\\planfill.py",
+      "sha256": "52914b0d4f674a8dbd4abb853043fd3f95000af7ebdd0e299f3f18bb8040fa19",
+      "canonical_production": true
+    },
+    {
+      "path": "D:\\stockdb\\vinf_factors\\vinf\\bt\\frozen.py",
+      "sha256": "7423c70dc90d7f600c8ab68d6d654b0573172debb35535a8a135baa00a89eab6",
+      "canonical_production": true
+    },
+    {
+      "path": "D:\\stockdb\\vinf_factors\\vinf\\bt\\executor.py",
+      "sha256": "056f3d924b4463036d05f2a49ea0d3cc2af505315c5a39dfa129f60b977e738d",
+      "canonical_production": true
+    },
+    {
+      "path": "D:\\stockdb\\vinf_factors_wt_align\\vinf\\bt\\planfill.py",
+      "sha256": "fdfb2ddd3c3e866ed1f41f26c66a9204304ed9d34c5ecda4fc6163ec583d5941",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_factors_wt_align\\vinf\\bt\\frozen.py",
+      "sha256": "e6affcdeec43cf99f2c892b06578cd0a1c5553bfac3d23cf749e01e9b22c61b5",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_factors_wt_align\\vinf\\bt\\executor.py",
+      "sha256": "ee655429f31453bf4b1cd98afbb73f40f8f116b81791f7b77a586dc2d9f8ce96",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_wt_research\\vinf\\bt\\planfill.py",
+      "sha256": "fdfb2ddd3c3e866ed1f41f26c66a9204304ed9d34c5ecda4fc6163ec583d5941",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_wt_research\\vinf\\bt\\frozen.py",
+      "sha256": "e6affcdeec43cf99f2c892b06578cd0a1c5553bfac3d23cf749e01e9b22c61b5",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_wt_research\\vinf\\bt\\executor.py",
+      "sha256": "ee655429f31453bf4b1cd98afbb73f40f8f116b81791f7b77a586dc2d9f8ce96",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_factors_wt_align\\scripts\\r9_checkpoint.py",
+      "sha256": "7ba51cd3ddd21d8227618dc918d21b83e30ac2241ad7a755251fceb84b466117",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_shadow_wt\\vinf\\bt\\planfill.py",
+      "sha256": "f0944bca2133ab6a405d1431ffe011ff9b8586ad8b221027da00c12607e77775",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_shadow_wt\\vinf\\bt\\frozen.py",
+      "sha256": "f7699a835659737250d21157dde2b91ac032899926a0b65fccd195a04014174e",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_shadow_wt\\vinf\\bt\\executor.py",
+      "sha256": "ee655429f31453bf4b1cd98afbb73f40f8f116b81791f7b77a586dc2d9f8ce96",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_shadow_forward\\vinf\\bt\\planfill.py",
+      "sha256": "f0944bca2133ab6a405d1431ffe011ff9b8586ad8b221027da00c12607e77775",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_shadow_forward\\vinf\\bt\\frozen.py",
+      "sha256": "f7699a835659737250d21157dde2b91ac032899926a0b65fccd195a04014174e",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_shadow_forward\\vinf\\bt\\executor.py",
+      "sha256": "ee655429f31453bf4b1cd98afbb73f40f8f116b81791f7b77a586dc2d9f8ce96",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_preflight\\vinf\\bt\\planfill.py",
+      "sha256": "f0944bca2133ab6a405d1431ffe011ff9b8586ad8b221027da00c12607e77775",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_preflight\\vinf\\bt\\frozen.py",
+      "sha256": "f7699a835659737250d21157dde2b91ac032899926a0b65fccd195a04014174e",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_preflight\\vinf\\bt\\executor.py",
+      "sha256": "ee655429f31453bf4b1cd98afbb73f40f8f116b81791f7b77a586dc2d9f8ce96",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_factors\\scripts\\r9_checkpoint.py",
+      "sha256": "7ba51cd3ddd21d8227618dc918d21b83e30ac2241ad7a755251fceb84b466117",
+      "canonical_production": true
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_main_base\\vinf\\bt\\planfill.py",
+      "sha256": "fdfb2ddd3c3e866ed1f41f26c66a9204304ed9d34c5ecda4fc6163ec583d5941",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_main_base\\vinf\\bt\\frozen.py",
+      "sha256": "e6affcdeec43cf99f2c892b06578cd0a1c5553bfac3d23cf749e01e9b22c61b5",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_main_base\\vinf\\bt\\executor.py",
+      "sha256": "ee655429f31453bf4b1cd98afbb73f40f8f116b81791f7b77a586dc2d9f8ce96",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_factors\\scripts\\executor_equiv_2025h2.py",
+      "sha256": "df2725048c3fff879085c93974f25dfabf5192881425080f6ea3155dcb28d2ec",
+      "canonical_production": true
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_replicate_zscan\\vinf\\bt\\planfill.py",
+      "sha256": "f0944bca2133ab6a405d1431ffe011ff9b8586ad8b221027da00c12607e77775",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_replicate_zscan\\vinf\\bt\\frozen.py",
+      "sha256": "f7699a835659737250d21157dde2b91ac032899926a0b65fccd195a04014174e",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_replicate_zscan\\vinf\\bt\\executor.py",
+      "sha256": "ee655429f31453bf4b1cd98afbb73f40f8f116b81791f7b77a586dc2d9f8ce96",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_replicate_run\\vinf\\bt\\planfill.py",
+      "sha256": "f0944bca2133ab6a405d1431ffe011ff9b8586ad8b221027da00c12607e77775",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_replicate_run\\vinf\\bt\\frozen.py",
+      "sha256": "f7699a835659737250d21157dde2b91ac032899926a0b65fccd195a04014174e",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_replicate_run\\vinf\\bt\\executor.py",
+      "sha256": "ee655429f31453bf4b1cd98afbb73f40f8f116b81791f7b77a586dc2d9f8ce96",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_combiner_bbwl\\vinf\\bt\\planfill.py",
+      "sha256": "f0944bca2133ab6a405d1431ffe011ff9b8586ad8b221027da00c12607e77775",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_combiner_bbwl\\vinf\\bt\\frozen.py",
+      "sha256": "f7699a835659737250d21157dde2b91ac032899926a0b65fccd195a04014174e",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_gh_combiner_bbwl\\vinf\\bt\\executor.py",
+      "sha256": "ee655429f31453bf4b1cd98afbb73f40f8f116b81791f7b77a586dc2d9f8ce96",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_wt_research\\scripts\\executor_equiv_2025h2.py",
+      "sha256": "4cb90a98c6d29c78c9e060c93d3b0cad657f36b7f5cb96887f0f60d20feee4c9",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_wt_research\\scripts\\foundation_batch39.py",
+      "sha256": "4d1bd872bd5b8e010a231e98a485481d9555a099c3ce9689b2eda932a24e6aab",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_wt_research\\scripts\\r9_checkpoint.py",
+      "sha256": "10a2e75e56b00b0fb164b99e0bf1fe099c2c44fc21de4097b46027ee2dfb603b",
+      "canonical_production": false
+    },
+    {
+      "path": "D:\\stockdb\\vinf_wt_research\\scripts\\restore_atomic_candidate39.py",
+      "sha256": "2f1e57cb169991df5635457e43abf5afae2a63d5227bfea5a0819a6d83b48b20",
+      "canonical_production": false
+    }
+  ],
+  "business_values_read": false,
+  "explicit_non_consumers": [
+    {
+      "path": "D:\\stockdb\\vinf_factors\\vinf\\ops\\notify.py",
+      "sha256": "7c6f069074667ee5bc07faa32e78a1be374749985c722c24498b454b72d79cff"
+    },
+    {
+      "path": "D:\\stockdb\\vinf_factors\\vinf\\bt\\report.py",
+      "sha256": "822c8dd18b420eecd530e47738f9b90036565f1ecfffa00217ef8ed6b2779715"
+    }
+  ],
+  "new_candidate_readers": [
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R93_PROD_REVISION_20261031\\vinf\\ops\\jobs.py",
+      "sha256": "3a53160ed86afd0ebf83263aab643533d0beb8b766d12e22b462563930af836c"
+    },
+    {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R93_PROD_REVISION_20261031\\tools\\review\\r93_shadow.py",
+      "sha256": "9e0e2c10ab78adf2438ceae99dc0c454aba674f68f7cb5207e1567b8309aafb2"
+    }
+  ]
+}

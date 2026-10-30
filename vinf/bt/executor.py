@@ -192,11 +192,6 @@ class ProductionExecutor:
         date = str(b["dates"][t])
         rebalance = self.is_exec_day(t)
         targets = [self.ci[c] for c in (plan_codes or []) if c in self.ci]
-        if not close_px_available and self.quote_statuses:
-            relevant = (list(plan_codes or []) + [str(b["codes"][p["j"]]) for p in eng.positions]
-                        if rebalance else [v["code"] for v in self.r89_deferred_book.values()
-                                           if v["next_attempt_date"] <= date and v["last_attempt_date"] != date])
-            A.check_missing(relevant, self.quote_statuses, False)
         if apply_events:
             eng._dividends_at(t)
             eng._close_delisted(t)
@@ -207,7 +202,7 @@ class ProductionExecutor:
         deferred_events = []
         if rebalance and plan_codes is not None:
             if not close_px_available and self.quote_statuses:
-                needs_next = any(self.quote_statuses.get(str(b["codes"][p["j"]]), {}).get("status") == "no_auction_match" for p in eng.positions)
+                needs_next = any(self.quote_statuses.get(str(b["codes"][p["j"]]), {}).get("status", "missing_quote") != "matched_quote" for p in eng.positions)
                 A.fill(eng, t, targets, self.K, self.quote_statuses, self.r89_deferred_book,
                        self.next_exchange_date(date) if needs_next else None)
             else:
