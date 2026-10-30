@@ -983,3 +983,19 @@ PR 保持 draft，改完后重新审查。
   - 长时间运行的进程必须以独立进程启动（不挂在 Zcode 会话下）；Zcode 重启前按已定协议先 PAUSE_N1.cmd。
 - R91 交付包放行，按 ZCODE_TASK 的顺序执行：A 线重启恢复 → TDX 陈旧锁处置、认证、首跑归档（只在自然空档执行） → 5GiB 双进程 PILOT 与切换 → MINE 完成后先跑 v2.1，再进画像。
 - D3 阈值候选（池内每天超过 12 条，或出现任何 missing_quote / 其他状态即告警）合入下一个 [生产] PR，与 PR #46 一起由审查方逐个文件审。
+
+## R-20261031-93 PR #46（head e8c6b5c）审查：不批准安装，修改后复审
+已核：
+- protocol.py：写回失败由“放行”改为“拒绝”；同一 (study, purpose) 存在多条 open 条目时拒绝；写回按 id 定位；新增哈希链。全部是收紧，不是放宽。按 10-24 的注册表快照核对，生产条目 R004（production_planfill，max_uses=-1）不受影响，也没有重复的 open 条目。
+- executor：竞价状态不是 matched 的代码一律视为不可交易，由 Engine2.fill_day 按候补递补，与 R-89 一致。卖出遇 no_auction_match 写入顺延簿，下一交易日重试。上午 nav=null。持仓恢复时找不到对应日期改为报错，不再静默丢弃。
+- auction_io / jobs：竞价 CSV 新增 quote_date、quote_time 两列（新浪 f[30]、f[31]），以此判定报价是否有效；旧 CSV 没有这两列，只能由新版采集任务产生。
+
+必须修改：
+1. **missing_quote 不得阻断整户成交**（同时修正审查方 R-87 中“换仓日人工确认”的要求）。现在 day() 从不传 manual_confirmed，只要候补名单或持仓里有一只 missing_quote，就抛 ManualConfirmationRequired，整个账户当天不成交。长期停牌的持仓会让每个换仓日都卡住。改为：
+   - missing_quote 视为不可交易：买入跳过并递补，卖出顺延；
+   - 当日 ALERT，写明代码与原因；
+   - 决策日 suspend_d 为全天停牌（S、无 timing），且上午竞价价为 0、买卖盘为空的代码，记为 suspended（presumed_continuing，并注明证据来源），不记 missing_quote。
+2. 安装前由 Zcode 在本机只读核对当前真实的 unseal_registry.json：没有重复的 open 条目；需要计次写回的条目都有唯一 id。
+3. 列出所有读取 fills.jsonl 中 nav 字段的代码（报告、通知、对账、verify_chain 等），逐一证明能处理 null，并附测试。
+4. 影子运行：安装前用新代码对两个账户账本的副本跑 2 个交易日（含真实的 09:26 新格式 CSV；如该新格式只能由新采集任务产生，就先单独以影子目录运行新采集任务）。与生产结果逐项对比现金、持仓、成交、净值，差异逐条说明。
+5. 安装时间定在 fill_pm 完成后、21:35 计划之前，使次日 09:26 采集、09:27 回填和当晚计划都使用新代码。PR 描述写明回滚步骤。
