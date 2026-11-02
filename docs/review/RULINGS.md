@@ -1079,3 +1079,9 @@ PR 保持 draft，改完后重新审查。
 - **N1_P02_CLOSEOUT_CANDIDATE_20261102**（RELEASE 0d7851db…）：双向并集认证（union_logic.certify）、证书为唯一发布点、>6000 记缺口不联网、PREPARE 绑定 STOP/cursor/release 三 SHA，均核过。**退回一处**：ZCODE_TASK 称“额外保守计入独立 N1 探针当日计数”，但 collector.py 只在 `plan.include_external_quota` 为真时生效，而 PLAN.json（原字节不改）没有该键，属死代码；另 `external_usage` 用 `ROOT.parent.glob('N1*')` 会把本采集器自己的目录也算进去。要求：改为代码内常开、排除 ROOT 自身、补一条测试，换发 RELEASE 后我再签 RESUME_APPROVAL。
 - **N2_PAIRED_R99_20261102**（RELEASE 56b172ac…）：已核闸门只注入 E_V3 engine 买入循环（循环日为 hfq_open 成交日，即执行日，与 execution_session_entry_allowed 键一致，无二次后移）；Fraction 参考同步注入；两臂同区间 20210113–20211231 冷启动；7 个 event 格按注册顺序；14 次计入每周 50 次总预算。已签 RUN_APPROVAL.json（SHA 7ebc6482…）：画像链与 V3 bindings 三步结束后、队列自然空闲时启动。
 - **R99_IMPLEMENTATION_CANDIDATES_20261102**（RELEASE af64a4b9…）：低换手 28 个 hold 变体、共享 50 次预算（家族 LOW_TURNOVER_R98）；E-EXEC 与公告提醒为影子候选，入口默认 NOT_READY；TIME_LABEL 认证只用安装后前推数据。52 例合成测试通过。批准为候选。低换手真实运行排在 N2 之后，另签 RUN 批准；E-EXEC/公告安装走 [生产] PR + 用户 AUTH。
+
+## R-20261103-102 N1 P0-2 续跑签字
+- 对象：N1_P02_R101_QUOTA_20261103（RELEASE 7bb53930…）。已核 diff：external_usage 常开、按 resolve 路径排除本 ROOT、不读 PLAN 键；新测试覆盖“他方计数致早停、自身不重计、重启后仍停在网络前”。19 例正常/严格通过。
+- 现场核对：STOP.json ca5bcfc8…（duplicate_page_loop @ 20200425 shmb p101）、cursor.json 5a0d83b6…（stage0/20200425/shmb/101），与模板一致。
+- 签发 RESUME_APPROVAL.json（8d7df1e1…）：PREPARE_RESUME 一次 → 本目录 CONTINUE_FULL。旧入口不再使用。
+- F3（R98 P1-2）确认未结项：修复已发行（dbd724ce…），待画像后空档跑原 PREFLIGHT → RUN_F3 的真实终态。
