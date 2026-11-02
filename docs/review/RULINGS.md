@@ -1068,3 +1068,9 @@ PR 保持 draft，改完后重新审查。
 ### 三、P-RISK1：批准，附一项限制
 - 行业：v2.1 的行业字段是“以当前行业代替历史行业”的近似。草案要求“当时行业成员、不得用现在的行业回填历史”，当前数据满足不了。在 point-in-time 行业来源齐备之前，行业项**必须标注为近似**（industry_pit=false），或者整组行业项判为 partial；不得把近似结果写成 point-in-time。
 - 其余认可：四组解释变量固定，逐日精确相加（误差 ≤1e-12），费用只扣一次，50% 阈值事前固定，W3 只作描述。
+
+## R-20261103-100 资源参数化：99 项链 observe 首轮批准
+- 对象：RESOURCE_CHAIN_OBSERVE_V3_20261103（RELEASE 9a0b4f3d…，resources.py b5b5d905…）。
+- 已核：初值三入口均为 cap_mode=observe，不设进程或 Job 上限；准入等于原硬下限（3/5/5 GiB）；DuckDB 保持原预算；初值 digest 33c11874… 由审查方独立复算。只有在同入口完整成功的观察证据基础上，进程和 Job 上限各达到实测峰值 ×1.3 并经审查方签发 values，才能切换到 enforce。
+- 签发：APPROVED_POLICY.json（文件 SHA 01b4e5e0…）、POLICY_APPROVAL.json（c380ae8f…），已写入包目录。
+- 执行：画像链自然空档时运行 INSTALL → CHECK_INSTALLED；轮到 99 项链时依次运行本目录的 BIND → CALCULATE → FINALIZE_WITH_F4。不热改画像。
