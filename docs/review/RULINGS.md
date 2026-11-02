@@ -1074,3 +1074,8 @@ PR 保持 draft，改完后重新审查。
 - 已核：初值三入口均为 cap_mode=observe，不设进程或 Job 上限；准入等于原硬下限（3/5/5 GiB）；DuckDB 保持原预算；初值 digest 33c11874… 由审查方独立复算。只有在同入口完整成功的观察证据基础上，进程和 Job 上限各达到实测峰值 ×1.3 并经审查方签发 values，才能切换到 enforce。
 - 签发：APPROVED_POLICY.json（文件 SHA 01b4e5e0…）、POLICY_APPROVAL.json（c380ae8f…），已写入包目录。
 - 执行：画像链自然空档时运行 INSTALL → CHECK_INSTALLED；轮到 99 项链时依次运行本目录的 BIND → CALCULATE → FINALIZE_WITH_F4。不热改画像。
+
+## R-20261103-101 N1 P0-2 收尾退回小修；N2 配对批准；R99 实现候选通过（候选级）
+- **N1_P02_CLOSEOUT_CANDIDATE_20261102**（RELEASE 0d7851db…）：双向并集认证（union_logic.certify）、证书为唯一发布点、>6000 记缺口不联网、PREPARE 绑定 STOP/cursor/release 三 SHA，均核过。**退回一处**：ZCODE_TASK 称“额外保守计入独立 N1 探针当日计数”，但 collector.py 只在 `plan.include_external_quota` 为真时生效，而 PLAN.json（原字节不改）没有该键，属死代码；另 `external_usage` 用 `ROOT.parent.glob('N1*')` 会把本采集器自己的目录也算进去。要求：改为代码内常开、排除 ROOT 自身、补一条测试，换发 RELEASE 后我再签 RESUME_APPROVAL。
+- **N2_PAIRED_R99_20261102**（RELEASE 56b172ac…）：已核闸门只注入 E_V3 engine 买入循环（循环日为 hfq_open 成交日，即执行日，与 execution_session_entry_allowed 键一致，无二次后移）；Fraction 参考同步注入；两臂同区间 20210113–20211231 冷启动；7 个 event 格按注册顺序；14 次计入每周 50 次总预算。已签 RUN_APPROVAL.json（SHA 7ebc6482…）：画像链与 V3 bindings 三步结束后、队列自然空闲时启动。
+- **R99_IMPLEMENTATION_CANDIDATES_20261102**（RELEASE af64a4b9…）：低换手 28 个 hold 变体、共享 50 次预算（家族 LOW_TURNOVER_R98）；E-EXEC 与公告提醒为影子候选，入口默认 NOT_READY；TIME_LABEL 认证只用安装后前推数据。52 例合成测试通过。批准为候选。低换手真实运行排在 N2 之后，另签 RUN 批准；E-EXEC/公告安装走 [生产] PR + 用户 AUTH。
