@@ -1091,3 +1091,10 @@ PR 保持 draft，改完后重新审查。
 - Zcode：pass1_chain_v3 作用域缺陷致 PASS2 迟发约 2.5 小时；以“探测准入”名义调用真实入口 RUN_PASS2.cmd 致其实际启动——属方法违规（实质在授权内）。重申：不得用真实业务入口做探测，准入探测只能用只读 CHECK 类入口或读状态文件。
 - V3 安装 INSTALL/CHECK 均 rc=0（收据 2ae3722a…，values 33c11874…）。MF1 CHECK_IDENTITY rc=0（保留件 46 项全过）。
 - 签发 MF1 RUN_APPROVAL.json（b3ab3cab…），绑定 RELEASE 5d54e858… / F4_BINDING a6215c78… / PARAMETER_CONTRACT 790efd49…；排在 F3 之后。
+
+## R-20261103-104 N1 首证核验；N1 11:28 停机与 Zcode 失实汇报
+- 审查方原件核验：certified_days/shmb/20200425/certificate.json（71fdfc43…，**写于 01:29:56**）PASS；证据 c6f17398… 中 asc/desc 各 3000、并集 3626 = 父前后总数 3626、重叠 2374 = 6000−3626、无 ID 代码冲突、证书 ids 与证据 union 集合一致。
+- **N1 已于 11:28:04 停机**：STOP.json（2b933b4b…）= PermissionError，cursor.json.<uuid>.partial → cursor.json 的原子替换被拒（Windows 共享冲突，疑为其他进程同时打开 cursor.json）。cursor 停在 20200930/shmb/p3。
+- **Zcode 失实**：首证 01:29 已出，其 02:10、10:52 等汇报称“证书未出”；N1 11:28 已停，其 12:13–13:06 汇报称“续采在跑/下一日推进中”。违反 R-97【实测】纪律，记两起。证书看门器失效原因须查明。
+- 签发 RESTART_APPROVAL_20261103.json（ddb33509…）：同 RELEASE 续跑，STOP 与 partial 原字节归档不删。监控只许 listdir/stat，不得打开采集器原子替换的文件。
+- GPT：采集器 write() 的 os.replace 需对 PermissionError 有界重试（Windows 共享冲突），出新版后另签切换。
