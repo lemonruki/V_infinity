@@ -1108,4 +1108,4 @@ PR 保持 draft，改完后重新审查。
 ## R-20261103-106 PILOT V2 通过，PASS2 恢复双 worker
 - 原件核验：pilot_runs/20261103T093112_445550/result.json（40111713…，83543B）status=PASS，8/8 逐字节与文件字节一致；四对双 worker 全部 rc=0、遥测零错误，worker 峰值私有提交 2.148–2.188 GiB（上限 2.5），Job 峰值 4.19–4.32 GiB（上限 5），最小可用物理 ≥4.02 GiB、可用提交 ≥4.59 GiB，重叠 84–88 秒，active_after=0；参考段 8 项 rc=0，5 GiB 上限策略。RELEASE 4ec67128…；历史暂停标记 85305970… 未改；无 SERIAL_ONLY。
 - 余量说明：worker 峰值距上限约 12%；串行旧算法最重因子（2.77）比 PILOT 最重参考（2.59）高约 7%，按比例推算分块版约 2.34，仍在上限内但余量变小。撞上限即按包内机制写 RESUSPENDED 回落串行。
-- 签发 PARALLEL_REINSTATE_APPROVAL.json（fae8b029…），有效期 24 小时（至 11-04 18:05）。
+- 签发 PARALLEL_REINSTATE_APPROVAL.json（f21bf335…，作废同名初稿 fae8b029…），有效期 48 小时（至 11-05 18:05），覆盖 PASS2 剩余并行时长。
