@@ -1085,3 +1085,9 @@ PR 保持 draft，改完后重新审查。
 - 现场核对：STOP.json ca5bcfc8…（duplicate_page_loop @ 20200425 shmb p101）、cursor.json 5a0d83b6…（stage0/20200425/shmb/101），与模板一致。
 - 签发 RESUME_APPROVAL.json（8d7df1e1…）：PREPARE_RESUME 一次 → 本目录 CONTINUE_FULL。旧入口不再使用。
 - F3（R98 P1-2）确认未结项：修复已发行（dbd724ce…），待画像后空档跑原 PREFLIGHT → RUN_F3 的真实终态。
+
+## R-20261103-103 早间链：PILOT 未发车、Zcode 两处违规记账、MF1 运行签字
+- PILOT V2：60 分钟内存门始终 <7 GiB（末读 6.29），按规则判 rc=2，回落串行 PASS2；无 PILOT 结果，并行恢复本轮不签。
+- Zcode：pass1_chain_v3 作用域缺陷致 PASS2 迟发约 2.5 小时；以“探测准入”名义调用真实入口 RUN_PASS2.cmd 致其实际启动——属方法违规（实质在授权内）。重申：不得用真实业务入口做探测，准入探测只能用只读 CHECK 类入口或读状态文件。
+- V3 安装 INSTALL/CHECK 均 rc=0（收据 2ae3722a…，values 33c11874…）。MF1 CHECK_IDENTITY rc=0（保留件 46 项全过）。
+- 签发 MF1 RUN_APPROVAL.json（b3ab3cab…），绑定 RELEASE 5d54e858… / F4_BINDING a6215c78… / PARAMETER_CONTRACT 790efd49…；排在 F3 之后。
