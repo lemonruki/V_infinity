@@ -1,0 +1,42 @@
+[
+  {
+    "module": "vinf.bt.auction",
+    "file": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\auction.py"
+  },
+  {
+    "module": "vinf.bt.auction_io",
+    "file": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\auction_io.py"
+  },
+  {
+    "module": "vinf.bt.auction_thresholds",
+    "file": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\auction_thresholds.py"
+  },
+  {
+    "module": "vinf.bt.engine2",
+    "file": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\engine2.py"
+  },
+  {
+    "module": "vinf.bt.executor",
+    "file": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\executor.py"
+  },
+  {
+    "module": "vinf.bt.frozen",
+    "file": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\frozen.py"
+  },
+  {
+    "module": "vinf.bt.planfill",
+    "file": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\bt\\planfill.py"
+  },
+  {
+    "module": "vinf.ops.jobs",
+    "file": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\ops\\jobs.py"
+  },
+  {
+    "module": "vinf.ops.prod_reliability",
+    "file": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\ops\\prod_reliability.py"
+  },
+  {
+    "module": "vinf.research.protocol",
+    "file": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\vinf\\research\\protocol.py"
+  }
+]

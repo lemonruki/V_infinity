@@ -1,0 +1,22 @@
+[
+  {
+    "mode": "normal",
+    "result": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\runs\\pr_normal_713fa8622d1043d9b3b872ec73ddd8bd\\normal_result.json",
+      "bytes": 526844,
+      "sha256": "88ba5844fc2ad8b8672c5e06397886d65ab93e7a0c5f0a6b0d8cae890186f990"
+    },
+    "cases": 48,
+    "passed": 48
+  },
+  {
+    "mode": "strict",
+    "result": {
+      "path": "D:\\stockdb\\review\\gpt_queue\\R92_PROD_CONSOLIDATED_20261030\\tests\\r92\\g08_harness\\runs\\pr_strict_da5865dc0b6d4100be092573aca68787\\strict_result.json",
+      "bytes": 526844,
+      "sha256": "b451b75fcdbaa28c92d2f78d037da3aa7aafd2867dbbfb2a16a021a6b27a0a3f"
+    },
+    "cases": 48,
+    "passed": 48
+  }
+]

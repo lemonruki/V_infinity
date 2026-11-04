@@ -128,7 +128,10 @@ def add(*, id, study, purpose, max_uses, approved_by, range_=None, allowed_modul
         raise ToolError("--approved-by 必须写明授权（用户 AUTH 和预登记提交号）")
     if not study or not purpose:
         raise ToolError("--study、--purpose 都要给")
-    if not (max_uses == -1 or max_uses > 0):
+    if purpose == "holdout_2425":
+        if type(max_uses) is not int or max_uses < 0:
+            raise ToolError("unsupported_unlimited_for_holdout: finite nonnegative max_uses required")
+    elif not (max_uses == -1 or max_uses > 0):
         raise ToolError("--max-uses 必须是正整数或 -1（不限次）")
     cur = _load()
     if any(e.get("id") == id for e in cur["entries"]):

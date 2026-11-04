@@ -155,6 +155,7 @@ class Engine2:
         self.cash = float(self.cfg.capital)
         self.positions = []            # dict(j, shares, px_in, cost, buy_t)
         self.trades = []
+        self.executions = []  # R85: actual cash executions, separate from closed-trade P&L
         self.div_cash_total = 0.0
         self.stats = dict(deferred=0, delist_zero=0, max_loss=0.0)
 
@@ -278,6 +279,11 @@ class Engine2:
             gross = p["shares"] * px
             fee = max(gross * FEE, COMM_MIN) + gross * stamp + gross * trans + gross * cfg.slip
             kind = "sell"
+        self.executions.append(dict(code=str(b["codes"][j]), side="SELL",
+                                    execution_date=str(b["dates"][ex]),
+                                    shares=int(p["shares"]), price=float(gross / p["shares"]),
+                                    amount=float(gross), fee=float(fee), source="Engine2._sell_one",
+                                    kind=kind))
         self.cash += gross - fee
         ret = (gross - fee - p["cost"]) / max(p["cost"], 1e-9)
         self.stats["max_loss"] = min(self.stats["max_loss"], ret)
@@ -358,6 +364,10 @@ class Engine2:
                 fee = max(cost * FEE, COMM_MIN) + cost * trans + cost * cfg.slip
                 if cost + fee > self.cash:
                     continue
+            self.executions.append(dict(code=str(b["codes"][j]), side="BUY",
+                                        execution_date=str(b["dates"][ex]),
+                                        shares=int(shares), price=float(px), amount=float(cost),
+                                        fee=float(fee), source="Engine2.fill_day", kind="buy"))
             self.cash -= cost + fee
             self.positions.append(dict(j=j, shares=shares, px_in=px, cost=cost + fee,
                                        buy_t=dec))

@@ -10,12 +10,17 @@ fill_pm（16:55 交易日）：按收盘价对未成交部分记账 → 写 fill
 import csv
 import json
 import os
+
+def _text_lines(path):
+    with open(path, encoding="utf-8") as stream:
+        yield from stream
 import sys
 from datetime import timedelta
 
 import numpy as np
 
 from .frozen import FrozenLedger
+from vinf.ops.prod_reliability import read_retry, bounded_connection
 
 LEDGER_DIR = r"D:\stockdb\vinf_factors\accounts"
 # REVIEW_092 §2.4 / REVIEW_093 三.1：生产执行层（复用 Engine2 的等价实现）
@@ -83,7 +88,7 @@ def _mirror_plan_to_dryrun(account, decision_date, real_root=None, dryrun_root=N
                 f"dryrun 被污染（REVIEW_094 一.2），拒绝镜像，需人工隔离")
         return plan
     raw = None
-    for ln in open(real.plan_file, encoding="utf-8"):
+    for ln in _text_lines(real.plan_file):
         try:
             if json.loads(ln.strip()).get("date") == decision_date:
                 raw = ln if ln.endswith("\n") else ln + "\n"
@@ -131,8 +136,11 @@ def plan_next_day(account_name, capital, board_permission=None, decision_date=No
     timing = {}                              # REVIEW_093 三.2（C3）：各阶段用时
     t0 = _time.time()
     # Q7.1 完整性门禁：四表一致 + 行数 ≥97% + index_daily（决策日前置检查）
-    from vinf.data.integrity import integrity_check_standalone
-    ok_gate, gate_detail = integrity_check_standalone(str(decision_date))
+    from vinf.data.integrity import integrity_gate
+    def read_integrity():
+        with bounded_connection(connect_ro()) as con:
+            return integrity_gate(con, str(decision_date))
+    ok_gate, gate_detail = read_retry(read_integrity, label="plan.integrity")
     if not ok_gate:
         raise ValueError(f"完整性门禁未过（Q7.1）: {gate_detail.get('fail', '')}")
     timing["integrity_gate_s"] = round(_time.time() - t0, 1)
@@ -143,16 +151,15 @@ def plan_next_day(account_name, capital, board_permission=None, decision_date=No
     # 完整网格——plan_day 默认口径只用 t 日截面（ST/板块/价格/市值/停牌/退市
     # 全部是 t 日值）。只加载最近 120 个开市日（等价性验证见
     # review/evidence/093/C3_plan_timing.txt 的等效对照部分）。
-    con = connect_ro()
-    start = _window_start(con, decision_date, n_days=120)
-    base = load_base(con, start=start, end=decision_date,
-                     seal_study="production_planfill",
-                     seal_purpose="forward_execution")
+    def read_plan_base():
+        with bounded_connection(connect_ro()) as con:
+            start = _window_start(con, decision_date, n_days=120)
+            base = load_base(con, start=start, end=decision_date,
+                             seal_study="production_planfill", seal_purpose="forward_execution")
+            return augment_base(base, con)
+    base = read_retry(read_plan_base, label="plan.base")
     timing["load_base_s"] = round(_time.time() - t0, 1)
-    _t1 = _time.time()
-    base = augment_base(base, con)
-    con.close()
-    timing["augment_s"] = round(_time.time() - _t1, 1)
+    timing["augment_s"] = None  # included in bounded read preparation
     dates = base["dates"]
     if decision_date not in dates:
         return None, ledger
@@ -160,7 +167,7 @@ def plan_next_day(account_name, capital, board_permission=None, decision_date=No
 
     # 读 score_v2（因子仓权威列）
     _t1 = _time.time()
-    st = load_store2(start=decision_date, end=decision_date)
+    st = read_retry(lambda: load_store2(start=decision_date, end=decision_date), label="plan.score")
     timing["load_store2_s"] = round(_time.time() - _t1, 1)
     if st.empty:
         return None, ledger
@@ -252,7 +259,7 @@ def _am_exec_line_exists(ledger, date8):
     if not os.path.isfile(ledger.fill_file):
         return False
     last = None
-    for ln in open(ledger.fill_file, encoding="utf-8"):
+    for ln in _text_lines(ledger.fill_file):
         try:
             last = _j.loads(ln)
         except Exception:
@@ -260,7 +267,7 @@ def _am_exec_line_exists(ledger, date8):
     if not last or last.get("date") != str(date8):
         return False
     st = last.get("state") or {}
-    return bool(st.get("rebalance")) and bool(st.get("nav_pending"))
+    return bool(st.get("rebalance") or st.get("am_events_applied")) and bool(st.get("nav_pending"))
 
 
 def _day_already_marked(ledger, date8, mode):
@@ -276,7 +283,7 @@ def _day_already_marked(ledger, date8, mode):
     if not os.path.isfile(ledger.fill_file):
         return False
     last = None
-    for ln in open(ledger.fill_file, encoding="utf-8"):
+    for ln in _text_lines(ledger.fill_file):
         try:
             last = _j.loads(ln)
         except Exception:
@@ -285,14 +292,14 @@ def _day_already_marked(ledger, date8, mode):
         return False
     st = last.get("state") or {}
     if mode == "execute":
-        return bool(st.get("rebalance")) or not st.get("nav_pending", False)
+        return bool(st.get("rebalance") or st.get("am_events_applied")) or not st.get("nav_pending", False)
     return not st.get("nav_pending", False)
 
 
 def execute_day_for_account(account, capital, decision_date, exec_date, quotes,
                             base=None, ledger_root=None, K=10, H=30,
                             plan_required=True, close_px_available=True,
-                            now=None, nav_only=False):
+                            now=None, nav_only=False, quote_context=None):
     """生产执行层：一个账户一个交易日的完整执行（REVIEW_092 §2.2；
     REVIEW_095 一/二/三 修正版）。
 
@@ -300,7 +307,7 @@ def execute_day_for_account(account, capital, decision_date, exec_date, quotes,
       daily 还没有执行日行），执行日用竞价报价补一行
       （executor.append_execution_day：raw_open=竞价价、traded=非停牌、
       涨/跌停旗标来自竞价、delist/st_kind 沿用决策日、其余 NaN）。
-      当日 nav 记 0+pending（不提前写收盘价）。
+      当日 nav 记 null+pending（不提前写收盘价）。
     - **nav_only 模式**（收盘记账）：网格加载到执行日（需 daily 已含该日，
       否则抛 DataNotReadyError——交给 21:35 job_plan 补记）。
     - 相位（REVIEW_095 三）：换仓日按 trade_cal 从账本首份计划决策日数
@@ -319,8 +326,6 @@ def execute_day_for_account(account, capital, decision_date, exec_date, quotes,
                            "nav_only" if nav_only else "execute"):
         return {"skipped": True, "date": str(exec_date)}, None
     plan = ledger.get_plan(decision_date)
-    if plan is None and plan_required:
-        raise ValueError(f"{account} 账本无 {decision_date} 计划")
     inception = _first_plan_date(ledger)
 
     if base is None:
@@ -331,20 +336,29 @@ def execute_day_for_account(account, capital, decision_date, exec_date, quotes,
         if _scripts not in sys.path:
             sys.path.insert(0, _scripts)
         from research_engine import load_base
-        con = connect_ro()
-        start = _window_start(con, exec_date, n_days=130)
-        grid_end = exec_date if nav_only else decision_date
-        base = augment_base(load_base(con, start=start, end=grid_end,
-                                      seal_study="production_planfill",
-                                      seal_purpose="forward_execution"), con)
-        con.close()
+        def read_execution_base():
+            with bounded_connection(connect_ro()) as con:
+                start = _window_start(con, exec_date, n_days=130)
+                grid_end = exec_date if nav_only else decision_date
+                return augment_base(load_base(con, start=start, end=grid_end,
+                                              seal_study="production_planfill",
+                                              seal_purpose="forward_execution"), con)
+        base = read_retry(read_execution_base, label="close.base")
     dates = list(base["dates"])
     ex = ProductionExecutor(base, ExecConfig(capital=capital), ledger,
                             K=K, H=H, inception_date=inception,
                             code_index={str(c): j
                                         for j, c in enumerate(base["codes"])})
     ex.restore_from_ledger({d: i for i, d in enumerate(dates)})
+    if quote_context is not None:
+        ex.quote_context = quote_context
 
+    # R81: phase and restored holdings, not yesterday's plan, drive non-rebalance marks.
+    phase = ex.cal_offset(exec_date)
+    if phase is None:
+        raise ValueError("phase_unavailable: inception or exchange calendar missing")
+    if phase % H == 1 and plan is None and plan_required and not _am_exec_line_exists(ledger, exec_date):
+        raise ValueError(f"{account} 换仓日账本无 {decision_date} 计划")
     if nav_only:
         # 收盘记账：需执行日日线已入库
         if exec_date not in dates:
@@ -363,14 +377,15 @@ def execute_day_for_account(account, capital, decision_date, exec_date, quotes,
     if decision_date not in dates:
         raise ValueError(
             f"决策日 {decision_date} 不在网格（{dates[0]}..{dates[-1]}）")
-    if not ex.is_exec_date(exec_date):
+    if not ex.is_exec_date(exec_date) and not ex.has_due_deferred(exec_date):
         # 非换仓执行日：上午无事可做
         return None, None
     t = ex.append_execution_day(exec_date, quotes)
     plan_codes = ([str(c) for c in plan.get("targets", [])]
                   if plan is not None else None)
-    rec = ex.day(t, plan_codes=plan_codes, close_px_available=False)
-    ph = plan.get("hash") if plan is not None else None
+    rebalance = ex.is_exec_date(exec_date)
+    rec = ex.day(t, plan_codes=plan_codes if rebalance else None, close_px_available=False)
+    ph = plan.get("hash") if plan is not None and rebalance else None
     ex.write_day(rec, plan_hash=ph, now=now)
     return rec, ph
 
@@ -379,7 +394,7 @@ def _first_plan_date(ledger):
     """账本首份计划的决策日（相位锚）。无计划返回 None。"""
     first = None
     if ledger.plan_file and os.path.isfile(ledger.plan_file):
-        for ln in open(ledger.plan_file, encoding="utf-8"):
+        for ln in _text_lines(ledger.plan_file):
             try:
                 d = json.loads(ln.strip()).get("date")
                 if d and (first is None or d < first):
@@ -433,7 +448,7 @@ def fill_from_auction(account_name, decision_date, auction_csv, root=None):
     if not os.path.isfile(auction_csv):
         return None, {"error": "no_auction_csv", "path": auction_csv}
     quotes = {}
-    for row in csv.DictReader(open(auction_csv, encoding="utf-8")):
+    for row in csv.DictReader(_text_lines(auction_csv)):
         quotes[row["code"]] = {
             "auction_px": float(row["auction_px"] or 0),
             "auction_vol": int(row["auction_vol"] or 0),

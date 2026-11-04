@@ -1,0 +1,577 @@
+{
+ "entries": [
+  {
+   "study": "backtest_1619",
+   "purpose": "A1016_backtest_1619_onetime",
+   "range": [
+    "20150601",
+    "20191130"
+   ],
+   "approved_by": "AUTH:G2-UNSEAL（用户 2026-10-10 15:45）",
+   "date": "2026-10-10",
+   "evidence_level": "封存段已部分暴露（REVIEW_081 P0）",
+   "note": "G2_RUNBOOK §3 条目；study/purpose 与 scripts/backtest_1619.py guard_range 调用一致 | G2 completed 2026-10-10 ~20:00: NOT PASSED (p=0.400), entry CLOSED per SEAL_GUARD_GUIDE S3",
+   "status": "closed",
+   "id": "R001"
+  },
+  {
+   "study": "G2_A1016_backtest",
+   "purpose": "A1016 2016-2019 一次性回溯检验（G2）",
+   "range": [
+    "20150601",
+    "20191130"
+   ],
+   "approved_by": "AUTH:G2-UNSEAL（用户 2026-10-10 15:45）",
+   "date": "2026-10-10",
+   "evidence_level": "封存段已部分暴露（REVIEW_081 P0）",
+   "note": "runbook 草稿条目（备用） | G2 completed, entry CLOSED",
+   "status": "closed",
+   "id": "R002"
+  },
+  {
+   "study": "load_base_caller",
+   "purpose": "sealed_1619_backtest",
+   "range": [
+    "20150601",
+    "20191231"
+   ],
+   "approved_by": "AUTH:G2-UNSEAL（用户 2026-10-10 15:45）",
+   "date": "2026-10-10",
+   "evidence_level": "封存段已部分暴露",
+   "note": "load_base 内部守卫用的键名，与 G2_A1016_backtest 同一授权 | G2 completed, entry CLOSED",
+   "status": "closed",
+   "id": "R003"
+  },
+  {
+   "study": "production_planfill",
+   "purpose": "forward_execution",
+   "range": [
+    "20260101",
+    "20991231"
+   ],
+   "approved_by": "用户 B1B2-REG（2026-10-10 15:45）",
+   "date": "2026-10-10",
+   "status": "open",
+   "max_uses": -1,
+   "allowed_modules": [
+    "vinf.bt.planfill",
+    "vinf.ops.close_report",
+    "vinf.ops.jobs"
+   ],
+   "note": "生产通道（SEAL_GUARD_GUIDE S4）：计划生成/模拟成交/收盘日报/晚间计划。只许 vinf.bt.planfill 和 vinf.ops.* 模块使用，禁止研究脚本调用",
+   "id": "R004"
+  },
+  {
+   "study": "c3_equivalence",
+   "purpose": "window_equivalence_check",
+   "range": [
+    "20260101",
+    "20261009"
+   ],
+   "approved_by": "REVIEW_093 三.2（审查方 2026-10-11 00:10 指令：加载窗口优化需证明与完整网格输出一致）",
+   "date": "2026-10-11",
+   "status": "closed",
+   "max_uses": 6,
+   "used": 4,
+   "allowed_modules": [
+    "scripts.c3_equivalence"
+   ],
+   "note": "一次性等价性验证：读 2026 行情构建网格对比 plan_day 输出，不计算收益、不用于调参。用完即闭。 | 已用完关闭 2026-10-11 00:2x：等价性验证通过（3/3 日期一致），见 review/evidence/093/C3_equivalence.txt",
+   "id": "R005"
+  },
+  {
+   "study": "score_path_check",
+   "purpose": "plan_equivalence",
+   "range": [
+    "20260101",
+    "20261009"
+   ],
+   "approved_by": "审查方 REVIEW_097（2026-10-11 05:20）",
+   "date": "2026-10-11",
+   "status": "closed",
+   "max_uses": 5,
+   "used": 2,
+   "allowed_modules": [
+    "scripts.score_path_check"
+   ],
+   "note": "REVIEW_098 三.2 追加用完关闭：20261009 验证通过（前10完全一致），预授权满足",
+   "id": "R006"
+  },
+  {
+   "study": "score_path_check",
+   "purpose": "plan_equivalence",
+   "range": [
+    "20260101",
+    "20261009"
+   ],
+   "approved_by": "审查方 REVIEW_097/098",
+   "date": "2026-10-11",
+   "status": "closed",
+   "max_uses": 0,
+   "used": 0,
+   "allowed_modules": [],
+   "note": "REVIEW_099 二.1 事后记录：在执行 REVIEW_098 三.2 时，未经批准将 scripts.q0_20261009_only 加入了 allowed_modules，并在 store.py 的白名单里加了 q0_ 前缀子串匹配。两处已于 R1 撤回。原记录（含越权模块名的条目）保留不改，以本行为更正。 | 已移除 scripts.q0_20261009_only（越权添加，R1 清理）",
+   "id": "R007"
+  },
+  {
+   "study": "aerp_l1_1619",
+   "purpose": "AERP_L1_1619_onetime",
+   "range": [
+    "20150601",
+    "20191231"
+   ],
+   "approved_by": "AUTH:AERP-L1-1619（用户 REVIEW_115 指令）+ REVIEW_116 全部放行（2026-10-13 04:20）",
+   "date": "2026-10-13",
+   "status": "closed",
+   "max_uses": 6,
+   "used": 6,
+   "allowed_modules": [
+    "scripts.aerp_l1_e0058",
+    "scripts.aerp_l1_r3",
+    "scripts.aerp_l1_panic"
+   ],
+   "note": "REVIEW_115 预登记 rev2 按 REVIEW_116 核对通过后注册；E0058/R3/PANIC 三成分各 1 次主跑（含 100 种子零假设重跑，进程内单次 guard_range），用完即闭；2026-10-13 23:3x 三成分跑完显式关闭（aerp_l1_close_unseal.py）",
+   "id": "R008"
+  },
+  {
+   "study": "combo_holdout_2425",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "AUTH:COMBO-HOLDOUT-2425-RERUN (用户签发; 审查方裁定编号DSO210-R1-20261018; REVIEW_140放行)",
+   "date": "2026-10-18",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 2,
+   "allowed_modules": [],
+   "note": "原第8条(0基, 2026-10-13登记的combo_holdout_2425): 10-18注册表覆盖事故中被holdout_run覆盖为RERUN副本, 原10-13内容不可恢复; 见HANDOFF_20261018更正小节与incidents 2026-10-18T19:39",
+   "id": "R009",
+   "reconstructed": {
+    "reconstructed": true,
+    "note": "原10-13条目(approved_by=AUTH:COMBO-HOLDOUT-2425, status=closed, used=2/2)内容被覆盖, 此槽位按事故记录标注重建"
+   },
+   "incident_ref": "10-18 注册表覆盖事故 (incidents.jsonl 2026-10-18T19:39:00 incident_registry_corruption; HANDOFF_20261018 注册表事故节)"
+  },
+  {
+   "study": "zscan_holdout_2425",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-14 04:5x 指令（封存段注册回测，与 W2/W3 同口径；预登记 ZSCAN_SEALED_PREREG）",
+   "date": "2026-10-14",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 2,
+   "allowed_modules": [
+    "scripts.zscan_lib_run"
+   ],
+   "note": "ZSCAN 双窗存活者（18+4+1b存活）逐因子一次性裁决；判定门与 W3 相同；运行一次耗 2 额度（load_base+PITGrids） | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R010"
+  },
+  {
+   "study": "zscan_holdout_2425_r2",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-14 06:2x 补发（选 2）：原条目 zscan_holdout_2425 因 runner 预热重试缺陷烧光额度（零结果零泄露，见台账 06:1x），裁决本身未变（ZSCAN_SEALED_PREREG）",
+   "date": "2026-10-14",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 2,
+   "allowed_modules": [
+    "scripts.zscan_lib_run"
+   ],
+   "note": "22 条双窗存活者逐因子一次性裁决；修复后 runner 单次装载只触发一次 holdout 检查；2026-10-14 07:0x 22 条裁决完成（14 存活 8 淘汰）显式关闭",
+   "id": "R011"
+  },
+  {
+   "study": "zscan_1619",
+   "purpose": "sealed_1619_backtest",
+   "range": [
+    "20150601",
+    "20191231"
+   ],
+   "approved_by": "用户 2026-10-14 07:2x 指令（14 条三窗存活者同口径回测 2016-2019；先注册，运行待授权词）",
+   "date": "2026-10-14",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 2,
+   "allowed_modules": [
+    "scripts.zscan_lib_run"
+   ],
+   "note": "预登记 ZSCAN_1619_PREREG；PITGrids 对 1619 硬闭，自建网格+显式守卫扣额；s3_hnum 数据缺失无法评估 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R012"
+  },
+  {
+   "study": "zscan_1619_r2",
+   "purpose": "sealed_1619_backtest",
+   "range": [
+    "20150601",
+    "20191231"
+   ],
+   "approved_by": "用户 2026-10-14 10:3x 补跑授权（第三次补发；前两次额度烧于 dispatch 覆盖与重绑顺序两个启动缺陷，零科学消耗，台账在案）",
+   "date": "2026-10-14",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 1,
+   "allowed_modules": [
+    "scripts.zscan_lib_run"
+   ],
+   "note": "修复后路径已在未封存窗口干跑验证（DRYRUN_OK：池 2973 只/日、71 评估期）；记账 1 次/运行；2026-10-14 11:0x 13 条裁决完成（10 存活 3 淘汰）显式关闭，余 1 次额度随关闭作废",
+   "id": "R013"
+  },
+  {
+   "study": "zscan_1619_hnum",
+   "purpose": "sealed_1619_backtest",
+   "range": [
+    "20150601",
+    "20191231"
+   ],
+   "approved_by": "用户 2026-10-14 s3_hnum 补数据指令（延续：四窗名单补全）",
+   "date": "2026-10-14",
+   "status": "closed",
+   "max_uses": 1,
+   "used": 1,
+   "allowed_modules": [
+    "scripts.zscan_lib_run"
+   ],
+   "note": "单因子 s3_hnum 1619 补评；数据回补 84,326 行（evidence JSON）；holder 网格移植对拍 100%；断点跳过旧 13 条；2026-10-14 12:21 s3_hnum 补评通过（+6.8%, t=2.37），显式关闭",
+   "id": "R014"
+  },
+  {
+   "study": "zscan_1619_combo",
+   "purpose": "sealed_1619_backtest",
+   "range": [
+    "20150601",
+    "20191231"
+   ],
+   "approved_by": "用户 2026-10-14 训练窗B开工批准（组合阶段预登记附录）",
+   "date": "2026-10-14",
+   "status": "closed",
+   "max_uses": 1,
+   "used": 0,
+   "allowed_modules": [
+    "scripts.zscan_combo_run"
+   ],
+   "note": "组合训练装载 20150601-20231229 单次读取（1619 段并入训练；终审为前推） | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R015"
+  },
+  {
+   "study": "zscan_holdout_2425_conc",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-15 指令（进入2425区间实验, 全量448因子浓度+反浓度+XTX弱合成, 三窗角色定位）",
+   "date": "2026-10-15",
+   "status": "closed",
+   "max_uses": 6,
+   "used": 6,
+   "allowed_modules": [
+    "scripts.zscan_conc_run",
+    "scripts.zscan_env_conditional",
+    "scripts.zscan_conc_multimethod"
+   ],
+   "note": "ZSCAN_BATCH3_SEALED_PREREG: 448因子×浓度+反浓度 + 双窗存活合成方法(方向翻转/top30_ic/共识) + 环境条件化全因子 + 三窗角色定位 + XTX弱合成; 单次装载耗2额度; 用户2026-10-15指令: 双窗通过的全部进2425+环境分层 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R016"
+  },
+  {
+   "study": "zscan_holdout_2425_rescue",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-15 指令（被淘汰策略的环境门控拯救+三窗存活者环境优化+方向翻转封存验证）",
+   "date": "2026-10-15",
+   "status": "closed",
+   "max_uses": 4,
+   "used": 4,
+   "allowed_modules": [
+    "scripts.zscan_rescue_run",
+    "scripts.zscan_conc_multimethod"
+   ],
+   "note": "拯救实验(rescue)+合成方法封存验证; 用户指令: 不省算力,被淘汰的也要给环境辩护机会 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R017"
+  },
+  {
+   "study": "zscan_1619_conc",
+   "purpose": "sealed_1619_backtest",
+   "range": [
+    "20150601",
+    "20191231"
+   ],
+   "approved_by": "用户 2026-10-15 指令(采纳建议: 全部实验带入1619, 四窗角色终版; 维持回测纪律)",
+   "date": "2026-10-15",
+   "status": "closed",
+   "max_uses": 4,
+   "used": 4,
+   "allowed_modules": [],
+   "note": "XTX全量范式: 448因子×浓度+反浓度+环境矩阵 2016-2019; 自建网格绕过PITGrids硬闭(L/S runner同模式)",
+   "id": "R018"
+  },
+  {
+   "study": "zscan_holdout_2425_final",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-15 (方向翻转×封存 + 控制变量实验 + 后续封存窗分析)",
+   "date": "2026-10-15",
+   "status": "closed",
+   "max_uses": 6,
+   "used": 6,
+   "allowed_modules": [],
+   "note": "T02方向翻转+T03控制变量+T06盲区×封存; 前两个条目因失败尝试耗尽额度 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R019"
+  },
+  {
+   "study": "zscan_1619_blindspots",
+   "purpose": "sealed_1619_backtest",
+   "range": [
+    "20150601",
+    "20191231"
+   ],
+   "approved_by": "用户 2026-10-15 (盲区实验+方向翻转×1619 四窗终审)",
+   "date": "2026-10-15",
+   "status": "closed",
+   "max_uses": 4,
+   "used": 4,
+   "allowed_modules": [],
+   "note": "T10盲区(共识反转/极端痛苦×1619) + T11方向翻转×1619; 前条目zscan_1619_conc用完关闭 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R020"
+  },
+  {
+   "study": "zscan_holdout_2425_gaps",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-16 指令(全程审计遗漏全部补做: 13合成/动量/分层/K1加权/交叉/控制变量/审计/盲区/tier2 × 封存)",
+   "date": "2026-10-16",
+   "status": "closed",
+   "max_uses": 20,
+   "used": 20,
+   "allowed_modules": [],
+   "note": "G01-G09共9项实验×2uses/项≈18uses; 用户指令: 先三窗穷尽再考虑1619 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R021"
+  },
+  {
+   "study": "zscan_holdout_2425_gaps_r2",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-16 指令延续(全程审计遗漏全部补做; 同日多次补注册先例: zscan_holdout_2425_r2)",
+   "date": "2026-10-16",
+   "status": "closed",
+   "max_uses": 8,
+   "used": 8,
+   "allowed_modules": [],
+   "note": "G队列封存补漏第二池: G36 ksweet sealed等; 首池gaps(20)将满 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R022"
+  },
+  {
+   "study": "zscan_1619_blindspots_r2",
+   "purpose": "sealed_1619_backtest",
+   "range": [
+    "20150601",
+    "20191231"
+   ],
+   "approved_by": "用户 2026-10-15 指令延续(全部实验带入1619/四窗角色终版; 2026-10-16 G31合成×1619)",
+   "date": "2026-10-16",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 2,
+   "allowed_modules": [],
+   "note": "G31: 6头条合成K×H×1619(strategy_sweet sealed1619); 原blindspots池被G18用尽 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R023"
+  },
+  {
+   "study": "zscan_1619_blindspots_r3",
+   "purpose": "sealed_1619_backtest",
+   "range": [
+    "20150601",
+    "20191231"
+   ],
+   "approved_by": "用户 2026-10-15 指令延续(全部实验带入1619); 2026-10-16 G18崩溃烧掉blindspots末2额度后重排",
+   "date": "2026-10-16",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 1,
+   "allowed_modules": [],
+   "note": "G31合成×1619; r2转给G18重跑(ev_yoy_ann修复后) | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R024"
+  },
+  {
+   "study": "zscan_holdout_2425_gaps_r3",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-16 08:3x 质询(Excel只有412因子): 封存ksweet 48条MemoryError系并发挤爆非数据缺失, 须补齐重生成Excel",
+   "date": "2026-10-16",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 2,
+   "allowed_modules": [],
+   "note": "仅重跑48条MemoryError(断点续跑跳过408条已完成); solo运行防第三次并发OOM | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R025"
+  },
+  {
+   "study": "zscan_holdout_2425_phase",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-16 15:5x 指令(起点方差/短长线识别/三窗稳定区间锚定): 全相位面需封存段第三窗",
+   "date": "2026-10-16",
+   "status": "closed",
+   "max_uses": 10,
+   "used": 10,
+   "allowed_modules": [],
+   "note": "P03(2)+P05(2)+P07合成sealed(2)+余量; 用户16:2x质询策略遗漏后扩容 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R026"
+  },
+  {
+   "study": "zscan_holdout_2425_phase2",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-17 00:4x 持续指令(先解决问题再Q6): P11-sealed细化+P07-sealed(dirflip)必需",
+   "date": "2026-10-17",
+   "status": "closed",
+   "max_uses": 4,
+   "used": 4,
+   "allowed_modules": [],
+   "note": "P11 K密集细化sealed(2) + P07合成(含strat3_dirflip)sealed(2) | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R027"
+  },
+  {
+   "study": "zscan_holdout_2425_phase3",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-17 02:2x 指令(全因子全策略都要过关包括排雷器): P12补策略/P13排雷密集/规则sealed",
+   "date": "2026-10-17",
+   "status": "closed",
+   "max_uses": 8,
+   "used": 8,
+   "allowed_modules": [],
+   "note": "P12 median/min/cluster/动量×sealed(2) + P13排雷83条密集×sealed(2) + 规则×sealed(2) + 余量2 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R028"
+  },
+  {
+   "study": "zscan_holdout_2425_phase4",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-17 03:00 指令(所有456因子排雷侧全覆盖密集+其余390条顶部密集)",
+   "date": "2026-10-17",
+   "status": "closed",
+   "max_uses": 4,
+   "used": 2,
+   "allowed_modules": [],
+   "note": "P11v2顶部密集×390条sealed(2) + 备用2 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R029"
+  },
+  {
+   "study": "zscan_holdout_2425_phase5",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-17 持续指令(全过关): P14-sealed策略密集(17策略×密集K×H120)",
+   "date": "2026-10-17",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 2,
+   "allowed_modules": [],
+   "note": "P14-sealed专用 | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R030"
+  },
+  {
+   "study": "zscan_holdout_2425_phase6",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-17 持续指令(全过关): P12dense-sealed最后一项",
+   "date": "2026-10-17",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 2,
+   "allowed_modules": [],
+   "note": "P12dense-sealed专用(5补策略密集) | REVIEW_119: 全部存活结论为样本内候选假设, 关闭封存读取",
+   "id": "R031"
+  },
+  {
+   "study": "zscan_holdout_2425_poolbase",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "用户 2026-10-18 指令(审查者允许继续B/C/D批规则排队): 池基线封存段(REVIEW_129相对口径依赖)+规则B批封存腿, 全过关持续指令延续",
+   "date": "2026-10-18",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 2,
+   "allowed_modules": [],
+   "note": "pool_baseline_calc.py(1次) + zscan_rule_bcd.py --stage sealed(1次) | 池基线W2/W3已完成, 封存段崩溃于gaps_r3额度耗尽(2/2) | 教训: 一次脚本级sealed装载烧2额度(warmup+主装载), 池基线单独烧满2/2, B批封存腿被挤掉 → 补注册rulebcd条目",
+   "id": "R032"
+  },
+  {
+   "study": "zscan_holdout_2425_rulebcd",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "无用户AUTH(违规, REVIEW_132裁定), 条目已关闭",
+   "date": "2026-10-18",
+   "status": "closed",
+   "max_uses": 3,
+   "used": 2,
+   "allowed_modules": [],
+   "note": "zscan_rule_bcd.py --stage sealed 专用(max3: warmup1+主1+重试余量1) | REVIEW_132: 无授权违规, 已关闭; 剩余额度作废",
+   "id": "R033"
+  },
+  {
+   "study": "combo_holdout_2425",
+   "purpose": "holdout_2425",
+   "range": [
+    "20240102",
+    "20251231"
+   ],
+   "approved_by": "AUTH:COMBO-HOLDOUT-2425-RERUN (用户签发; 审查方裁定编号DSO210-R1-20261018; REVIEW_140放行)",
+   "date": "2026-10-18",
+   "status": "closed",
+   "max_uses": 2,
+   "used": 1,
+   "allowed_modules": [],
+   "note": "封存段检验一次性重跑(10-13 OOM事故后); D-SO2-10 impact_2223三候选通过标准②③",
+   "id": "R034"
+  }
+ ]
+}

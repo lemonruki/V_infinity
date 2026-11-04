@@ -57,8 +57,8 @@ def _read_lock_streak(job):
 def _write_lock_streak(job, n):
     try:
         os.makedirs(os.path.dirname(_lock_streak_path(job)), exist_ok=True)
-        json.dump({"n": n, "ts": _now()},
-                  open(_lock_streak_path(job), "w", encoding="utf-8"))
+        with open(_lock_streak_path(job), "w", encoding="utf-8") as stream:
+            json.dump({"n": n, "ts": _now()}, stream)
     except Exception:
         pass
 
@@ -107,6 +107,8 @@ def _write_status(job, rec):
             on_job_exit(rec)
         except Exception:
             pass                                      # 邮件失败不影响状态写入
+    from .prod_reliability import record_production_failure
+    record_production_failure(OPS_ROOT, rec)
     _write_summary()
 
 
@@ -363,6 +365,8 @@ def run_job(spec, dry_run=False):
         failed = [s for s in steps if s.get("ok") is False]
         code = EXIT_OK if not failed else EXIT_ERROR
         reason = "ok" if not failed else f"{len(failed)} step(s) failed"
+        if not failed and any(s.get("qa_status") == "not_executed" for s in steps):
+            code, reason = EXIT_SKIP, "质检未执行"
         print(f"[{spec.name}] 完成 {_now()} code={code} reason={reason}")
     except SystemExit as e:                        # job 内部主动退出码
         code = int(e.code or EXIT_ERROR)

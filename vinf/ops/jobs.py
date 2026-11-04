@@ -19,6 +19,8 @@ sys.path.insert(0, r"D:\stockdb\vinf_factors")
 from vinf.timeutil import now_cn, to_cn
 
 from .runner import JobSpec, PROJECT, VENV_PY
+from .prod_reliability import (read_job_budget, read_retry, bounded_connection,
+                               check_required_starts)
 from .bars5m_jobs import job_bars5m_collect, job_bars5m_wd
 
 NEWS_DB = r"D:\stockdb\news\news.db"
@@ -181,6 +183,14 @@ def job_health_check(rec):
             steps.append(_step("pull_data_fresh", False, err=repr(e)[:80]))
     # 1b) VINF_OPS 计划任务漏跑检测（SCHED_REVIEW 三.3）
     steps += _ops_due_checks(now)
+    if (now.hour, now.minute) >= (21, 40):
+        from .runner import OPS_ROOT, _is_trade_day
+        trade_day, _ = _is_trade_day()
+        if trade_day:
+            starts = check_required_starts(OPS_ROOT, now,
+                unseal_file=os.path.join(PROJECT, "out", "research", "unseal_log.jsonl"))
+            steps += [_step("started_" + job, info["started"], **info)
+                      for job, info in starts.items()]
     # 2) 新闻：最近一次 run 的新鲜度与状态（≤90 分钟应有成功运行）
     try:
         con = sqlite3.connect(f"file:{NEWS_DB}?mode=ro", uri=True)
@@ -336,7 +346,8 @@ HOLDINGS_USER_CSV = r"D:\stockdb\review\inbox\HOLDINGS_USER_20261006.csv"
 AUCTION_FULL_COLS = ["code", "name", "prev_close", "auction_px", "auction_vol", "auction_amt",
                      "bid1_px", "bid1_vol", "ask1_px", "ask1_vol",
                      "at_limit_up", "at_limit_down", "limit_up", "limit_down",
-                     "limit_src", "suspended", "is_holding", "ts"]
+                     "limit_src", "suspended", "is_holding", "ts", "quote_date", "quote_time",
+                     "legacy_suspended_proxy", "quote_status", "suspension_verification"]
 
 
 def _parse_sina_hq(txt):
@@ -357,7 +368,9 @@ def _parse_sina_hq(txt):
                 price=float(f[3] or 0), high=float(f[4] or 0), low=float(f[5] or 0),
                 bid1_px=float(f[6] or 0), ask1_px=float(f[7] or 0),
                 vol=float(f[8] or 0), amt=float(f[9] or 0),
-                bid1_vol=float(f[10] or 0), ask1_vol=float(f[20] or 0))
+                bid1_vol=float(f[10] or 0), ask1_vol=float(f[20] or 0),
+                quote_date=f[30] if len(f)>30 else None,
+                quote_time=f[31] if len(f)>31 else None)
         except ValueError:
             continue
     return out
@@ -535,10 +548,18 @@ def job_auction_full(rec):
         q = quotes.get(c)
         if q is None:
             continue
-        susp = (q["open"] == 0 and q["price"] == 0 and q["high"] == 0
+        legacy_susp_proxy = (q["open"] == 0 and q["price"] == 0 and q["high"] == 0
                 and q["low"] == 0 and q["vol"] == 0 and q["amt"] == 0)
-        n_susp += susp
-        px = q["price"] if q["price"] > 0 else q["open"]     # 09:25 后即撮合价
+        # A zero auction price is evidence of no match when L1 is present;
+        # do not replace it with another field and fabricate a match.
+        px = q["price"]
+        from vinf.bt.auction import classify as classify_auction
+        source_day = str(q.get("quote_date") or "").replace("-", "")
+        source_clock = str(q.get("quote_time") or "").replace(":", "")
+        quote_state = classify_auction(dict(q, px=px,
+            source_valid=source_day==today and "092500"<=source_clock<="092930"), None)
+        susp = quote_state["suspended"]  # Zero quote is never evidence of official suspension.
+        n_susp += int(susp)
         if c in lim and lim[c][0]:
             up, dn, src = lim[c][0], lim[c][1], f"stk_limit:{lim_src_all}"
         else:
@@ -547,7 +568,9 @@ def job_auction_full(rec):
         at_dn = int(px > 0 and dn > 0 and round(px, 2) == round(dn, 2))
         rows.append([c, q["name"], q["prev_close"], px, int(q["vol"]), q["amt"],
                      q["bid1_px"], int(q["bid1_vol"]), q["ask1_px"], int(q["ask1_vol"]),
-                     at_up, at_dn, up, dn, src, int(susp), int(c in holdings), ts_iso])
+                     at_up, at_dn, up, dn, src, int(susp), int(c in holdings), ts_iso,
+                     q.get("quote_date"), q.get("quote_time"), int(legacy_susp_proxy), quote_state["status"],
+                     "current_suspend_d_not_available_before_1650"])
     out_path = os.path.join(
         AUCTION_FULL_DIR, f"auction_full_{today}_{now.strftime('%H%M')}.csv")
     _auction_write_csv(rows, out_path)
@@ -565,9 +588,10 @@ def job_auction_full(rec):
     cand = [r[0] for r in rows if r[4] > 0]
     sample = random.Random("auction_full_" + today).sample(cand, min(5, len(cand)))
     samples = [{"code": c, "auction_px": next(r[3] for r in rows if r[0] == c)} for c in sample]
-    json.dump({"date": today, "status": "pending", "samples": samples,
-               "csv": os.path.basename(out_path), "created": ts_iso},
-              open(rc_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    with open(rc_path, "w", encoding="utf-8") as stream:
+        json.dump({"date": today, "status": "pending", "samples": samples,
+                   "csv": os.path.basename(out_path), "created": ts_iso},
+                  stream, ensure_ascii=False, indent=1)
     steps.append(_step("spot_check_pending", True, codes=sample,
                        note="09:31 后重跑 auction_full 补核（撮合价 vs 开盘价）"))
     return {"steps": steps,
@@ -1178,6 +1202,7 @@ def _prev_trade_date(day):
 _AUCTION_GATE_WAIT_S = 180
 
 
+@read_job_budget(510)
 def job_plan(rec):
     """B1：21:35 生成次日计划（决策基于当日截面，写入冻结账本）。
     REVIEW_095 二：**开头先做双账户收盘记账**（此时 16:50 的日线必到；
@@ -1255,6 +1280,7 @@ def job_fill_am(rec):
     from vinf.bt.planfill import fill_from_auction
     os.environ.setdefault("VINF_NOTIFY", "prod")   # REVIEW_089 五.1
     t0 = time.time()
+    run_timestamp = rec.get("started_at") or now_cn().isoformat()
     today = now_cn().strftime("%Y%m%d")
     decision_date = _prev_trade_date(today)
     if decision_date is None:
@@ -1284,23 +1310,51 @@ def job_fill_am(rec):
         # （复用 Engine2，先卖后买/费用/整手，双账户）。
         from vinf.bt import planfill as PF
         if PF.EXECUTION_LAYER_READY:
-            # 竞价 CSV → quotes
-            import csv as _csv
-            quotes = {}
-            for row in _csv.DictReader(open(csv, encoding="utf-8")):
-                quotes[str(row["code"])] = {
-                    "px": float(row["auction_px"] or 0),
-                    "suspended": row.get("suspended") == "1",
-                    "at_limit_up": row.get("at_limit_up") == "1",
-                    "at_limit_down": row.get("at_limit_down") == "1",
-                }
+            # Retain L1/book/date evidence; never map zero price to suspension.
+            from vinf.bt import auction as AQ, auction_io as QIO
+            from vinf.data.core import connect_ro
+            from vinf.ops.prod_reliability import bounded_connection, append_production_alert
+            accounts = (("main_300k", 300_000), ("main_500k", 500_000))
+            relevant = set()
+            for acc, _ in accounts:
+                ledger = PF.FrozenLedger(acc, root=PF.LEDGER_DIR)
+                plan = ledger.get_plan(decision_date)
+                if plan: relevant.update(str(c) for c in plan.get("targets", []))
+                if os.path.isfile(ledger.fill_file):
+                    latest = None
+                    for line in PF._text_lines(ledger.fill_file):
+                        if line.strip(): latest = json.loads(line)
+                    if latest:
+                        relevant.update(str(p["code"]) for p in (latest.get("state") or {}).get("positions", []))
+            with bounded_connection(connect_ro()) as con:
+                official = AQ.suspension_context(con, decision_date, today, now_cn())
+            prepared = QIO.prepare(csv, today, official=official, required_codes=relevant,
+                                   fetch=_auction_fetch_quotes, clock=now_cn, sleep=time.sleep)
+            quotes = prepared["quotes"]
+            pool = AQ.pool_summary(quotes, prepared["states"])
+            missing_by_reason = {}
+            for code,state in sorted(prepared["states"].items()):
+                if state["status"] == "missing_quote":
+                    missing_by_reason.setdefault(state["reason"],[]).append(code)
+            audit = QIO.archive_attempt(AUCTION_FULL_DIR, today, dict(
+                original_csv=prepared["original_csv"], retries=prepared["retries"],
+                suspension_crosscheck=prepared["suspension_crosscheck"], pool=pool,
+                missing_by_reason=missing_by_reason,
+                required_statuses={c:prepared["states"][c] for c in sorted(relevant)}))
+            quote_context = dict(original_csv=prepared["original_csv"], audit=audit, pool=pool,
+                                 missing_by_reason=missing_by_reason,
+                                 relevant_statuses={c:prepared["states"][c] for c in sorted(relevant)})
+            if pool["status"] == "ALERT" or missing_by_reason:
+                from .notify import send_alert
+                reason = "D3/quote ALERT: " + json.dumps(dict(pool=pool,missing_by_reason=missing_by_reason,quote_audit=audit), ensure_ascii=False)
+                send_alert("fill_am", reason, sender="user_action")
             n_ok, errs, n_skip = 0, [], 0
-            for acc, cap in (("main_300k", 300_000), ("main_500k", 500_000)):
+            for acc, cap in accounts:
                 try:
                     rec, ph = PF.execute_day_for_account(
                         acc, cap, decision_date=decision_date,
                         exec_date=today, quotes=quotes,
-                        close_px_available=False)   # 上午：nav 由 fill_pm 收盘记
+                        close_px_available=False, quote_context=quote_context)   # AM never knows the close.
                     if rec is None:
                         n_skip += 1                 # 非换仓执行日
                     else:
@@ -1308,6 +1362,12 @@ def job_fill_am(rec):
                 except Exception as e:
                     errs.append(f"{acc}: {e!r}"[:120])
             ok = (n_ok + n_skip) == 2 and not errs
+            if pool["status"] == "ALERT" or missing_by_reason or errs:
+                reason = json.dumps(dict(D3=pool["reasons"], counts=pool["counts"], errors=errs,
+                                         missing_by_reason=missing_by_reason,quote_audit=audit), ensure_ascii=False)
+                append_production_alert(os.environ.get("VINF_OPS_ROOT",r"D:\stockdb\ops"),
+                                        "fill_am", run_timestamp,
+                                        4 if errs else "D3", reason)
             if not ok:
                 from .notify import send_alert
                 send_alert("fill_am",
@@ -1315,6 +1375,7 @@ def job_fill_am(rec):
                            sender="user_action")
             return {"steps": [_step("fill", ok, csv=csv, decision_date=decision_date,
                                     n_accounts=n_ok, n_no_rebalance=n_skip,
+                                  quote_audit=audit, D3_pool=pool,
                                     errors=errs,
                                     elapsed=round(time.time() - t0))],
                     "metrics": {"elapsed_s": round(time.time() - t0),
@@ -1348,6 +1409,7 @@ def job_fill_am(rec):
                 "metrics": {"error": str(e)[:120]}}
 
 
+@read_job_budget(240)
 def job_fill_pm(rec):
     """B1：16:55 收盘记账（fill_pm）。
     执行层（EXECUTION_LAYER_READY=True）后：每日按收盘价记净值（停牌按
@@ -1369,12 +1431,11 @@ def job_fill_pm(rec):
     # REVIEW_095 二：16:55 先查 daily 是否已含今天——pull_1650 预算 12 分钟，
     # 常常还没拉齐。没有 → 只写 ALERTS（已知状态，非故障），21:35 的
     # job_plan 开头会补记（幂等）。有 → 照常记账。
-    try:
-        con = sqlite3.connect(r"file:D:/stockdb/tushare_relay.db?mode=ro", uri=True)
-        mx = con.execute("SELECT MAX(trade_date) FROM daily").fetchone()[0]
-        con.close()
-    except Exception:
-        mx = None
+    def read_daily_max():
+        with bounded_connection(sqlite3.connect(
+                r"file:D:/stockdb/tushare_relay.db?mode=ro", uri=True)) as con:
+            return con.execute("SELECT MAX(trade_date) FROM daily").fetchone()[0]
+    mx = read_retry(read_daily_max, label="fill_pm.daily_max")
     if mx != today:
         from .notify import send_alert
         send_alert("fill_pm", f"daily 尚无 {today}（MAX={mx}），收盘记账"
