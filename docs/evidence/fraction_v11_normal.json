@@ -1,0 +1,27 @@
+{
+  "kind": "synthetic_not_historical_market_validation",
+  "at": "2026-10-29T19:13:47.244984+00:00",
+  "cells": 20,
+  "matched": 20,
+  "max_Q10_error": 2.357878830171151e-44,
+  "max_VEVAL_error": 1.1641532182693481e-10,
+  "benchmark_investment_checks": [
+    {
+      "stock_count": 512,
+      "initial_cash": "300000",
+      "mean_invested_after_seed": 0.9997261702912441,
+      "seed_day_invested": 0.0,
+      "passed": true
+    },
+    {
+      "stock_count": 512,
+      "initial_cash": "500000",
+      "mean_invested_after_seed": 0.9997261702912441,
+      "seed_day_invested": 0.0,
+      "passed": true
+    }
+  ],
+  "accepted": true,
+  "A_B_sources_changed": false,
+  "real_market_data_read": false
+}

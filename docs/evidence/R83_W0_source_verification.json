@@ -1,0 +1,8 @@
+{
+  "method": "PowerShell Get-FileHash -Algorithm SHA256, read-only",
+  "path": "D:\\stockdb\\review\\gpt_queue\\V2\\build_\\20261027T153104_851027\\partition\\bars.parquet",
+  "computed_sha256": "1855db96206add8070674d3627f82717b295363af19a93d2526338ac0778b6d1",
+  "matches_published_artifact_sha256": true,
+  "source_modified": false,
+  "notes": "Counts used the existing v2_release publication authorization/bridge and its normal read audit; no registry or authorization rule was edited."
+}

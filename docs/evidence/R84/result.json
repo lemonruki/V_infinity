@@ -1,0 +1,317 @@
+{
+  "accepted": true,
+  "records": [
+    {
+      "name": "candidate",
+      "mode": "normal",
+      "exit": 0,
+      "command": [
+        "D:\\stockdb\\vinf_wt_research\\.venv_research\\Scripts\\python.exe",
+        "-B",
+        "-X",
+        "utf8",
+        "-m",
+        "pytest",
+        "-q",
+        "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\tests"
+      ],
+      "start": "2026-10-29T21:49:43.369656+00:00",
+      "end": "2026-10-29T21:49:59.411227+00:00",
+      "stdout": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214943_369048\\normal.stdout",
+        "bytes": 102,
+        "sha256": "04d7640129143603949c7b7480de01a54c4ec679dbcb80aaa1052aca35f4d7c8"
+      },
+      "stderr": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214943_369048\\normal.stderr",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "candidate",
+      "mode": "strict",
+      "exit": 0,
+      "command": [
+        "D:\\stockdb\\vinf_wt_research\\.venv_research\\Scripts\\python.exe",
+        "-B",
+        "-X",
+        "utf8",
+        "-W",
+        "error",
+        "-m",
+        "pytest",
+        "-q",
+        "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\tests"
+      ],
+      "start": "2026-10-29T21:49:59.492792+00:00",
+      "end": "2026-10-29T21:50:19.970682+00:00",
+      "stdout": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214943_369048\\strict.stdout",
+        "bytes": 102,
+        "sha256": "d1c57634179fbb67fb4ad942c67385976c1edda7923f02fdf9076ad249141e52"
+      },
+      "stderr": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214943_369048\\strict.stderr",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "all_py_compile",
+      "exit": 0,
+      "files": [
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\engine_v11.py",
+          "bytes": 10961,
+          "sha256": "175e51fc06f67330672ac050406d62a25b748f40dae0347870e1f683d864cffb"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\evaluator_v11.py",
+          "bytes": 10812,
+          "sha256": "8d11251659fbc3d938821dbcbb99097c6d09d0d1785ec0bda1c70fb4a9138a1e"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\fixtures\\q10_v1.py",
+          "bytes": 10616,
+          "sha256": "3c3678c9335d0c8397a0222d74f06489fb7de80ac5309f1ed45cef5467b02f5c"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\fixtures\\q12_v1.py",
+          "bytes": 5658,
+          "sha256": "64e711ae8e672923742355a641267f49e5cf4d55268bf1d8ad8f58ace5a3aa98"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\fixtures\\veval_v1.py",
+          "bytes": 9531,
+          "sha256": "cdf3faea137bdb1d989cbbde5f417d3bba8fb042bed50d3b556e974da9a54f2a"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\fraction_reference_v11.py",
+          "bytes": 6885,
+          "sha256": "31f05f40b4e6d2c74159f335a6fa32cc3975561691e028a541485bdd1de8ddc1"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\test_r83.py",
+          "bytes": 2387,
+          "sha256": "fdea94ddbe88e2fb65be939bbcbd52fbfd71d30b5ae4b58f1a1dff47f3ed65c1"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\test_r84.py",
+          "bytes": 3979,
+          "sha256": "de09e24a11d4f926fdb928fb0ef57dd39b556e33b4740d137ea70f76b5cf0182"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\test_v11.py",
+          "bytes": 9683,
+          "sha256": "5dcd9c4f3cc8d68f683200da7625b2447ed4b4817c9e95a2796ce116d9ed15d7"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\validate_v11.py",
+          "bytes": 2755,
+          "sha256": "55d14859993dc5fd414399aceaa9352cd8286653935e83c44ee811866f4be79c"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\scripts\\candidate_nightly.py",
+          "bytes": 252,
+          "sha256": "83d91ebcf97e852508858d89e216a98df8a2d87e0cf54483db996f0c0ee712c2"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\tests\\fixtures\\fraction_reference_v11.py",
+          "bytes": 6432,
+          "sha256": "02953bf6371b1a4a309d399035ff89ce6242f8015266e0804aa1f81718cde6c5"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\tests\\fixtures\\q10_accepted.py",
+          "bytes": 10616,
+          "sha256": "3c3678c9335d0c8397a0222d74f06489fb7de80ac5309f1ed45cef5467b02f5c"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\tests\\fixtures\\q10_v11_accepted.py",
+          "bytes": 10961,
+          "sha256": "175e51fc06f67330672ac050406d62a25b748f40dae0347870e1f683d864cffb"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\tests\\test_candidate_lane_r73.py",
+          "bytes": 9221,
+          "sha256": "dbf8be41a96c1edf76f0da9f5951ffacb8f3356aad5ae0130833f43eb07ffb01"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\tests\\test_candidate_r83.py",
+          "bytes": 1289,
+          "sha256": "3137b011ff095cdc3bb9b13a75b97af5b98b064058a610652bec98d91085ca72"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\tests\\test_candidate_r84.py",
+          "bytes": 1678,
+          "sha256": "77c20a64864271202dba94259aefeb9eb99b37aa60b6e68a228f4aa3e9d78509"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\tests\\test_candidate_v11.py",
+          "bytes": 3101,
+          "sha256": "a3cd7b643cd8eb301232b7bd38ef2c696b0dbcd1870b66088fd449f43fb12148"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\vinf\\candidate_lane\\__init__.py",
+          "bytes": 70,
+          "sha256": "decc574dbd5437c513e7d7741075647446e354029968332871c16e7a6c7e3441"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\vinf\\candidate_lane\\engine_v11.py",
+          "bytes": 10961,
+          "sha256": "175e51fc06f67330672ac050406d62a25b748f40dae0347870e1f683d864cffb"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\vinf\\candidate_lane\\evaluator_v11.py",
+          "bytes": 10812,
+          "sha256": "8d11251659fbc3d938821dbcbb99097c6d09d0d1785ec0bda1c70fb4a9138a1e"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\vinf\\candidate_lane\\lane.py",
+          "bytes": 14469,
+          "sha256": "17a558cef569e47836f963c3a193d91072eaff4a4166b16c6cb193ffb0a6f8d8"
+        },
+        {
+          "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\vinf\\candidate_lane\\q10_kernel.py",
+          "bytes": 162,
+          "sha256": "66030d3f7819900443c0738dda2fcfc8780142a369bc987c6e605c192d9f26be"
+        }
+      ],
+      "stdout": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214943_369048\\compile.stdout",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stderr": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214943_369048\\compile.stderr",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  ],
+  "reused_unchanged_library_and_fraction": [
+    {
+      "name": "library",
+      "mode": "normal",
+      "command": [
+        "D:\\stockdb\\vinf_wt_research\\.venv_research\\Scripts\\python.exe",
+        "-B",
+        "-X",
+        "utf8",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030",
+        "-p",
+        "test*.py",
+        "-v"
+      ],
+      "start": "2026-10-29T21:45:03.210468+00:00",
+      "end": "2026-10-29T21:45:35.137379+00:00",
+      "exit": 0,
+      "stdout": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214503_209131\\library_normal.stdout",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stderr": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214503_209131\\library_normal.stderr",
+        "bytes": 2547,
+        "sha256": "420e4616a6516d0e3e6d215e9b69f3918cdf1b22ea6b08776d59add12a428322"
+      }
+    },
+    {
+      "name": "library",
+      "mode": "strict",
+      "command": [
+        "D:\\stockdb\\vinf_wt_research\\.venv_research\\Scripts\\python.exe",
+        "-B",
+        "-X",
+        "utf8",
+        "-W",
+        "error",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030",
+        "-p",
+        "test*.py",
+        "-v"
+      ],
+      "start": "2026-10-29T21:45:35.161861+00:00",
+      "end": "2026-10-29T21:46:06.811662+00:00",
+      "exit": 0,
+      "stdout": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214503_209131\\library_strict.stdout",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stderr": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214503_209131\\library_strict.stderr",
+        "bytes": 2547,
+        "sha256": "a8a7e7838f06f904774488bf30d953d0bb520bcfa7c623fa103425e555ec39a0"
+      }
+    },
+    {
+      "name": "fraction",
+      "mode": "normal",
+      "command": [
+        "D:\\stockdb\\vinf_wt_research\\.venv_research\\Scripts\\python.exe",
+        "-B",
+        "-X",
+        "utf8",
+        "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\validate_v11.py",
+        "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214503_209131\\fraction_normal_cells"
+      ],
+      "start": "2026-10-29T21:46:35.687509+00:00",
+      "end": "2026-10-29T21:46:53.874264+00:00",
+      "exit": 0,
+      "stdout": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214503_209131\\fraction_normal.stdout",
+        "bytes": 125,
+        "sha256": "1c5d94f0999a8e84e5e37706775c5f46c8d760d176aacaeec4b52969cce0f89e"
+      },
+      "stderr": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214503_209131\\fraction_normal.stderr",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "fraction",
+      "mode": "strict",
+      "command": [
+        "D:\\stockdb\\vinf_wt_research\\.venv_research\\Scripts\\python.exe",
+        "-B",
+        "-X",
+        "utf8",
+        "-W",
+        "error",
+        "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\validate_v11.py",
+        "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214503_209131\\fraction_strict_cells"
+      ],
+      "start": "2026-10-29T21:46:53.890004+00:00",
+      "end": "2026-10-29T21:47:08.941008+00:00",
+      "exit": 0,
+      "stdout": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214503_209131\\fraction_strict.stdout",
+        "bytes": 125,
+        "sha256": "6d592853c1d66d2da853d8f9ac4e5a85f837b1fe2d6e4954d1ad7541df84a0e5"
+      },
+      "stderr": {
+        "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214503_209131\\fraction_strict.stderr",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  ],
+  "prior": {
+    "path": "D:\\stockdb\\review\\gpt_queue\\R85_PR45_SELL_LOTS_20261030\\acceptance\\20261029T214503_209131\\result.json",
+    "bytes": 12934,
+    "sha256": "25db41c510e4675b66195d42b053e5be94a29302ea60a81348ab0e7cb639294f"
+  },
+  "originals_unchanged": true,
+  "queue_used": false
+}

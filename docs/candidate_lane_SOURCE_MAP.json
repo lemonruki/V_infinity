@@ -1,0 +1,16 @@
+{
+  "source": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\engine_v11.py",
+  "sha256": "175e51fc06f67330672ac050406d62a25b748f40dae0347870e1f683d864cffb",
+  "engine_version": "Q10-1.1",
+  "reference": "D:\\stockdb\\review\\gpt_queue\\R84_SELL_LOTS_20261030\\fraction_reference_v11.py",
+  "legacy_A_B_sources_changed": false,
+  "policy": "raw_open buys in 100-share lots; HFQ total-return units; zero-fee fractional full-pool benchmark",
+  "assumptions": [
+    "HFQ corporate actions represented as reinvested return-equivalent units, not a legal share register",
+    "raw buy quantities snapped only below 1e-24-share inverse-conversion noise",
+    "initial decision day is cash before first next-open fill"
+  ],
+  "R83_exception": "missing close on first holding/re-entry: use today open and clear marks after full exit; legacy v1 equivalence excludes this approved defect",
+  "R84": "partial raw-share sells rounded down to 100; full liquidation excepted; fractional modes unchanged",
+  "authority": "R85 queue item 2"
+}
